@@ -55,4 +55,12 @@ class CoreLogicTest {
         assertEquals(NavMode.PLAYER, NavMode.CURSOR.next())
         assertEquals(NavMode.SPATIAL, NavMode.PLAYER.next())
     }
+
+    @Test
+    fun uaProfileCyclesInExpectedOrder() {
+        assertEquals(UaProfile.DESKTOP, UaProfile.AUTO.next())
+        assertEquals(UaProfile.MOBILE, UaProfile.DESKTOP.next())
+        assertEquals(UaProfile.SMART_TV, UaProfile.MOBILE.next())
+        assertEquals(UaProfile.AUTO, UaProfile.SMART_TV.next())
+    }
 }

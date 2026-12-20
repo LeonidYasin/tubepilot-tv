@@ -1,8 +1,14 @@
 package com.tubepilot.tv
 
+import android.Manifest
 import android.annotation.SuppressLint
+import android.app.UiModeManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.net.Uri
@@ -31,17 +37,21 @@ import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
@@ -68,6 +78,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private lateinit var prefs: AppPrefs
     private lateinit var rootContainer: FrameLayout
+    private lateinit var topToolbar: HorizontalScrollView
+    private lateinit var tvModeBar: LinearLayout
     private lateinit var poolContainer: FrameLayout
     private lateinit var youtubeWebView: WebView
     private lateinit var fullscreenContainer: FrameLayout
@@ -77,8 +89,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var tvMenuStatus: TextView
     private lateinit var btnReturnYoutube: Button
     private lateinit var btnCycleNavMode: Button
+    private lateinit var btnToggleToolbar: Button
     private lateinit var btnToggleUa: Button
     private lateinit var btnSelectAiProvider: Button
+    private lateinit var tbAiTab: Button
 
     private lateinit var readerOverlay: FrameLayout
     private lateinit var readerTitle: TextView
@@ -107,6 +121,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private var lastTunXboxSummary: String = "TunXBox: проверка не выполнялась"
     private var lastBackPressMs: Long = 0L
     private var longPressMenuTriggered = false
+    private var googleBlockDialogShownForUrl: String = ""
     private var sysInsetLeft = 0
     private var sysInsetTop = 0
     private var sysInsetRight = 0
@@ -128,9 +143,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         setContentView(R.layout.activity_main)
 
         prefs = AppPrefs(this)
-        TelemetryLogBuffer.record("APP", "TubePilot TV v${BuildConfig.VERSION_NAME} started")
+        TelemetryLogBuffer.record("APP", "TubePilot TV v${BuildConfig.VERSION_NAME} started (isTv=${isTvDevice()})")
         bindViews()
         setupWindowInsets()
+        requestNotificationPermissionIfNeeded()
         setupTts()
         setupYouTubeWebView()
 
@@ -144,10 +160,47 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         )
 
         cursorOverlay.targetWebViewProvider = { activeWebView() }
+        applyToolbarUi()
         applyNavModeUi()
         updateMenuLabels()
         startTelemetryServer()
         youtubeWebView.loadUrl(YOUTUBE_HOME)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (prefs.uaProfile == UaProfile.AUTO && webAiPool.visibleProviderId == null) {
+            val targetUa = resolveYouTubeUserAgent()
+            if (youtubeWebView.settings.userAgentString != targetUa) {
+                youtubeWebView.settings.userAgentString = targetUa
+                TelemetryLogBuffer.record("WEB", "Orientation changed -> updated Auto UA")
+            }
+        }
+    }
+
+    private fun isTvDevice(): Boolean {
+        val um = getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+        return um?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+    }
+
+    private fun resolveYouTubeUserAgent(): String {
+        return when (prefs.uaProfile) {
+            UaProfile.DESKTOP -> DESKTOP_CHROME_UA
+            UaProfile.MOBILE -> MOBILE_ANDROID_UA
+            UaProfile.SMART_TV -> SMART_TV_UA
+            UaProfile.AUTO -> {
+                val isPortrait = resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+                if (!isTvDevice() && isPortrait) MOBILE_ANDROID_UA else DESKTOP_CHROME_UA
+            }
+        }
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 101)
+            }
+        }
     }
 
     private fun setupWindowInsets() {
@@ -172,6 +225,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun bindViews() {
         rootContainer = findViewById(R.id.rootContainer)
+        topToolbar = findViewById(R.id.topToolbar)
+        tvModeBar = findViewById(R.id.tvModeBar)
         poolContainer = findViewById(R.id.poolContainer)
         youtubeWebView = findViewById(R.id.youtubeWebView)
         fullscreenContainer = findViewById(R.id.fullscreenContainer)
@@ -181,8 +236,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         tvMenuStatus = findViewById(R.id.tvMenuStatus)
         btnReturnYoutube = findViewById(R.id.btnReturnYoutube)
         btnCycleNavMode = findViewById(R.id.btnCycleNavMode)
+        btnToggleToolbar = findViewById(R.id.btnToggleToolbar)
         btnToggleUa = findViewById(R.id.btnToggleUa)
         btnSelectAiProvider = findViewById(R.id.btnSelectAiProvider)
+        tbAiTab = findViewById(R.id.tbAiTab)
 
         readerOverlay = findViewById(R.id.readerOverlay)
         readerTitle = findViewById(R.id.readerTitle)
@@ -191,6 +248,27 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         btnReaderSendToAi = findViewById(R.id.btnReaderSendToAi)
         btnReaderTts = findViewById(R.id.btnReaderTts)
 
+        // Top toolbar actions (non-overlapping UX)
+        findViewById<Button>(R.id.tbBack).setOnClickListener { handleBackNavigation() }
+        findViewById<Button>(R.id.tbHome).setOnClickListener {
+            returnToYouTubeHome()
+        }
+        findViewById<Button>(R.id.tbReload).setOnClickListener { activeWebView().reload() }
+        findViewById<Button>(R.id.tbSearch).setOnClickListener { showOpenUrlDialog() }
+        findViewById<Button>(R.id.tbBookmark).setOnClickListener { saveCurrentPageBookmark() }
+        findViewById<Button>(R.id.tbTranscript).setOnClickListener { readCurrentTranscript(sendToAiAfter = false) }
+        findViewById<Button>(R.id.tbSummarize).setOnClickListener { readCurrentTranscript(sendToAiAfter = true) }
+        tbAiTab.setOnClickListener { toggleActiveAiTab() }
+        findViewById<Button>(R.id.tbMenu).setOnClickListener { openTvMenu() }
+
+        findViewById<Button>(R.id.btnExtractTvCode).setOnClickListener { extractTvActivationCode() }
+        findViewById<Button>(R.id.btnExitTvMode).setOnClickListener {
+            prefs.uaProfile = UaProfile.AUTO
+            youtubeWebView.settings.userAgentString = resolveYouTubeUserAgent()
+            youtubeWebView.loadUrl(YOUTUBE_HOME)
+            updateMenuLabels()
+        }
+
         hudPill.setOnClickListener { openTvMenu() }
         findViewById<Button>(R.id.btnCloseMenu).setOnClickListener { closeTvMenu() }
         btnReturnYoutube.setOnClickListener {
@@ -198,6 +276,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             youtubeWebView.visibility = View.VISIBLE
             youtubeWebView.requestFocus()
             closeTvMenu()
+            applyToolbarUi()
             applyNavModeUi()
         }
 
@@ -207,18 +286,28 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             updateMenuLabels()
         }
 
+        btnToggleToolbar.setOnClickListener {
+            prefs.showTopToolbar = !prefs.showTopToolbar
+            applyToolbarUi()
+            updateMenuLabels()
+        }
+
         findViewById<Button>(R.id.btnYouTubeSignIn).setOnClickListener { showYouTubeSignInDialog() }
 
         btnToggleUa.setOnClickListener {
-            prefs.desktopYouTubeUa = !prefs.desktopYouTubeUa
-            youtubeWebView.settings.userAgentString =
-                if (prefs.desktopYouTubeUa) DESKTOP_CHROME_UA else MOBILE_ANDROID_UA
-            TelemetryLogBuffer.record("WEB", "Switched YouTube UA desktop=${prefs.desktopYouTubeUa}")
+            prefs.uaProfile = prefs.uaProfile.next()
+            youtubeWebView.settings.userAgentString = resolveYouTubeUserAgent()
+            TelemetryLogBuffer.record("WEB", "Switched UA profile=${prefs.uaProfile.id}")
             updateMenuLabels()
-            youtubeWebView.reload()
+            if (prefs.uaProfile == UaProfile.SMART_TV) {
+                youtubeWebView.loadUrl(YOUTUBE_TV_URL)
+            } else {
+                youtubeWebView.loadUrl(YOUTUBE_HOME)
+            }
             closeTvMenu()
         }
 
+        findViewById<Button>(R.id.btnBookmarks).setOnClickListener { showBookmarksDialog() }
         findViewById<Button>(R.id.btnReloadPage).setOnClickListener {
             activeWebView().reload()
             closeTvMenu()
@@ -271,6 +360,45 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun returnToYouTubeHome() {
+        webAiPool.hideAllTabsToBackground()
+        youtubeWebView.visibility = View.VISIBLE
+        if (prefs.uaProfile == UaProfile.SMART_TV) {
+            prefs.uaProfile = UaProfile.AUTO
+        }
+        youtubeWebView.settings.userAgentString = resolveYouTubeUserAgent()
+        youtubeWebView.loadUrl(YOUTUBE_HOME)
+        applyToolbarUi()
+        applyNavModeUi()
+        updateMenuLabels()
+    }
+
+    private fun toggleActiveAiTab() {
+        if (webAiPool.visibleProviderId != null) {
+            webAiPool.hideAllTabsToBackground()
+            youtubeWebView.visibility = View.VISIBLE
+            youtubeWebView.requestFocus()
+        } else {
+            val provider = WebAiProviderRegistry.getById(prefs.selectedProviderId, prefs.customWebAiUrl)
+            if (provider.isApi) {
+                showAiProviderDialog()
+                return
+            }
+            youtubeWebView.visibility = View.INVISIBLE
+            webAiPool.showProviderTab(provider)
+        }
+        applyToolbarUi()
+        applyNavModeUi()
+        updateMenuLabels()
+    }
+
+    private fun applyToolbarUi() {
+        val visible = prefs.showTopToolbar && customView == null
+        topToolbar.visibility = if (visible) View.VISIBLE else View.GONE
+        hudPill.visibility = if (!visible && customView == null) View.VISIBLE else View.GONE
+        tbAiTab.text = if (webAiPool.visibleProviderId != null) "▶ YT" else "🤖 Чат"
+    }
+
     private fun setupTts() {
         tts = TextToSpeech(this, this)
     }
@@ -294,7 +422,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             mediaPlaybackRequiresUserGesture = false
             useWideViewPort = true
             loadWithOverviewMode = true
-            userAgentString = if (prefs.desktopYouTubeUa) DESKTOP_CHROME_UA else MOBILE_ANDROID_UA
+            userAgentString = resolveYouTubeUserAgent()
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             setSupportZoom(true)
             builtInZoomControls = true
@@ -314,14 +442,26 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 TelemetryLogBuffer.record("WEB", "Start: ${url.orEmpty()}")
+                updateTvModeBarForUrl(url.orEmpty())
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
-                TelemetryLogBuffer.record("WEB", "Finish: ${url.orEmpty()}")
+                val current = url.orEmpty()
+                TelemetryLogBuffer.record("WEB", "Finish: $current")
+                updateTvModeBarForUrl(current)
                 view?.evaluateJavascript(navJs, null)
                 view?.evaluateJavascript(extractorJs, null)
-                if (url != null && url.contains("accounts.google.com")) {
-                    checkGoogleLoginBlock(view)
+                if (current.contains("accounts.google.com")) {
+                    checkGoogleLoginBlock(view, current)
+                }
+            }
+
+            override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                super.doUpdateVisitedHistory(view, url, isReload)
+                val current = url.orEmpty()
+                updateTvModeBarForUrl(current)
+                if (current.contains("accounts.google.com")) {
+                    mainHandler.postDelayed({ checkGoogleLoginBlock(view, current) }, 350L)
                 }
             }
 
@@ -359,6 +499,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 customView = view
                 customViewCallback = callback
                 applySafeAreaInsets()
+                applyToolbarUi()
                 fullscreenContainer.addView(
                     view,
                     FrameLayout.LayoutParams(
@@ -376,16 +517,23 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun checkGoogleLoginBlock(view: WebView?) {
+    private fun updateTvModeBarForUrl(url: String) {
+        val isTvPage = url.contains("youtube.com/tv") && webAiPool.visibleProviderId == null
+        tvModeBar.visibility = if (isTvPage && customView == null) View.VISIBLE else View.GONE
+    }
+
+    private fun checkGoogleLoginBlock(view: WebView?, currentUrl: String) {
+        val isRejectedUrl = currentUrl.contains("/signin/rejected")
         view?.evaluateJavascript(
             "(function(){var t=(document.body&&document.body.innerText)||'';return /browser or app may not be secure|приложение небезопасны|disallowed_useragent/i.test(t);})()"
         ) { res ->
-            if (res == "true") {
-                TelemetryLogBuffer.record("AUTH", "Google blocked WebView OAuth (disallowed_useragent)", isError = true)
+            if ((res == "true" || isRejectedUrl) && googleBlockDialogShownForUrl != currentUrl) {
+                googleBlockDialogShownForUrl = currentUrl
+                TelemetryLogBuffer.record("AUTH", "Google blocked WebView OAuth ($currentUrl)", isError = true)
                 AlertDialog.Builder(this)
                     .setTitle("Google заблокировал WebView-вход")
-                    .setMessage("Google запрещает ввод пароля на accounts.google.com внутри встроенного WebView.\n\nПопробуйте вход через ТВ-код (youtube.com/tv → yt.be/activate) или импортируйте cookies из обычного браузера.")
-                    .setPositiveButton("Вход через ТВ-код") { _, _ ->
+                    .setMessage("Google запрещает ввод пароля внутри любого Android WebView.\n\nВы можете:\n• Смотреть YouTube, сохранять в «⭐ Избранное», читать транскрипты и ИИ-резюме без входа;\n• Открыть вход через ТВ-код (yt.be/activate);\n• Или импортировать cookies из обычного браузера.")
+                    .setPositiveButton("Вход по ТВ-коду") { _, _ ->
                         youtubeWebView.settings.userAgentString = SMART_TV_UA
                         youtubeWebView.loadUrl(YOUTUBE_TV_URL)
                     }
@@ -393,13 +541,140 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         showImportCookiesDialog()
                     }
                     .setNegativeButton("На YouTube") { _, _ ->
-                        youtubeWebView.settings.userAgentString =
-                            if (prefs.desktopYouTubeUa) DESKTOP_CHROME_UA else MOBILE_ANDROID_UA
-                        youtubeWebView.loadUrl(YOUTUBE_HOME)
+                        returnToYouTubeHome()
                     }
                     .show()
             }
         }
+    }
+
+    private fun extractTvActivationCode() {
+        lifecycleScope.launch {
+            toast("Поиск кода активации на youtube.com/tv...")
+            val clickOtherJs = """
+                (function() {
+                  var nodes = Array.from(document.querySelectorAll('button,[role=button],a,ytlr-button,yt-formatted-string'));
+                  for (var i = 0; i < nodes.length; i++) {
+                    var t = ((nodes[i].innerText || nodes[i].textContent || nodes[i].getAttribute('aria-label') || '') + '').trim();
+                    if (/ещё варианты|more options|другой способ|try another way|ввести код|use a code/i.test(t)) {
+                      nodes[i].click();
+                      return 'clicked:' + t;
+                    }
+                  }
+                  return 'none';
+                })()
+            """.trimIndent()
+            evalOnActiveWebView(clickOtherJs)
+            delay(1100L)
+
+            val readCodeJs = """
+                (function() {
+                  var text = (document.body && document.body.innerText) || '';
+                  var m = text.match(/\b([A-Z]{3,5}-[A-Z]{3,5}|[A-Z0-9]{4}-[A-Z0-9]{4})\b/);
+                  var urlMatch = '';
+                  var els = document.querySelectorAll('[href],[src],[aria-label]');
+                  for (var i = 0; i < els.length; i++) {
+                    var a = (els[i].getAttribute('href') || els[i].getAttribute('src') || els[i].getAttribute('aria-label') || '');
+                    if (a.indexOf('yt.be/activate') >= 0 || a.indexOf('user_code=') >= 0) { urlMatch = a; break; }
+                  }
+                  var uc = urlMatch.match(/user_code=([A-Za-z0-9-]+)/);
+                  var code = (m && m[1]) || (uc && uc[1]) || '';
+                  return JSON.stringify({ code: code, urlMatch: urlMatch, snippet: text.replace(/\s+/g,' ').trim().slice(0, 600) });
+                })()
+            """.trimIndent()
+
+            val raw = evalOnActiveWebView(readCodeJs)
+            val obj = runCatching { JSONObject(raw) }.getOrNull()
+            val code = obj?.optString("code", "").orEmpty()
+            val urlMatch = obj?.optString("urlMatch", "").orEmpty()
+
+            if (code.isNotBlank() || urlMatch.isNotBlank()) {
+                val displayCode = code.ifBlank { "открыть ссылку активации" }
+                val targetUrl = if (urlMatch.startsWith("http")) urlMatch else "https://yt.be/activate"
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Код активации YouTube TV")
+                    .setMessage("Код: $displayCode\n\nНажмите кнопку ниже — код скопируется в буфер обмена и откроется yt.be/activate в обычном браузере этого телефона.")
+                    .setPositiveButton("Копировать и открыть yt.be/activate") { _, _ ->
+                        if (code.isNotBlank()) {
+                            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("YouTube TV Code", code))
+                            toast("Код $code скопирован!")
+                        }
+                        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl))) }
+                    }
+                    .setNegativeButton("Закрыть", null)
+                    .show()
+            } else {
+                val snippet = obj?.optString("snippet", "Код не обнаружен на текущей странице.")
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Код пока не виден")
+                    .setMessage("Сначала нажмите на экране YouTube TV кнопку «Войти» или «Ещё варианты» (если страница ещё грузится), либо откройте yt.be/activate вручную.\n\nТекст экрана:\n$snippet")
+                    .setPositiveButton("Открыть yt.be/activate") { _, _ ->
+                        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://yt.be/activate"))) }
+                    }
+                    .setNegativeButton("Закрыть", null)
+                    .show()
+            }
+        }
+    }
+
+    private suspend fun evalOnActiveWebView(script: String): String {
+        val deferred = CompletableDeferred<String>()
+        mainHandler.post {
+            activeWebView().evaluateJavascript(script) { value ->
+                val raw = value ?: ""
+                val unwrapped = runCatching {
+                    if (raw.startsWith("\"")) JSONObject("{\"v\":$raw}").getString("v") else raw
+                }.getOrDefault(raw)
+                deferred.complete(unwrapped)
+            }
+        }
+        return withTimeoutOrNull(4_000L) { deferred.await() } ?: ""
+    }
+
+    private fun saveCurrentPageBookmark() {
+        val wv = activeWebView()
+        val url = wv.url.orEmpty()
+        if (url.isBlank()) return
+        val title = wv.title?.replace(Regex("\\s*-\\s*YouTube$"), "")?.trim().orEmpty()
+        prefs.addBookmark(title, url)
+        toast("Сохранено в Избранное")
+    }
+
+    private fun showBookmarksDialog() {
+        val items = prefs.getBookmarks()
+        if (items.isEmpty()) {
+            AlertDialog.Builder(this)
+                .setTitle("⭐ Избранное")
+                .setMessage("Список пока пуст.\n\nНажмите кнопку ⭐ на верхней панели во время просмотра видео или канала, чтобы сохранить его локально без аккаунта Google.")
+                .setPositiveButton("Сохранить текущую") { _, _ -> saveCurrentPageBookmark() }
+                .setNegativeButton("Закрыть", null)
+                .show()
+            return
+        }
+        val labels = items.map { "${it.title}\n${it.url}" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("⭐ Избранное (${items.size})")
+            .setItems(labels) { _, idx ->
+                val picked = items[idx]
+                webAiPool.hideAllTabsToBackground()
+                youtubeWebView.visibility = View.VISIBLE
+                youtubeWebView.loadUrl(picked.url)
+                closeTvMenu()
+            }
+            .setPositiveButton("+ Сохранить текущую") { _, _ -> saveCurrentPageBookmark() }
+            .setNeutralButton("Удалить запись") { _, _ ->
+                AlertDialog.Builder(this)
+                    .setTitle("Удалить из избранного")
+                    .setItems(labels) { _, delIdx ->
+                        prefs.removeBookmark(items[delIdx].url)
+                        toast("Удалено")
+                    }
+                    .setNegativeButton("Отмена", null)
+                    .show()
+            }
+            .setNegativeButton("Закрыть", null)
+            .show()
     }
 
     private fun exitVideoFullscreen() {
@@ -410,6 +685,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         customViewCallback?.onCustomViewHidden()
         customViewCallback = null
         applySafeAreaInsets()
+        applyToolbarUi()
         if (webAiPool.visibleProviderId == null) {
             youtubeWebView.visibility = View.VISIBLE
         }
@@ -434,8 +710,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun updateMenuLabels() {
-        btnCycleNavMode.text = "🎮 Режим пульта: ${prefs.navMode.label}"
-        btnToggleUa.text = if (prefs.desktopYouTubeUa) "🖥 YouTube: ПК-версия" else "📱 YouTube: Мобильная"
+        btnCycleNavMode.text = "🎮 Пульт: ${prefs.navMode.label}"
+        btnToggleToolbar.text = if (prefs.showTopToolbar) "🧭 Панель сверху: Вкл" else "🧭 Панель сверху: Скрыта"
+        btnToggleUa.text = "🖥 Вид: ${prefs.uaProfile.label}"
         val provider = WebAiProviderRegistry.getById(prefs.selectedProviderId, prefs.customWebAiUrl)
         btnSelectAiProvider.text = "🤖 ИИ / Открыть вкладку: ${provider.name}"
         btnReturnYoutube.visibility = if (webAiPool.visibleProviderId != null) View.VISIBLE else View.GONE
@@ -480,6 +757,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun closeTvMenu() {
         tvMenuOverlay.visibility = View.GONE
+        applyToolbarUi()
         applyNavModeUi()
         activeWebView().requestFocus()
     }
@@ -487,9 +765,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private fun showYouTubeSignInDialog() {
         val options = arrayOf(
             "1. Войти через ТВ-код (youtube.com/tv → yt.be/activate)",
-            "2. Вернуться на обычный youtube.com (ПК-версия)",
+            "2. Вернуться на обычный YouTube",
             "3. Импортировать cookies (.youtube.com) вручную",
-            "4. Проверить вход в системном браузере"
+            "4. Открыть вход в системном браузере"
         )
         AlertDialog.Builder(this)
             .setTitle("Вход в YouTube аккаунт")
@@ -502,19 +780,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         youtubeWebView.loadUrl(YOUTUBE_TV_URL)
                         TelemetryLogBuffer.record("AUTH", "Opened youtube.com/tv for yt.be/activate sign-in")
                         closeTvMenu()
-                        toast("Нажмите «Войти» на экране YouTube TV, введите код на yt.be/activate с телефона, затем вернитесь на обычный youtube.com")
                     }
                     1 -> {
-                        webAiPool.hideAllTabsToBackground()
-                        youtubeWebView.visibility = View.VISIBLE
-                        youtubeWebView.settings.userAgentString =
-                            if (prefs.desktopYouTubeUa) DESKTOP_CHROME_UA else MOBILE_ANDROID_UA
-                        youtubeWebView.loadUrl(YOUTUBE_HOME)
+                        returnToYouTubeHome()
                         closeTvMenu()
                     }
                     2 -> showImportCookiesDialog()
                     3 -> {
-                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://accounts.google.com/")))
+                        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://accounts.google.com/"))) }
                     }
                 }
             }
@@ -540,7 +813,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     }
                     cm.flush()
                     TelemetryLogBuffer.record("AUTH", "Imported ${pairs.size} cookies for .youtube.com")
-                    youtubeWebView.loadUrl(YOUTUBE_HOME)
+                    returnToYouTubeHome()
                     closeTvMenu()
                     toast("Импортировано ${pairs.size} cookie")
                 }
@@ -574,6 +847,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         activeAiJob?.cancel()
         stopTts()
         readerOverlay.visibility = View.GONE
+        applyToolbarUi()
         applyNavModeUi()
         if (tvMenuOverlay.visibility == View.VISIBLE) {
             btnCycleNavMode.requestFocus()
@@ -750,12 +1024,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun showOpenUrlDialog() {
         val input = EditText(this).apply {
-            hint = "URL или поисковый запрос YouTube"
-            setText(activeWebView().url ?: YOUTUBE_HOME)
+            hint = "Запрос в YouTube или URL сайта"
             setSingleLine(true)
         }
         AlertDialog.Builder(this)
-            .setTitle("Открыть URL / Поиск")
+            .setTitle("Поиск YouTube / Открыть URL")
             .setView(input)
             .setPositiveButton("Открыть") { _, _ ->
                 val raw = input.text.toString().trim()
@@ -765,7 +1038,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         raw.contains('.') && !raw.contains(' ') -> "https://$raw"
                         else -> "https://www.youtube.com/results?search_query=${Uri.encode(raw)}"
                     }
-                    activeWebView().loadUrl(target)
+                    webAiPool.hideAllTabsToBackground()
+                    youtubeWebView.visibility = View.VISIBLE
+                    youtubeWebView.loadUrl(target)
                     closeTvMenu()
                 }
             }
@@ -1129,6 +1404,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         if (webAiPool.visibleProviderId != null) {
             webAiPool.hideAllTabsToBackground()
             youtubeWebView.visibility = View.VISIBLE
+            applyToolbarUi()
             applyNavModeUi()
             return
         }
@@ -1163,7 +1439,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 put("pageTitle", wv.title.orEmpty())
                 put("visibleTab", webAiPool.visibleProviderId ?: "youtube")
                 put("navMode", prefs.navMode.id)
-                put("desktopUa", prefs.desktopYouTubeUa)
+                put("uaProfile", prefs.uaProfile.id)
+                put("showTopToolbar", prefs.showTopToolbar)
                 put("uaString", wv.settings.userAgentString)
                 put("menuOpen", tvMenuOverlay.visibility == View.VISIBLE)
                 put("readerOpen", readerOverlay.visibility == View.VISIBLE)
@@ -1232,9 +1509,18 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         updateMenuLabels()
                     }
                     "set_ua" -> {
-                        val dt = req.optBoolean("desktopUa", true)
-                        prefs.desktopYouTubeUa = dt
-                        youtubeWebView.settings.userAgentString = if (dt) DESKTOP_CHROME_UA else MOBILE_ANDROID_UA
+                        val profileId = req.optString("profile", "")
+                        if (profileId.isNotBlank()) {
+                            prefs.uaProfile = UaProfile.fromId(profileId)
+                        } else {
+                            prefs.uaProfile = if (req.optBoolean("desktopUa", true)) UaProfile.DESKTOP else UaProfile.MOBILE
+                        }
+                        youtubeWebView.settings.userAgentString = resolveYouTubeUserAgent()
+                        updateMenuLabels()
+                    }
+                    "toggle_toolbar" -> {
+                        prefs.showTopToolbar = req.optBoolean("show", !prefs.showTopToolbar)
+                        applyToolbarUi()
                         updateMenuLabels()
                     }
                     "read_transcript" -> readCurrentTranscript(sendToAiAfter = false)
@@ -1244,12 +1530,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         if (!prov.isApi) {
                             youtubeWebView.visibility = View.INVISIBLE
                             webAiPool.showProviderTab(prov)
+                            applyToolbarUi()
                             applyNavModeUi()
                         }
                     }
                     "return_youtube" -> {
                         webAiPool.hideAllTabsToBackground()
                         youtubeWebView.visibility = View.VISIBLE
+                        applyToolbarUi()
                         applyNavModeUi()
                     }
                     "unload_ai" -> webAiPool.unloadInactiveTabs()

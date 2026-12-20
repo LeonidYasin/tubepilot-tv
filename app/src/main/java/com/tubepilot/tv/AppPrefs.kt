@@ -19,8 +19,24 @@ enum class NavMode(val id: String, val label: String) {
     }
 }
 
+enum class UaProfile(val id: String, val label: String) {
+    AUTO("auto", "Авто (Телефон: моб. / ТВ: ПК)"),
+    DESKTOP("desktop", "Всегда ПК-версия"),
+    MOBILE("mobile", "Всегда мобильная"),
+    SMART_TV("tv", "YouTube TV (SmartTV)");
+
+    fun next(): UaProfile {
+        val all = values()
+        return all[(ordinal + 1) % all.size]
+    }
+
+    companion object {
+        fun fromId(id: String?): UaProfile = values().firstOrNull { it.id == id } ?: AUTO
+    }
+}
+
 /**
- * Persistent preferences for TubePilot TV remote navigation, WebAI pool, and TunXBox endpoint.
+ * Persistent preferences for TubePilot TV remote navigation, WebAI pool, bookmarks, and TunXBox.
  */
 class AppPrefs(context: Context) {
     private val prefs: SharedPreferences =
@@ -38,6 +54,14 @@ class AppPrefs(context: Context) {
         get() = NavMode.fromId(prefs.getString("nav_mode", NavMode.SPATIAL.id))
         set(value) = prefs.edit().putString("nav_mode", value.id).apply()
 
+    var uaProfile: UaProfile
+        get() = UaProfile.fromId(prefs.getString("ua_profile", UaProfile.AUTO.id))
+        set(value) = prefs.edit().putString("ua_profile", value.id).apply()
+
+    var showTopToolbar: Boolean
+        get() = prefs.getBoolean("show_top_toolbar", true)
+        set(value) = prefs.edit().putBoolean("show_top_toolbar", value).apply()
+
     var selectedProviderId: String
         get() = prefs.getString("provider_id", "deepseek") ?: "deepseek"
         set(value) = prefs.edit().putString("provider_id", value).apply()
@@ -49,10 +73,6 @@ class AppPrefs(context: Context) {
     var maxAliveWebAiTabs: Int
         get() = prefs.getInt("max_alive_webai_tabs", defaultMaxAliveTabs).coerceIn(1, 4)
         set(value) = prefs.edit().putInt("max_alive_webai_tabs", value.coerceIn(1, 4)).apply()
-
-    var desktopYouTubeUa: Boolean
-        get() = prefs.getBoolean("desktop_yt_ua", true)
-        set(value) = prefs.edit().putBoolean("desktop_yt_ua", value).apply()
 
     var includeTimestamps: Boolean
         get() = prefs.getBoolean("include_timestamps", true)
@@ -93,4 +113,20 @@ class AppPrefs(context: Context) {
     var debugToken: String
         get() = prefs.getString("debug_token", "") ?: ""
         set(value) = prefs.edit().putString("debug_token", value.trim()).apply()
+
+    fun getBookmarks(): List<SavedBookmark> =
+        BookmarksCodec.decode(prefs.getString("bookmarks_json", "") ?: "")
+
+    fun addBookmark(title: String, url: String) {
+        val cleanUrl = WebAiProviderRegistry.normalizeHttpUrl(url)
+        if (cleanUrl.isEmpty()) return
+        val current = getBookmarks().filterNot { it.url == cleanUrl }.toMutableList()
+        current.add(0, SavedBookmark(title.ifBlank { cleanUrl }, cleanUrl, System.currentTimeMillis()))
+        prefs.edit().putString("bookmarks_json", BookmarksCodec.encode(current.take(60))).apply()
+    }
+
+    fun removeBookmark(url: String) {
+        val current = getBookmarks().filterNot { it.url == url }
+        prefs.edit().putString("bookmarks_json", BookmarksCodec.encode(current)).apply()
+    }
 }
