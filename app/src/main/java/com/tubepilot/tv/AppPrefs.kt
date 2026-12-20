@@ -87,8 +87,19 @@ class AppPrefs(context: Context) {
         set(value) = prefs.edit().putString("tunxbox_url", value.trim().trimEnd('/')).apply()
 
     var tunXboxToken: String
-        get() = prefs.getString("tunxbox_token", "") ?: ""
-        set(value) = prefs.edit().putString("tunxbox_token", value.trim()).apply()
+        get() = normalizeBearerToken(prefs.getString("tunxbox_token", "") ?: "")
+        set(value) = prefs.edit().putString("tunxbox_token", normalizeBearerToken(value)).apply()
+
+    companion object {
+        fun normalizeBearerToken(raw: String): String {
+            return raw.trim()
+                .removePrefix("Authorization:")
+                .trim()
+                .replace(Regex("^Bearer\\s+", RegexOption.IGNORE_CASE), "")
+                .trim()
+                .trim('"', '\'')
+        }
+    }
 
     var apiBaseUrl: String
         get() = prefs.getString("api_base_url", "https://api.openai.com/v1") ?: "https://api.openai.com/v1"

@@ -63,4 +63,11 @@ class CoreLogicTest {
         assertEquals(UaProfile.SMART_TV, UaProfile.MOBILE.next())
         assertEquals(UaProfile.AUTO, UaProfile.SMART_TV.next())
     }
+
+    @Test
+    fun normalizeBearerTokenStripsPrefixAndWhitespace() {
+        assertEquals("abc123", AppPrefs.normalizeBearerToken("  Bearer abc123  "))
+        assertEquals("abc123", AppPrefs.normalizeBearerToken("Authorization: bearer \"abc123\""))
+        assertEquals("abc123", AppPrefs.normalizeBearerToken("abc123"))
+    }
 }

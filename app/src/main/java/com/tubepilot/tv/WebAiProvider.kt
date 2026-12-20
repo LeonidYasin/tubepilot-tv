@@ -47,6 +47,8 @@ object WebAiProviderRegistry {
             ),
             sendSelectors = listOf(
                 "[data-testid='send-button']",
+                "div[role='button'].ds-button--primary.ds-button--filled",
+                "div.ds-button--primary.ds-button--filled",
                 "div[role='button'][aria-label*='send' i]",
                 "button[aria-label*='send' i]",
                 "button[aria-label*='отправ' i]"

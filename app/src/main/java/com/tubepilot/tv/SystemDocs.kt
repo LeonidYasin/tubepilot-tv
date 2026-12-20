@@ -68,7 +68,7 @@ TubePilot TV (v${BuildConfig.VERSION_NAME})
 4. Локальное «⭐ Избранное» (закладки видео/каналов без аккаунта Google) + помощник входа через ТВ-код (`youtube.com/tv` → `yt.be/activate`) и импорт cookies.
 5. Чтение транскриптов YouTube (json3 / xml / youtubei / DOM-панель) без изменения самого YouTube.
 6. Ленивый пул фоновых вкладок веб-ИИ (DeepSeek, Claude, ChatGPT, Qwen, Gemini, Grok, Custom URL) с общим CookieManager и ограничением числа живых вкладок (1–4) для экономии 2 ГБ ОЗУ на Mi Box 4.
-7. Map-Reduce резюме длинных видео и озвучка ответов через Android TextToSpeech.
+7. Отправка полного транскрипта как `.txt` вложения в чат веб-ИИ (DeepSeek, Claude, ChatGPT, Qwen, Gemini) или Map-Reduce резюме и озвучка ответов через Android TextToSpeech.
 8. Интеграция с TunXBox (:8766) и встроенная телеметрия/отладка (:8778).
     """.trimIndent()
 

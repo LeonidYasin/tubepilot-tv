@@ -14,6 +14,15 @@
     return r.width > 0 && r.height > 0;
   }
 
+  function isButtonDisabled(btn) {
+    if (!btn) return true;
+    if (btn.disabled) return true;
+    if (btn.getAttribute("aria-disabled") === "true") return true;
+    const cls = typeof btn.className === "string" ? btn.className.toLowerCase() : "";
+    if (cls.includes("ds-button--disabled") || cls.includes("is-disabled")) return true;
+    return false;
+  }
+
   function findInput(provider) {
     for (const sel of provider?.inputSelectors || []) {
       try {
@@ -46,40 +55,99 @@
     return picked;
   }
 
-  function findSendButton(provider, inputEl) {
+  function findComposerContainer(inputEl) {
+    if (!inputEl) return document.body;
+    const direct = inputEl.closest("form") || inputEl.closest('[class*="composer" i]');
+    if (direct) return direct;
+    let cur = inputEl;
+    for (let i = 0; i < 6 && cur.parentElement && cur.parentElement !== document.body; i++) {
+      cur = cur.parentElement;
+    }
+    return cur || document.body;
+  }
+
+  function findSendButton(provider, inputEl, includeDisabled = false) {
     for (const sel of provider?.sendSelectors || []) {
       try {
         for (const btn of document.querySelectorAll(sel)) {
           if (!isVisible(btn)) continue;
-          if (btn.disabled || btn.getAttribute("aria-disabled") === "true") continue;
+          if (!includeDisabled && isButtonDisabled(btn)) continue;
           return btn;
         }
       } catch (_) {}
     }
-    const container =
-      inputEl?.closest("form") ||
-      inputEl?.closest('[class*="composer" i]') ||
-      inputEl?.closest('[class*="input" i]') ||
-      inputEl?.parentElement?.parentElement?.parentElement ||
-      document.body;
+    const container = findComposerContainer(inputEl);
     const candidates = Array.from(container.querySelectorAll('button, div[role="button"]'));
     const valid = [];
     for (const btn of candidates) {
       if (!isVisible(btn)) continue;
-      if (btn.disabled || btn.getAttribute("aria-disabled") === "true") continue;
+      if (!includeDisabled && isButtonDisabled(btn)) continue;
       const rect = btn.getBoundingClientRect();
       if (rect.width < 16 || rect.width > 140 || rect.height < 16 || rect.height > 140) continue;
       const label = ((btn.textContent || "") + " " + (btn.getAttribute("aria-label") || "")).toLowerCase();
       if (/think|мышл|search|поиск|attach|file|файл|voice|mic/.test(label) || btn.querySelector('input[type="file"]')) {
         continue;
       }
+      const cls = typeof btn.className === "string" ? btn.className.toLowerCase() : "";
       let score = rect.left + rect.top;
+      if (cls.includes("ds-button--primary") || cls.includes("primary")) score += 2000;
       if (btn.querySelector("svg, path")) score += 400;
       if (/send|отправ|submit/.test(label)) score += 1000;
       valid.push({ btn, score });
     }
     valid.sort((a, b) => b.score - a.score);
     return valid[0]?.btn || null;
+  }
+
+  function clickReliable(btn) {
+    if (!btn) return;
+    try {
+      btn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
+      btn.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+      btn.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true }));
+      btn.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true }));
+      btn.click();
+    } catch (_) {
+      try { btn.click(); } catch (_) {}
+    }
+  }
+
+  function setPromptValue(input, promptText) {
+    input.focus();
+    const tag = (input.tagName || "").toLowerCase();
+    if (tag === "textarea" || tag === "input") {
+      const proto = tag === "textarea" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+      if (setter) {
+        setter.call(input, "");
+        setter.call(input, promptText);
+      } else {
+        input.value = promptText;
+      }
+      input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: promptText }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    } else {
+      try {
+        const sel = window.getSelection();
+        const range = document.createRange();
+        range.selectNodeContents(input);
+        sel.removeAllRanges();
+        sel.addRange(range);
+        if (!document.execCommand("insertText", false, promptText)) {
+          input.textContent = promptText;
+        }
+      } catch (_) {
+        input.textContent = promptText;
+      }
+      input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: promptText }));
+    }
+  }
+
+  function getInputLength(input) {
+    if (!input) return 0;
+    const tag = (input.tagName || "").toLowerCase();
+    if (tag === "textarea" || tag === "input") return (input.value || "").trim().length;
+    return (input.textContent || "").trim().length;
   }
 
   function inlineChildrenToMd(node) {
@@ -195,11 +263,11 @@
     const titleLower = (document.title || "").toLowerCase();
     const bodySnippet = (document.body?.innerText || "").slice(0, 1200).toLowerCase();
 
-    if (!input && (titleLower.includes("just a moment") || bodySnippet.includes("verify you are human"))) {
+    if (!input && (titleLower.includes("just a moment") || bodySnippet.includes("verify you are human") || bodySnippet.includes("закономерность ряда"))) {
       return {
         ready: false,
         reason: "challenge",
-        message: "Во вкладке ИИ открыта проверка (Cloudflare/CAPTCHA). Откройте вкладку ИИ из меню и пройдите её вручную."
+        message: "Во вкладке ИИ открыта проверка безопасности (капча). Откройте вкладку ИИ из меню и пройдите её вручную."
       };
     }
     if (!input && (window.location.pathname.includes("login") || window.location.pathname.includes("auth") || /sign in|log in|войти/.test(bodySnippet))) {
@@ -218,10 +286,29 @@
     }
     const existing = collectAssistantNodes(provider);
     const lastText = existing.length ? extractMarkdownFromElement(existing[existing.length - 1]) : "";
-    return { ready: true, assistantCount: existing.length, lastText };
+    const hasFileInput = !!document.querySelector('input[type="file"]');
+    return { ready: true, assistantCount: existing.length, lastText, hasFileInput };
   }
 
-  async function injectAndSubmit(provider, promptText) {
+  async function attachTextFile(inputEl, fileName, textContent) {
+    const fileInput = document.querySelector('input[type="file"]');
+    if (!fileInput) {
+      return { ok: false, reason: "no_file_input" };
+    }
+    try {
+      const dt = new DataTransfer();
+      const file = new File([textContent], fileName || "transcript.txt", { type: "text/plain;charset=utf-8" });
+      dt.items.add(file);
+      fileInput.files = dt.files;
+      fileInput.dispatchEvent(new Event("input", { bubbles: true }));
+      fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, reason: String(err && err.message ? err.message : err) };
+    }
+  }
+
+  async function injectAndSubmit(provider, promptText, attachmentName = "", attachmentText = "") {
     const input = findInput(provider);
     if (!input) {
       return { ok: false, error: "Поле ввода во вкладке веб-ИИ не найдено." };
@@ -230,43 +317,46 @@
     const preCount = preNodes.length;
     const preLastText = preCount > 0 ? extractMarkdownFromElement(preNodes[preCount - 1]) : "";
 
-    input.focus();
-    const tag = (input.tagName || "").toLowerCase();
-    if (tag === "textarea" || tag === "input") {
-      const proto = tag === "textarea" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-      const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
-      if (setter) setter.call(input, promptText);
-      else input.value = promptText;
-      input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: promptText }));
-      input.dispatchEvent(new Event("change", { bubbles: true }));
-    } else {
-      input.focus();
-      try {
-        const sel = window.getSelection();
-        const range = document.createRange();
-        range.selectNodeContents(input);
-        sel.removeAllRanges();
-        sel.addRange(range);
-        if (!document.execCommand("insertText", false, promptText)) {
-          input.textContent = promptText;
+    setPromptValue(input, promptText);
+    await sleep(220);
+
+    let attached = false;
+    if (attachmentText && attachmentName) {
+      const attRes = await attachTextFile(input, attachmentName, attachmentText);
+      if (attRes.ok) {
+        attached = true;
+        // Wait for WebAI to upload & parse the attached .txt file (send button enables when ready)
+        await sleep(1200);
+        for (let i = 0; i < 16; i++) {
+          const readyBtn = findSendButton(provider, input, false);
+          if (readyBtn) break;
+          await sleep(500);
         }
-      } catch (_) {
-        input.textContent = promptText;
       }
-      input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: promptText }));
     }
 
-    await sleep(260);
-    const sendBtn = findSendButton(provider, input);
-    if (sendBtn) {
-      sendBtn.click();
+    const sendBtn = findSendButton(provider, input, false) || findSendButton(provider, input, true);
+    if (sendBtn && !isButtonDisabled(sendBtn)) {
+      clickReliable(sendBtn);
     } else {
       input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true }));
       input.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true }));
     }
 
-    await sleep(250);
-    return { ok: true, preCount, preLastText };
+    await sleep(450);
+    // Retry click/Enter if prompt is still sitting in input
+    if (getInputLength(input) > 0) {
+      const retryBtn = findSendButton(provider, input, false);
+      if (retryBtn) {
+        clickReliable(retryBtn);
+      } else {
+        input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+      }
+      await sleep(350);
+    }
+
+    const cleared = getInputLength(input) === 0;
+    return { ok: true, preCount, preLastText, attached, cleared };
   }
 
   function readProgress(provider, preCount, preLastText) {
@@ -274,7 +364,7 @@
     const hasNewNode = nodes.length > preCount;
     const latestNode = nodes.length > 0 ? nodes[nodes.length - 1] : null;
     const latestText = latestNode ? extractMarkdownFromElement(latestNode) : "";
-    const textChanged = latestText && latestText !== preLastText;
+    const textChanged = Boolean(latestText && latestText !== preLastText);
 
     let isGenerating = false;
     for (const sel of provider?.stopSelectors || []) {
@@ -284,6 +374,20 @@
         }
       } catch (_) {}
       if (isGenerating) break;
+    }
+
+    // DeepSeek primary circle button turns into Stop (with <rect> or square path) during generation
+    if (!isGenerating && provider?.id === "deepseek") {
+      try {
+        const primary = document.querySelector("div.ds-button--primary.ds-button--filled");
+        if (primary && isVisible(primary) && !isButtonDisabled(primary)) {
+          const inp = findInput(provider);
+          if (inp && getInputLength(inp) === 0 && primary.querySelector("rect, svg")) {
+            // When input is empty and primary button is enabled, DeepSeek is actively streaming (stop button)
+            isGenerating = true;
+          }
+        }
+      } catch (_) {}
     }
 
     return {
@@ -298,7 +402,7 @@
     for (const sel of provider?.newChatSelectors || []) {
       try {
         for (const el of document.querySelectorAll(sel)) {
-          if (isVisible(el)) { el.click(); return true; }
+          if (isVisible(el)) { clickReliable(el); return true; }
         }
       } catch (_) {}
     }
@@ -309,8 +413,8 @@
     checkReady(provider) {
       return JSON.stringify(checkReady(provider));
     },
-    injectAndSubmit(requestId, provider, promptText) {
-      injectAndSubmit(provider, promptText)
+    injectAndSubmit(requestId, provider, promptText, attachmentName, attachmentText) {
+      injectAndSubmit(provider, promptText, attachmentName || "", attachmentText || "")
         .then((res) => {
           if (window.TubePilotNative) {
             window.TubePilotNative.onWebAiInjectResult(requestId, JSON.stringify(res));

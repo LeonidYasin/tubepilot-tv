@@ -950,6 +950,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val provider = WebAiProviderRegistry.getById(prefs.selectedProviderId, prefs.customWebAiUrl)
         val title = transcriptObj.optString("title", "YouTube видео")
         val url = transcriptObj.optString("url", "")
+        val videoId = transcriptObj.optString("videoId", "").ifBlank { "youtube" }
         val fullText = transcriptObj.optString("text", "")
 
         openReader(
@@ -960,43 +961,74 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         )
 
         activeAiJob = lifecycleScope.launch {
-            val chunkLimit = (provider.recommendedMaxChars - 4_000).coerceAtLeast(16_000)
-            val chunks = PromptBuilder.splitTextIntoChunks(fullText, chunkLimit)
-            if (chunks.isEmpty()) {
+            if (fullText.isBlank()) {
                 readerStatus.text = "Пустой транскрипт"
                 readerBody.text = "Текст субтитров пуст."
                 return@launch
             }
 
-            val finalResult: WebAiPoolManager.QueryResult = if (chunks.size == 1) {
-                val prompt = PromptBuilder.buildTranscriptPrompt(title, url, chunks[0], userTask, chunkLimit)
-                askSinglePrompt(provider, prompt, newChat = false)
-            } else {
-                val partials = mutableListOf<String>()
-                var failed: WebAiPoolManager.QueryResult? = null
-                for (i in chunks.indices) {
-                    readerStatus.text = "Map-Reduce: часть ${i + 1} из ${chunks.size} (${provider.name})..."
-                    val mapPrompt = PromptBuilder.buildMapPrompt(title, url, i, chunks.size, chunks[i])
-                    val partRes = askSinglePrompt(provider, mapPrompt, newChat = (i == 0))
-                    if (!partRes.ok) {
-                        failed = partRes
-                        break
-                    }
-                    partials.add(partRes.text)
-                    readerBody.text = partials.mapIndexed { idx, txt -> "## Часть ${idx + 1}\n$txt" }.joinToString("\n\n")
+            // 1. Prefer sending full transcript as a .txt file attachment in WebAI tabs
+            var finalResult: WebAiPoolManager.QueryResult? = null
+            if (!provider.isApi) {
+                val fileContent = buildString {
+                    appendLine("YouTube: $title")
+                    if (url.isNotBlank()) appendLine("URL: $url")
+                    appendLine()
+                    append(fullText)
                 }
-                if (failed != null) {
-                    failed
+                val filePrompt = buildString {
+                    appendLine("Изучи прикреплённый файл транскрипта видео YouTube («$title»${if (url.isNotBlank()) ", $url" else ""}) целиком.")
+                    append("Задача: $userTask")
+                }
+                val attRes = webAiPool.queryProvider(
+                    provider = provider,
+                    promptText = filePrompt,
+                    newChat = true,
+                    attachmentName = "transcript_$videoId.txt",
+                    attachmentText = fileContent,
+                    onStatus = { st -> readerStatus.text = st },
+                    onPartialText = { partial -> readerBody.text = partial }
+                )
+                if (attRes.ok || !attRes.noFileInput) {
+                    finalResult = attRes
+                }
+            }
+
+            // 2. Fallback to Direct API or Map-Reduce text chunks when provider has no file input
+            if (finalResult == null) {
+                val chunkLimit = (provider.recommendedMaxChars - 4_000).coerceAtLeast(16_000)
+                val chunks = PromptBuilder.splitTextIntoChunks(fullText, chunkLimit)
+                finalResult = if (chunks.size == 1) {
+                    val prompt = PromptBuilder.buildTranscriptPrompt(title, url, chunks[0], userTask, chunkLimit)
+                    askSinglePrompt(provider, prompt, newChat = true)
                 } else {
-                    readerStatus.text = "Map-Reduce: финальный синтез (${provider.name})..."
-                    val reducePrompt = PromptBuilder.buildReducePrompt(title, url, partials, userTask)
-                    askSinglePrompt(provider, reducePrompt, newChat = false)
+                    val partials = mutableListOf<String>()
+                    var failed: WebAiPoolManager.QueryResult? = null
+                    for (i in chunks.indices) {
+                        readerStatus.text = "Map-Reduce: часть ${i + 1} из ${chunks.size} (${provider.name})..."
+                        val mapPrompt = PromptBuilder.buildMapPrompt(title, url, i, chunks.size, chunks[i])
+                        val partRes = askSinglePrompt(provider, mapPrompt, newChat = (i == 0))
+                        if (!partRes.ok) {
+                            failed = partRes
+                            break
+                        }
+                        partials.add(partRes.text)
+                        readerBody.text = partials.mapIndexed { idx, txt -> "## Часть ${idx + 1}\n$txt" }.joinToString("\n\n")
+                    }
+                    if (failed != null) {
+                        failed
+                    } else {
+                        readerStatus.text = "Map-Reduce: финальный синтез (${provider.name})..."
+                        val reducePrompt = PromptBuilder.buildReducePrompt(title, url, partials, userTask)
+                        askSinglePrompt(provider, reducePrompt, newChat = false)
+                    }
                 }
             }
 
             if (finalResult.ok) {
-                TelemetryLogBuffer.record("WEBAI", "Query ok (${provider.id}, ${finalResult.text.length} chars)")
-                readerStatus.text = "Готово (${provider.name})"
+                val modeTag = if (finalResult.attachedFile) "файл .txt" else "текст"
+                TelemetryLogBuffer.record("WEBAI", "Query ok (${provider.id}, $modeTag, ${finalResult.text.length} chars)")
+                readerStatus.text = "Готово (${provider.name}, $modeTag)"
                 readerBody.text = finalResult.text
                 if (prefs.autoReadTts) {
                     toggleTtsReading()
@@ -1562,6 +1594,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         updateMenuLabels()
                     }
                     "read_transcript" -> readCurrentTranscript(sendToAiAfter = false)
+                    "summarize_video" -> readCurrentTranscript(sendToAiAfter = true)
                     "switch_tab" -> {
                         val pid = req.optString("providerId", "")
                         val prov = WebAiProviderRegistry.getById(pid, prefs.customWebAiUrl)

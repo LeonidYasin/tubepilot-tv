@@ -46,7 +46,9 @@ class WebAiPoolManager(
         val ok: Boolean,
         val text: String = "",
         val error: String = "",
-        val needsManualTab: Boolean = false
+        val needsManualTab: Boolean = false,
+        val attachedFile: Boolean = false,
+        val noFileInput: Boolean = false
     )
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -192,6 +194,8 @@ class WebAiPoolManager(
         provider: WebAiProvider,
         promptText: String,
         newChat: Boolean = false,
+        attachmentName: String = "",
+        attachmentText: String = "",
         onStatus: (String) -> Unit,
         onPartialText: (String) -> Unit
     ): QueryResult = withContext(Dispatchers.Main) {
@@ -233,33 +237,53 @@ class WebAiPoolManager(
             )
         }
 
+        if (attachmentText.isNotBlank() && !readyObj.optBoolean("hasFileInput", false)) {
+            return@withContext QueryResult(
+                ok = false,
+                error = "У ${provider.name} не найдено поле загрузки файла.",
+                noFileInput = true
+            )
+        }
+
         if (newChat) {
             evaluateAsync(
                 entry.webView,
                 "window.__tubePilotWebAi && window.__tubePilotWebAi.triggerNewChat(${provider.toJsJson()})"
             )
-            delay(900L)
+            delay(1100L)
         }
 
-        onStatus("Отправка запроса в ${provider.name}...")
+        onStatus(
+            if (attachmentText.isNotBlank()) "Загрузка файла $attachmentName в ${provider.name}..."
+            else "Отправка запроса в ${provider.name}..."
+        )
         val reqId = "req_${reqSeq.getAndIncrement()}"
         val deferred = CompletableDeferred<JSONObject>()
         injectCallbacks[reqId] = deferred
 
         val promptJson = JSONObject.quote(promptText)
         val reqIdJson = JSONObject.quote(reqId)
+        val attNameJson = JSONObject.quote(attachmentName)
+        val attTextJson = JSONObject.quote(attachmentText)
         entry.webView.evaluateJavascript(
-            "window.__tubePilotWebAi.injectAndSubmit($reqIdJson, ${provider.toJsJson()}, $promptJson);",
+            "window.__tubePilotWebAi.injectAndSubmit($reqIdJson, ${provider.toJsJson()}, $promptJson, $attNameJson, $attTextJson);",
             null
         )
 
-        val injectRes = withTimeoutOrNull(12_000L) { deferred.await() }
+        val injectRes = withTimeoutOrNull(22_000L) { deferred.await() }
         injectCallbacks.remove(reqId)
         if (injectRes == null || !injectRes.optBoolean("ok", false)) {
             return@withContext QueryResult(
                 ok = false,
                 error = injectRes?.optString("error")?.ifBlank { null }
                     ?: "Не удалось отправить промпт в ${provider.name}."
+            )
+        }
+        val wasAttached = injectRes.optBoolean("attached", false)
+        if (!injectRes.optBoolean("cleared", true)) {
+            return@withContext QueryResult(
+                ok = false,
+                error = "Текст остался в поле ввода ${provider.name} (кнопка отправки не сработала или файл ещё грузится). Откройте вкладку «🤖 Чат» и проверьте."
             )
         }
 
@@ -288,15 +312,15 @@ class WebAiPoolManager(
                     onPartialText(text)
                 } else if (!isGen) {
                     stablePolls += 1
-                    if (stablePolls >= 2) {
-                        return@withContext QueryResult(ok = true, text = lastText)
+                    if (stablePolls >= 3) {
+                        return@withContext QueryResult(ok = true, text = lastText, attachedFile = wasAttached)
                     }
                 }
             }
         }
 
         if (lastText.isNotBlank()) {
-            QueryResult(ok = true, text = lastText)
+            QueryResult(ok = true, text = lastText, attachedFile = wasAttached)
         } else {
             QueryResult(ok = false, error = "Превышено время ожидания ответа от ${provider.name}.")
         }
