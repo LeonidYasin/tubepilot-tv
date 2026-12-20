@@ -1,8 +1,11 @@
 package com.tubepilot.tv
 
 import android.app.ActivityManager
+import android.app.UiModeManager
 import android.content.Context
 import android.content.SharedPreferences
+import android.content.res.Configuration
+import java.security.SecureRandom
 
 enum class NavMode(val id: String, val label: String) {
     SPATIAL("spatial", "D-Pad (по элементам)"),
@@ -113,17 +116,31 @@ class AppPrefs(context: Context) {
         get() = prefs.getString("api_model", "gpt-4o-mini") ?: "gpt-4o-mini"
         set(value) = prefs.edit().putString("api_model", value.trim()).apply()
 
+    private val defaultAllowLan: Boolean = run {
+        val um = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+        um?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+    }
+
     var debugServerPort: Int
         get() = prefs.getInt("debug_server_port", 8778).coerceIn(1024, 65535)
         set(value) = prefs.edit().putInt("debug_server_port", value.coerceIn(1024, 65535)).apply()
 
     var debugAllowLan: Boolean
-        get() = prefs.getBoolean("debug_allow_lan", false)
+        get() = prefs.getBoolean("debug_allow_lan", defaultAllowLan)
         set(value) = prefs.edit().putBoolean("debug_allow_lan", value).apply()
 
     var debugToken: String
-        get() = prefs.getString("debug_token", "") ?: ""
-        set(value) = prefs.edit().putString("debug_token", value.trim()).apply()
+        get() = ensureDebugToken()
+        set(value) = prefs.edit().putString("debug_token", normalizeBearerToken(value)).apply()
+
+    fun ensureDebugToken(): String {
+        val existing = normalizeBearerToken(prefs.getString("debug_token", "") ?: "")
+        if (existing.isNotBlank()) return existing
+        val bytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        val generated = bytes.joinToString("") { "%02x".format(it.toInt() and 255) }
+        prefs.edit().putString("debug_token", generated).apply()
+        return generated
+    }
 
     fun getBookmarks(): List<SavedBookmark> =
         BookmarksCodec.decode(prefs.getString("bookmarks_json", "") ?: "")

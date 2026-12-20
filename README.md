@@ -10,11 +10,21 @@
   - `Виртуальный курсор` — плавный курсор с ускорением, автоскроллом у краёв экрана и тапами (`CursorOverlayView`).
   - `Плеер` — перемотка ±10 сек, пауза/воспроизведение и fullscreen.
   - Открытие TV-меню по кнопке `MENU` или длинному удержанию `OK` (`> 0.55 с`).
-- **Транскрипт YouTube и Map-Reduce резюме:** извлечение субтитров (`captionTracks`, `youtubei/v1/get_transcript`, DOM-панель) без модификации самого YouTube (`assets/js/yt_transcript.js`).
+- **Транскрипт YouTube и Gemini-подобная панель резюме:** извлечение субтитров (`captionTracks`, `youtubei/v1/get_transcript`, DOM-панель) без модификации самого YouTube (`assets/js/yt_transcript.js`), форматирование Markdown (`MarkdownFormatter`) в полуэкранной док-панели поверх/снизу от видео (`⛶` / `◫`), локальный кэш готовых резюме по `videoId` (`↻` для перегенерации) и **кликабельные таймкоды `[MM:SS]`**, перематывающие ролик одним нажатием.
 - **Ленивый пул фоновых вкладок веб-ИИ (`WebAiPoolManager`):** `DeepSeek Web`, `Claude Web`, `ChatGPT Web`, `Qwen Web`, `Gemini Web`, `Grok Web`, произвольный URL и прямой OpenAI-совместимый API. Сохраняет общую авторизацию через `CookieManager` и ограничивает число живых вкладок в памяти (по умолчанию `1` на устройствах с ≤ 2.5 ГБ ОЗУ).
 - **Интеграция с TunXBox (`:8766`):** живой статус VPN, просмотр и переключение профилей, перезапуск туннеля с пульта (`TunXboxClient`).
-- **Встроенная телеметрия и удалённая отладка (`:8778`):** локальный (и опционально LAN) HTTP-сервер с живыми логами WebView/консоли/пульта (`/api/v1/logs`), скриншотом экрана (`/api/v1/screenshot`), снимком DOM (`/api/v1/snapshot`), инъекцией клавиш пульта (`/api/v1/key`) и переключением входа через `youtube.com/tv` (`yt.be/activate`).
-- **Обязательное системное меню:** «О программе» (с диагностикой WebView, ABI и ОЗУ), встроенный `README` и «Справка».
+- **Обнаружение ТВ-приставки и Wi-Fi OTA-обновление (`UDP :8779` + `:8778`):** маяк `LanDiscoveryBeacon` (включается по умолчанию на Android TV) отвечает на multicast/broadcast и позволяет найти приставку через `GET /api/v1/health`, снимать телеметрию (`/api/v1/logs`, `/api/v1/screenshot`, `/api/v1/snapshot`, `/api/v1/key`) и накатывать новые APK по Wi-Fi (`POST /api/v1/update/apk` с проверкой SHA-256 и подписи через `scripts/push_to_tv.py`).
+- **Обязательное системное меню:** «О программе» (с диагностикой WebView, ABI, LAN IP и ОЗУ), встроенный `README` и «Справка».
+
+## Поиск ТВ-приставки и обновление по Wi-Fi
+
+```bash
+# Найти приставку в локальной сети (UDP 8779 + fallback /24 scan :8778):
+python3 scripts/push_to_tv.py --discover
+
+# Отправить новый APK и запустить установку (токен из Меню → Настройки → Копировать OTA-токен):
+python3 scripts/push_to_tv.py --apk app/build/outputs/apk/debug/tubepilot-tv-v0.6.0-debug.apk --token <TOKEN>
+```
 
 ## Сборка на устройстве (ARM64 Android / AGY)
 
@@ -29,4 +39,4 @@ bash gradlew --no-daemon testDebugUnitTest assembleDebug \
   -Pandroid.aapt2FromMavenOverride="$PREFIX/bin/aapt2"
 ```
 
-Готовый APK сохраняется в `app/build/outputs/apk/debug/tubepilot-tv-v0.5.2-debug.apk`.
+Готовый APK сохраняется в `app/build/outputs/apk/debug/tubepilot-tv-v0.6.0-debug.apk`.

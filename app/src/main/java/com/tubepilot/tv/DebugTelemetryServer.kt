@@ -1,5 +1,6 @@
 package com.tubepilot.tv
 
+import android.content.Context
 import android.view.KeyEvent
 import fi.iki.elonen.NanoHTTPD
 import org.json.JSONArray
@@ -7,11 +8,11 @@ import org.json.JSONObject
 import java.io.ByteArrayInputStream
 
 /**
- * Embedded localhost/LAN HTTP debug, telemetry, screenshot, and remote-control server (:8778).
- * Lets the developer or AI agent inspect live state, console logs, screenshots, DOM snapshots,
- * and inject D-Pad/navigation actions during on-device and TV-box debugging.
+ * Embedded localhost/LAN HTTP debug, telemetry, screenshot, remote-control, and APK push server (:8778).
+ * Enforces private-LAN/loopback access and Bearer token auth for non-loopback peers.
  */
 class DebugTelemetryServer(
+    private val appContext: Context,
     bindHost: String,
     port: Int,
     private val expectedTokenProvider: () -> String,
@@ -35,11 +36,44 @@ class DebugTelemetryServer(
         val remoteIp = session.remoteIpAddress ?: ""
         val isLocal = remoteIp == "127.0.0.1" || remoteIp == "::1" || remoteIp == "0:0:0:0:0:0:0:1"
 
+        if (uri == "/api/v1/health" && method == "GET") {
+            return jsonOk(
+                JSONObject()
+                    .put("status", "ready")
+                    .put("app", "TubePilot TV")
+                    .put("version", BuildConfig.VERSION_NAME)
+                    .put("versionCode", BuildConfig.VERSION_CODE)
+                    .put("port", listeningPort)
+            )
+        }
+
         val token = expectedTokenProvider().trim()
         if (!isLocal && token.isNotEmpty()) {
             val auth = session.headers["authorization"].orEmpty()
             if (auth != "Bearer $token") {
                 return jsonError(Response.Status.UNAUTHORIZED, "Invalid or missing Bearer token")
+            }
+        }
+
+        // Handle raw APK push stream before NanoHTTPD parseBody()
+        if (uri == "/api/v1/update/apk" && method == "POST") {
+            val length = session.headers["content-length"]?.toLongOrNull()
+                ?: return jsonError(Response.Status.BAD_REQUEST, "Content-Length required")
+            val query = session.parameters
+            return try {
+                val res = ApkPushInstaller.receiveRawStream(
+                    context = appContext,
+                    input = session.inputStream,
+                    contentLength = length,
+                    fileName = query["file_name"]?.firstOrNull(),
+                    expectedSha256 = query["sha256"]?.firstOrNull(),
+                    install = query["install"]?.firstOrNull()?.equals("false", ignoreCase = true) != true
+                )
+                TelemetryLogBuffer.record("UPDATE", "APK push verified: ${res.optString("fileName")} v${res.optString("versionName")}")
+                jsonOk(res)
+            } catch (t: Throwable) {
+                TelemetryLogBuffer.record("UPDATE", "APK push failed: ${t.message}", isError = true)
+                jsonError(Response.Status.BAD_REQUEST, t.message ?: t.javaClass.simpleName)
             }
         }
 
@@ -58,18 +92,11 @@ class DebugTelemetryServer(
                 uri == "/" && method == "GET" -> newFixedLengthResponse(
                     Response.Status.OK,
                     "text/plain; charset=utf-8",
-                    "TubePilot TV Telemetry :$listeningPort\nEndpoints: /api/v1/health, /api/v1/status, /api/v1/logs, /api/v1/screenshot, /api/v1/snapshot, POST /api/v1/eval, POST /api/v1/key, POST /api/v1/action"
-                )
-                uri == "/api/v1/health" && method == "GET" -> jsonOk(
-                    JSONObject()
-                        .put("status", "ready")
-                        .put("app", "TubePilot TV")
-                        .put("version", BuildConfig.VERSION_NAME)
-                        .put("port", listeningPort)
+                    "TubePilot TV Telemetry :$listeningPort\nEndpoints: /api/v1/health, /api/v1/status, /api/v1/logs, /api/v1/screenshot, /api/v1/snapshot, /api/v1/ui_audit, POST /api/v1/eval, POST /api/v1/key, POST /api/v1/action, POST /api/v1/update/apk"
                 )
                 uri == "/api/v1/status" && method == "GET" -> jsonOk(backend.getStatusJson())
                 uri == "/api/v1/logs" && method == "GET" -> {
-                    val lines = session.parms["lines"]?.toIntOrNull() ?: 120
+                    val lines = session.parameters["lines"]?.firstOrNull()?.toIntOrNull() ?: 120
                     jsonOk(JSONObject().put("logs", TelemetryLogBuffer.recent(lines)))
                 }
                 uri == "/api/v1/snapshot" && method == "GET" -> jsonOk(backend.getSnapshotJson())

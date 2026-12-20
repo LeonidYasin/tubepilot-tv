@@ -23,6 +23,12 @@ object SystemDocs {
         am?.getMemoryInfo(memInfo)
         val totalMb = memInfo.totalMem / (1024L * 1024L)
         val availMb = memInfo.availMem / (1024L * 1024L)
+        val lanIps = if (prefs.debugAllowLan) LanDiscoveryBeacon.findPhysicalLanIps() else emptyList()
+        val lanEndpoint = when {
+            !prefs.debugAllowLan -> "127.0.0.1:${prefs.debugServerPort} (только localhost)"
+            lanIps.isNotEmpty() -> "${lanIps.joinToString(", ")}:${prefs.debugServerPort} (LAN + UDP ${LanDiscoveryBeacon.DISCOVERY_PORT})"
+            else -> "0.0.0.0:${prefs.debugServerPort} (LAN + UDP ${LanDiscoveryBeacon.DISCOVERY_PORT})"
+        }
 
         return buildString {
             appendLine("TubePilot TV")
@@ -31,18 +37,20 @@ object SystemDocs {
             appendLine("Сборка: ${BuildConfig.BUILD_TYPE}")
             appendLine()
             appendLine("Назначение:")
-            appendLine("Лёгкий TV-браузер для Android TV / TV-приставок (Xiaomi Mi Box 4, Vontar X3 и др.) с нетронутым веб-YouTube, управлением с пульта, чтением транскриптов, фоновым ленивым пулом веб-ИИ и локальной интеграцией с TunXBox.")
+            appendLine("Лёгкий TV-браузер для Android TV / TV-приставок (Xiaomi Mi Box 4, Vontar X3 и др.) с нетронутым веб-YouTube, управлением с пульта, чтением транскриптов, Gemini-подобной док-панелью резюме с кликабельными таймкодами, фоновым ленивым пулом веб-ИИ, интеграцией с TunXBox и Wi-Fi OTA обновлением/телеметрией.")
             appendLine()
             appendLine("Реальные источники данных и интеграции:")
             appendLine("• YouTube (https://www.youtube.com/) — воспроизведение и субтитры (captionTracks / youtubei / DOM)")
             appendLine("• Фоновые WebAI-вкладки (DeepSeek, Claude, ChatGPT, Qwen, Gemini, Grok или произвольный URL)")
             appendLine("• Прямой OpenAI-совместимый API (${prefs.apiBaseUrl})")
             appendLine("• TunXBox LAN/Localhost API (${prefs.tunXboxBaseUrl})")
-            appendLine("• Встроенная телеметрия/отладка: :${prefs.debugServerPort} (LAN: ${if (prefs.debugAllowLan) "вкл" else "только localhost"})")
+            appendLine("• Отладка / Wi-Fi OTA (/api/v1/update/apk): $lanEndpoint")
             appendLine()
             appendLine("Разрешения Android:")
             appendLine("• INTERNET — загрузка YouTube, веб-ИИ и локального API TunXBox")
-            appendLine("• ACCESS_NETWORK_STATE — проверка сетевой доступности")
+            appendLine("• ACCESS_NETWORK_STATE / ACCESS_WIFI_STATE / CHANGE_WIFI_MULTICAST_STATE — обнаружение приставки в Wi-Fi (UDP ${LanDiscoveryBeacon.DISCOVERY_PORT})")
+            appendLine("• REQUEST_INSTALL_PACKAGES — установка проверенных APK-обновлений по Wi-Fi (push_to_tv.py)")
+            appendLine("• FOREGROUND_SERVICE — удержание локального/LAN сервера телеметрии (:8778) и маяка (UDP :${LanDiscoveryBeacon.DISCOVERY_PORT})")
             appendLine()
             appendLine("Локальная диагностика устройства:")
             appendLine("• Android SDK: ${Build.VERSION.SDK_INT} (${Build.VERSION.RELEASE})")
@@ -68,8 +76,8 @@ TubePilot TV (v${BuildConfig.VERSION_NAME})
 4. Локальное «⭐ Избранное» (закладки видео/каналов без аккаунта Google) + помощник входа через ТВ-код (`youtube.com/tv` → `yt.be/activate`) и импорт cookies.
 5. Чтение транскриптов YouTube (json3 / xml / youtubei / DOM-панель) без изменения самого YouTube.
 6. Ленивый пул фоновых вкладок веб-ИИ (DeepSeek, Claude, ChatGPT, Qwen, Gemini, Grok, Custom URL) с общим CookieManager и ограничением числа живых вкладок (1–4) для экономии 2 ГБ ОЗУ на Mi Box 4.
-7. Отправка полного транскрипта как `.txt` вложения в чат веб-ИИ (DeepSeek, Claude, ChatGPT, Qwen, Gemini) или Map-Reduce резюме и озвучка ответов через Android TextToSpeech.
-8. Интеграция с TunXBox (:8766) и встроенная телеметрия/отладка (:8778).
+7. Gemini-подобная док-панель резюме поверх/снизу видео (⛶/◫), отправка транскрипта как `.txt` вложения, локальный кэш резюме (↻), кликабельные таймкоды `[MM:SS]` для перемотки и озвучка TTS.
+8. Интеграция с TunXBox (:8766), встроенная телеметрия (:8778), поиск приставки в Wi-Fi (UDP :8779) и обновление APK по локальной сети (`scripts/push_to_tv.py`).
     """.trimIndent()
 
     val helpText: String = """
@@ -96,5 +104,9 @@ TubePilot TV (v${BuildConfig.VERSION_NAME})
 5. Подключение TunXBox:
    • В приложении TunXBox включите локальный сервер (:8766) и разрешение Remote Control.
    • В TubePilot TV откройте TV-меню → «Настройки» и введите Bearer-токен из TunXBox.
+
+6. Резюме с таймкодами и обновление ТВ-приставки по Wi-Fi:
+   • Нажмите «✨ ИИ» во время видео: резюме откроется в док-панели, не закрывая плеер. Нажмите на любой [MM:SS] для перемотки видео, ⛶/◫ — развернуть на весь экран, ↻ — перегенерировать.
+   • На Android TV LAN-обнаружение (UDP :8779) и сервер (:8778) включены по умолчанию; токен OTA можно скопировать в Меню → «Настройки» → «Копировать OTA-токен».
     """.trimIndent()
 }

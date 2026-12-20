@@ -29,9 +29,12 @@ class TelemetryKeepAliveService : Service() {
         @Volatile
         private var server: DebugTelemetryServer? = null
 
+        @Volatile
+        private var beacon: LanDiscoveryBeacon? = null
+
         fun start(context: Context, prefs: AppPrefs, backend: DebugTelemetryServer.Backend) {
             backendRef = backend
-            restartServer(prefs)
+            restartServer(context.applicationContext, prefs)
             val intent = Intent(context, TelemetryKeepAliveService::class.java)
             runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -50,22 +53,32 @@ class TelemetryKeepAliveService : Service() {
             }
         }
 
-        fun restartServer(prefs: AppPrefs) {
+        fun restartServer(context: Context, prefs: AppPrefs) {
             stopServer()
             val backend = backendRef ?: return
+            val appCtx = context.applicationContext
             val bindHost = if (prefs.debugAllowLan) "0.0.0.0" else "127.0.0.1"
             val port = prefs.debugServerPort
+            prefs.ensureDebugToken()
             runCatching {
-                val srv = DebugTelemetryServer(bindHost, port, { prefs.debugToken }, backend)
+                val srv = DebugTelemetryServer(appCtx, bindHost, port, { prefs.debugToken }, backend)
                 srv.start()
                 server = srv
                 TelemetryLogBuffer.record("APP", "Telemetry server active on $bindHost:$port")
+                if (prefs.debugAllowLan) {
+                    val b = LanDiscoveryBeacon(appCtx, srv.listeningPort)
+                    b.start()
+                    beacon = b
+                    TelemetryLogBuffer.record("APP", "LAN discovery beacon active on UDP ${LanDiscoveryBeacon.DISCOVERY_PORT}")
+                }
             }.onFailure { err ->
                 TelemetryLogBuffer.record("APP", "Telemetry server start failed: ${err.message}", isError = true)
             }
         }
 
         private fun stopServer() {
+            runCatching { beacon?.stop() }
+            beacon = null
             runCatching { server?.stop() }
             server = null
         }

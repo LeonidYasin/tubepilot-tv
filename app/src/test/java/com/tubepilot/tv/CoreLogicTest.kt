@@ -70,4 +70,30 @@ class CoreLogicTest {
         assertEquals("abc123", AppPrefs.normalizeBearerToken("Authorization: bearer \"abc123\""))
         assertEquals("abc123", AppPrefs.normalizeBearerToken("abc123"))
     }
+
+    @Test
+    fun parseTimestampSecondsSupportsMmSsAndHhMmSs() {
+        assertEquals(185, MarkdownFormatter.parseTimestampSeconds("03:05"))
+        assertEquals(3723, MarkdownFormatter.parseTimestampSeconds("1:02:03"))
+        assertEquals(null, MarkdownFormatter.parseTimestampSeconds("99:99"))
+        assertEquals(null, MarkdownFormatter.parseTimestampSeconds("text"))
+    }
+
+    @Test
+    fun apkSanitizeAndSha256NormalizationValidateCorrectly() {
+        assertEquals("tubepilot-tv-v0.6.0-debug.apk", ApkPushInstaller.sanitizeFileName("../dir/tubepilot-tv-v0.6.0-debug.apk"))
+        assertEquals("bad_name.apk", ApkPushInstaller.sanitizeFileName("bad name"))
+        val sha = "A".repeat(64)
+        assertEquals("a".repeat(64), ApkPushInstaller.normalizeSha256("  $sha "))
+        assertEquals(null, ApkPushInstaller.normalizeSha256("   "))
+    }
+
+    @Test
+    fun lanInterfaceFilterRejectsVirtualTunnels() {
+        assertTrue(LanDiscoveryBeacon.isPhysicalLanInterface("wlan0"))
+        assertTrue(LanDiscoveryBeacon.isPhysicalLanInterface("eth0"))
+        assertFalse(LanDiscoveryBeacon.isPhysicalLanInterface("tun0"))
+        assertFalse(LanDiscoveryBeacon.isPhysicalLanInterface("lo"))
+        assertFalse(LanDiscoveryBeacon.isPhysicalLanInterface(""))
+    }
 }
