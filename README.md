@@ -1,0 +1,29 @@
+# TubePilot TV
+
+Лёгкий Kotlin Android TV-браузер на системном `WebView` для ТВ-приставок (**Xiaomi Mi Box 4**, **Vontar X3** и др.) и смартфонов:
+
+- **Нетронутый веб-YouTube** (`https://www.youtube.com/`) с переключением ПК / Мобильный User-Agent и полноэкранным видео.
+- **Управление с TV-пульта (3 режима):**
+  - `D-Pad (по элементам)` — умная подсветка кликабельных элементов (`assets/js/tv_nav.js`) и автопрокрутка.
+  - `Виртуальный курсор` — плавный курсор с ускорением, автоскроллом у краёв экрана и тапами (`CursorOverlayView`).
+  - `Плеер` — перемотка ±10 сек, пауза/воспроизведение и fullscreen.
+  - Открытие TV-меню по кнопке `MENU` или длинному удержанию `OK` (`> 0.55 с`).
+- **Транскрипт YouTube и Map-Reduce резюме:** извлечение субтитров (`captionTracks`, `youtubei/v1/get_transcript`, DOM-панель) без модификации самого YouTube (`assets/js/yt_transcript.js`).
+- **Ленивый пул фоновых вкладок веб-ИИ (`WebAiPoolManager`):** `DeepSeek Web`, `Claude Web`, `ChatGPT Web`, `Qwen Web`, `Gemini Web`, `Grok Web`, произвольный URL и прямой OpenAI-совместимый API. Сохраняет общую авторизацию через `CookieManager` и ограничивает число живых вкладок в памяти (по умолчанию `1` на устройствах с ≤ 2.5 ГБ ОЗУ).
+- **Интеграция с TunXBox (`:8766`):** живой статус VPN, просмотр и переключение профилей, перезапуск туннеля с пульта (`TunXboxClient`).
+- **Обязательное системное меню:** «О программе» (с диагностикой WebView, ABI и ОЗУ), встроенный `README` и «Справка».
+
+## Сборка на устройстве (ARM64 Android / AGY)
+
+```bash
+mkdir -p "$PREFIX/tmp"
+GRADLE_USER_HOME="$HOME/.gradle" \
+JAVA_HOME="$PREFIX/lib/jvm/java-17-openjdk" \
+_JAVA_OPTIONS="-Duser.home=$HOME -Djava.io.tmpdir=$PREFIX/tmp -Dorg.sqlite.tmpdir=$PREFIX/tmp" \
+bash gradlew --no-daemon testDebugUnitTest assembleDebug \
+  "-Dorg.gradle.jvmargs=-Xmx2g -Duser.home=$HOME -Djava.io.tmpdir=$PREFIX/tmp -Dorg.sqlite.tmpdir=$PREFIX/tmp" \
+  -Dkotlin.compiler.execution.strategy=in-process \
+  -Pandroid.aapt2FromMavenOverride="$PREFIX/bin/aapt2"
+```
+
+Готовый APK сохраняется в `app/build/outputs/apk/debug/tubepilot-tv-v0.1.0-debug.apk`.

@@ -1,0 +1,97 @@
+package com.tubepilot.tv
+
+import android.app.ActivityManager
+import android.content.Context
+import android.os.Build
+import android.webkit.WebView
+
+/**
+ * Provides live About diagnostics, bundled README, and remote-control Help guide
+ * for the mandatory System Menu.
+ */
+object SystemDocs {
+
+    fun buildAboutText(context: Context, prefs: AppPrefs, webAiPoolSummary: String): String {
+        val webViewPkg = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WebView.getCurrentWebViewPackage()?.let { "${it.packageName} (${it.versionName})" }
+        } else {
+            null
+        } ?: "Системный Android WebView"
+
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val memInfo = ActivityManager.MemoryInfo()
+        am?.getMemoryInfo(memInfo)
+        val totalMb = memInfo.totalMem / (1024L * 1024L)
+        val availMb = memInfo.availMem / (1024L * 1024L)
+
+        return buildString {
+            appendLine("TubePilot TV")
+            appendLine("Версия: ${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})")
+            appendLine("Package ID: ${BuildConfig.APPLICATION_ID}")
+            appendLine("Сборка: ${BuildConfig.BUILD_TYPE}")
+            appendLine()
+            appendLine("Назначение:")
+            appendLine("Лёгкий TV-браузер для Android TV / TV-приставок (Xiaomi Mi Box 4, Vontar X3 и др.) с нетронутым веб-YouTube, управлением с пульта, чтением транскриптов, фоновым ленивым пулом веб-ИИ и локальной интеграцией с TunXBox.")
+            appendLine()
+            appendLine("Реальные источники данных и интеграции:")
+            appendLine("• YouTube (https://www.youtube.com/) — воспроизведение и субтитры (captionTracks / youtubei / DOM)")
+            appendLine("• Фоновые WebAI-вкладки (DeepSeek, Claude, ChatGPT, Qwen, Gemini, Grok или произвольный URL)")
+            appendLine("• Прямой OpenAI-совместимый API (${prefs.apiBaseUrl})")
+            appendLine("• TunXBox LAN/Localhost API (${prefs.tunXboxBaseUrl})")
+            appendLine()
+            appendLine("Разрешения Android:")
+            appendLine("• INTERNET — загрузка YouTube, веб-ИИ и локального API TunXBox")
+            appendLine("• ACCESS_NETWORK_STATE — проверка сетевой доступности")
+            appendLine()
+            appendLine("Локальная диагностика устройства:")
+            appendLine("• Android SDK: ${Build.VERSION.SDK_INT} (${Build.VERSION.RELEASE})")
+            appendLine("• ABI: ${Build.SUPPORTED_ABIS.joinToString(", ")}")
+            appendLine("• ОЗУ: доступно $availMb МБ из $totalMb МБ")
+            appendLine("• WebView: $webViewPkg")
+            appendLine("• $webAiPoolSummary")
+        }
+    }
+
+    val readmeText: String = """
+TubePilot TV (v${BuildConfig.VERSION_NAME})
+
+Лёгкое Android TV-приложение на Kotlin + системный WebView для приставок (Xiaomi Mi Box 4, Vontar X3 и др.) и смартфонов.
+
+Ключевые возможности:
+1. Нетронутый веб-YouTube (youtube.com) с переключением ПК / Мобильный User-Agent и полноэкранным видеоплеером.
+2. Три режима пульта:
+   - D-Pad (по элементам): умная подсветка кликабельных элементов и прокрутка.
+   - Виртуальный курсор: плавное движение с ускорением, автоскролл у краёв и эмуляция тапа.
+   - Плеер: стрелки Влево/Вправо мотают видео на ±10 сек, OK — пауза/пуск.
+3. Чтение транскриптов YouTube (json3 / xml / youtubei / DOM-панель) без изменения самого YouTube.
+4. Ленивый пул фоновых вкладок веб-ИИ (DeepSeek, Claude, ChatGPT, Qwen, Gemini, Grok, Custom URL) с общим CookieManager и ограничением числа живых вкладок (1–4) для экономии 2 ГБ ОЗУ на Mi Box 4.
+5. Map-Reduce резюме длинных видео и озвучка ответов через Android TextToSpeech.
+6. Интеграция с TunXBox (:8766): статус VPN, список и переключение профилей, перезапуск туннеля с пульта.
+    """.trimIndent()
+
+    val helpText: String = """
+Справка по управлению пультом
+
+1. Открытие TV-меню:
+   • Нажмите кнопку MENU на пульте, ИЛИ
+   • Удерживайте кнопку OK / Центр (более 0.5 сек).
+
+2. Режимы пульта:
+   • D-Pad (по элементам) — стрелки перепрыгивают по ссылкам, видео и кнопкам с жёлтой рамкой. Короткий OK нажимает элемент.
+   • Виртуальный курсор — стрелки двигают жёлтый указатель по экрану, у краёв страница сама прокручивается, короткий OK кликает в точку.
+   • Плеер — Влево/Вправо перематывают видео на ±10 сек, OK ставит паузу/воспроизведение.
+
+3. Кнопка BACK («Назад»):
+   • Закрывает открытую шторку TV-меню или окно ответа ИИ,
+   • Выходит из полноэкранного режима видео,
+   • Возвращается назад по истории страницы (или по длинному/повторному нажатию закрывает приложение).
+
+4. Как войти в веб-ИИ (DeepSeek, Claude, ChatGPT, Gemini и др.):
+   • Откройте TV-меню → «Выбор / Вкладка ИИ» → выберите нужного провайдера → «Открыть вкладку ИИ на экран».
+   • Войдите в аккаунт один раз: сессия сохранится в общем CookieManager, даже если фоновая вкладка позже выгрузится ради экономии памяти.
+
+5. Подключение TunXBox:
+   • В приложении TunXBox включите локальный сервер (:8766) и разрешение Remote Control.
+   • В TubePilot TV откройте TV-меню → «Настройки» и введите Bearer-токен из TunXBox.
+    """.trimIndent()
+}
