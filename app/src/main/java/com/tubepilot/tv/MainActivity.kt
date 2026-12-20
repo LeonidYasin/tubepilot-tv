@@ -2,18 +2,28 @@ package com.tubepilot.tv
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.view.KeyEvent
+import android.view.PixelCopy
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
+import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -27,27 +37,37 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     companion object {
         private const val YOUTUBE_HOME = "https://www.youtube.com/"
+        private const val YOUTUBE_TV_URL = "https://www.youtube.com/tv"
         private const val DESKTOP_CHROME_UA =
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         private const val MOBILE_ANDROID_UA =
-            "Mozilla/5.0 (Linux; Android 13; TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+            "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+        private const val SMART_TV_UA =
+            "Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/108.0.5359.211 Safari/537.36 SmartTV"
     }
 
     private lateinit var prefs: AppPrefs
+    private lateinit var rootContainer: FrameLayout
     private lateinit var poolContainer: FrameLayout
     private lateinit var youtubeWebView: WebView
     private lateinit var fullscreenContainer: FrameLayout
@@ -70,6 +90,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var webAiPool: WebAiPoolManager
     private val directApiClient = DirectApiClient()
     private val tunXboxClient = TunXboxClient()
+    private var telemetryServer: DebugTelemetryServer? = null
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val transcriptCallbacks = ConcurrentHashMap<String, CompletableDeferred<JSONObject>>()
@@ -87,6 +108,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private var lastTunXboxSummary: String = "TunXBox: проверка не выполнялась"
     private var lastBackPressMs: Long = 0L
     private var longPressMenuTriggered = false
+    private var sysInsetLeft = 0
+    private var sysInsetTop = 0
+    private var sysInsetRight = 0
+    private var sysInsetBottom = 0
 
     private val navJs: String by lazy { loadAsset("js/tv_nav.js") }
     private val extractorJs: String by lazy { loadAsset("js/yt_transcript.js") }
@@ -104,7 +129,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         setContentView(R.layout.activity_main)
 
         prefs = AppPrefs(this)
+        TelemetryLogBuffer.record("APP", "TubePilot TV v${BuildConfig.VERSION_NAME} started")
         bindViews()
+        setupWindowInsets()
         setupTts()
         setupYouTubeWebView()
 
@@ -120,10 +147,32 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         cursorOverlay.targetWebViewProvider = { activeWebView() }
         applyNavModeUi()
         updateMenuLabels()
+        startTelemetryServer()
         youtubeWebView.loadUrl(YOUTUBE_HOME)
     }
 
+    private fun setupWindowInsets() {
+        ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { _, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            sysInsetLeft = bars.left
+            sysInsetTop = bars.top
+            sysInsetRight = bars.right
+            sysInsetBottom = bars.bottom
+            applySafeAreaInsets()
+            insets
+        }
+    }
+
+    private fun applySafeAreaInsets() {
+        if (customView != null) {
+            rootContainer.setPadding(0, 0, 0, 0)
+        } else {
+            rootContainer.setPadding(sysInsetLeft, sysInsetTop, sysInsetRight, sysInsetBottom)
+        }
+    }
+
     private fun bindViews() {
+        rootContainer = findViewById(R.id.rootContainer)
         poolContainer = findViewById(R.id.poolContainer)
         youtubeWebView = findViewById(R.id.youtubeWebView)
         fullscreenContainer = findViewById(R.id.fullscreenContainer)
@@ -159,10 +208,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             updateMenuLabels()
         }
 
+        findViewById<Button>(R.id.btnYouTubeSignIn).setOnClickListener { showYouTubeSignInDialog() }
+
         btnToggleUa.setOnClickListener {
             prefs.desktopYouTubeUa = !prefs.desktopYouTubeUa
             youtubeWebView.settings.userAgentString =
                 if (prefs.desktopYouTubeUa) DESKTOP_CHROME_UA else MOBILE_ANDROID_UA
+            TelemetryLogBuffer.record("WEB", "Switched YouTube UA desktop=${prefs.desktopYouTubeUa}")
             updateMenuLabels()
             youtubeWebView.reload()
             closeTvMenu()
@@ -261,13 +313,44 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 return !(url.startsWith("http://") || url.startsWith("https://"))
             }
 
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                TelemetryLogBuffer.record("WEB", "Start: ${url.orEmpty()}")
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
+                TelemetryLogBuffer.record("WEB", "Finish: ${url.orEmpty()}")
                 view?.evaluateJavascript(navJs, null)
                 view?.evaluateJavascript(extractorJs, null)
+                if (url != null && url.contains("accounts.google.com")) {
+                    checkGoogleLoginBlock(view)
+                }
+            }
+
+            override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
+                if (request?.isForMainFrame == true) {
+                    val desc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) error?.description?.toString() else "WebView error"
+                    TelemetryLogBuffer.record("WEB", "MainFrame error on ${request.url}: $desc", isError = true)
+                }
+            }
+
+            override fun onReceivedHttpError(view: WebView?, request: WebResourceRequest?, errorResponse: WebResourceResponse?) {
+                if (request?.isForMainFrame == true) {
+                    TelemetryLogBuffer.record("WEB", "HTTP ${errorResponse?.statusCode} on ${request.url}", isError = true)
+                }
             }
         }
 
         youtubeWebView.webChromeClient = object : WebChromeClient() {
+            override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+                consoleMessage?.let { cm ->
+                    val isErr = cm.messageLevel() == ConsoleMessage.MessageLevel.ERROR
+                    if (isErr || cm.messageLevel() == ConsoleMessage.MessageLevel.WARNING) {
+                        TelemetryLogBuffer.record("CONSOLE", "${cm.messageLevel()}: ${cm.message()} (${cm.sourceId()}:${cm.lineNumber()})", isError = isErr)
+                    }
+                }
+                return super.onConsoleMessage(consoleMessage)
+            }
+
             override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
                 if (view == null) return
                 if (customView != null) {
@@ -276,6 +359,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 }
                 customView = view
                 customViewCallback = callback
+                applySafeAreaInsets()
                 fullscreenContainer.addView(
                     view,
                     FrameLayout.LayoutParams(
@@ -293,6 +377,17 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun checkGoogleLoginBlock(view: WebView?) {
+        view?.evaluateJavascript(
+            "(function(){var t=(document.body&&document.body.innerText)||'';return /browser or app may not be secure|приложение небезопасны|disallowed_useragent/i.test(t);})()"
+        ) { res ->
+            if (res == "true") {
+                TelemetryLogBuffer.record("AUTH", "Google blocked WebView OAuth (disallowed_useragent)", isError = true)
+                toast("Google заблокировал вход внутри WebView. Откройте «☰ Меню → 🔑 Войти в YouTube → ТВ-код (yt.be/activate)»")
+            }
+        }
+    }
+
     private fun exitVideoFullscreen() {
         val cv = customView ?: return
         fullscreenContainer.removeView(cv)
@@ -300,6 +395,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         customView = null
         customViewCallback?.onCustomViewHidden()
         customViewCallback = null
+        applySafeAreaInsets()
         if (webAiPool.visibleProviderId == null) {
             youtubeWebView.visibility = View.VISIBLE
         }
@@ -319,8 +415,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
         val tabLabel = webAiPool.visibleProviderId?.let {
             WebAiProviderRegistry.getById(it, prefs.customWebAiUrl).name.removeSuffix(" Web")
-        } ?: "YouTube"
-        hudPill.text = "$tabLabel • ${mode.label} • Меню (удерж. OK)"
+        } ?: "YT"
+        val shortMode = when (mode) {
+            NavMode.SPATIAL -> "D-Pad"
+            NavMode.CURSOR -> "Курсор"
+            NavMode.PLAYER -> "Плеер"
+        }
+        hudPill.text = "☰ Меню • $tabLabel ($shortMode)"
     }
 
     private fun updateMenuLabels() {
@@ -334,11 +435,12 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private fun refreshMenuStatus() {
         val provider = WebAiProviderRegistry.getById(prefs.selectedProviderId, prefs.customWebAiUrl)
         val activeTab = webAiPool.visibleProviderId?.let {
-            "Открыта вкладка: ${WebAiProviderRegistry.getById(it, prefs.customWebAiUrl).name}"
-        } ?: "Открыта вкладка: YouTube"
+            "Вкладка: ${WebAiProviderRegistry.getById(it, prefs.customWebAiUrl).name}"
+        } ?: "Вкладка: YouTube"
+        val debugAddr = if (prefs.debugAllowLan) "0.0.0.0:${prefs.debugServerPort}" else "127.0.0.1:${prefs.debugServerPort}"
         tvMenuStatus.text = buildString {
-            appendLine("$activeTab  |  Активный ИИ: ${provider.name}")
-            appendLine(webAiPool.activeTabSummary())
+            appendLine("$activeTab  |  ИИ: ${provider.name}")
+            appendLine("${webAiPool.activeTabSummary()}  |  Телеметрия: $debugAddr")
             append(lastTunXboxSummary)
         }
     }
@@ -371,6 +473,71 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         tvMenuOverlay.visibility = View.GONE
         applyNavModeUi()
         activeWebView().requestFocus()
+    }
+
+    private fun showYouTubeSignInDialog() {
+        val options = arrayOf(
+            "1. Войти через ТВ-код (youtube.com/tv → yt.be/activate)",
+            "2. Вернуться на обычный youtube.com (ПК-версия)",
+            "3. Импортировать cookies (.youtube.com) вручную",
+            "4. Проверить вход в системном браузере"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Вход в YouTube аккаунт")
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> {
+                        webAiPool.hideAllTabsToBackground()
+                        youtubeWebView.visibility = View.VISIBLE
+                        youtubeWebView.settings.userAgentString = SMART_TV_UA
+                        youtubeWebView.loadUrl(YOUTUBE_TV_URL)
+                        TelemetryLogBuffer.record("AUTH", "Opened youtube.com/tv for yt.be/activate sign-in")
+                        closeTvMenu()
+                        toast("Нажмите «Войти» на экране YouTube TV, введите код на yt.be/activate с телефона, затем вернитесь на обычный youtube.com")
+                    }
+                    1 -> {
+                        webAiPool.hideAllTabsToBackground()
+                        youtubeWebView.visibility = View.VISIBLE
+                        youtubeWebView.settings.userAgentString =
+                            if (prefs.desktopYouTubeUa) DESKTOP_CHROME_UA else MOBILE_ANDROID_UA
+                        youtubeWebView.loadUrl(YOUTUBE_HOME)
+                        closeTvMenu()
+                    }
+                    2 -> showImportCookiesDialog()
+                    3 -> {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://accounts.google.com/")))
+                    }
+                }
+            }
+            .setNegativeButton("Закрыть", null)
+            .show()
+    }
+
+    private fun showImportCookiesDialog() {
+        val input = EditText(this).apply {
+            hint = "Вставьте строку Cookie (например: SID=...; HSID=...; SAPISID=...)"
+            minLines = 3
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Импорт cookies для .youtube.com")
+            .setView(input)
+            .setPositiveButton("Сохранить") { _, _ ->
+                val raw = input.text.toString().trim()
+                if (raw.isNotEmpty()) {
+                    val pairs = raw.split(";").map { it.trim() }.filter { it.contains("=") }
+                    val cm = CookieManager.getInstance()
+                    pairs.forEach { p ->
+                        cm.setCookie("https://www.youtube.com", "$p; Domain=.youtube.com; Path=/; Secure")
+                    }
+                    cm.flush()
+                    TelemetryLogBuffer.record("AUTH", "Imported ${pairs.size} cookies for .youtube.com")
+                    youtubeWebView.loadUrl(YOUTUBE_HOME)
+                    closeTvMenu()
+                    toast("Импортировано ${pairs.size} cookie")
+                }
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
     }
 
     private fun openReader(
@@ -458,6 +625,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             if (res == null || !res.optBoolean("ok", false)) {
                 val err = res?.optString("error")?.ifBlank { null }
                     ?: "Не удалось получить субтитры YouTube (откройте ролик с субтитрами)."
+                TelemetryLogBuffer.record("TRANSCRIPT", err, isError = true)
                 readerStatus.text = "Ошибка извлечения"
                 readerStatus.visibility = View.VISIBLE
                 readerBody.text = err
@@ -469,6 +637,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             val text = res.optString("text", "")
             val source = res.optString("source", "")
             val lang = res.optString("language", "")
+            TelemetryLogBuffer.record("TRANSCRIPT", "Extracted ${text.length} chars via $source ($lang)")
 
             if (!sendToAiAfter) {
                 readerTitle.text = "Транскрипт: $title"
@@ -534,12 +703,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }
 
             if (finalResult.ok) {
+                TelemetryLogBuffer.record("WEBAI", "Query ok (${provider.id}, ${finalResult.text.length} chars)")
                 readerStatus.text = "Готово (${provider.name})"
                 readerBody.text = finalResult.text
                 if (prefs.autoReadTts) {
                     toggleTtsReading()
                 }
             } else {
+                TelemetryLogBuffer.record("WEBAI", "Query error (${provider.id}): ${finalResult.error}", isError = true)
                 readerStatus.text = "Ошибка (${provider.name})"
                 readerBody.text = finalResult.error
             }
@@ -583,7 +754,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     val target = when {
                         raw.startsWith("http://") || raw.startsWith("https://") -> raw
                         raw.contains('.') && !raw.contains(' ') -> "https://$raw"
-                        else -> "https://www.youtube.com/results?search_query=${android.net.Uri.encode(raw)}"
+                        else -> "https://www.youtube.com/results?search_query=${Uri.encode(raw)}"
                     }
                     activeWebView().loadUrl(target)
                     closeTvMenu()
@@ -614,12 +785,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val providers = WebAiProviderRegistry.all
         val loaded = webAiPool.loadedProviderIds()
         val labels = providers.map { p ->
-            val mark = buildString {
+            buildString {
                 if (p.id == prefs.selectedProviderId) append("✓ ")
                 append(p.name)
                 if (!p.isApi && loaded.contains(p.id)) append(" [в памяти]")
             }
-            mark
         }.toTypedArray()
 
         AlertDialog.Builder(this)
@@ -669,13 +839,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     AlertDialog.Builder(this@MainActivity)
                         .setTitle("Профили TunXBox")
                         .setItems(labels) { _, idx ->
-                            val target = profiles[idx]
-                            switchTunXboxProfile(target)
+                            switchTunXboxProfile(profiles[idx])
                         }
                         .setNegativeButton("Закрыть", null)
                         .show()
                 },
                 onFailure = { err ->
+                    TelemetryLogBuffer.record("TUNXBOX", "Profiles error: ${err.message}", isError = true)
                     AlertDialog.Builder(this@MainActivity)
                         .setTitle("TunXBox недоступен")
                         .setMessage(err.message ?: "Не удалось подключиться к ${prefs.tunXboxBaseUrl}")
@@ -692,10 +862,12 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             val res = tunXboxClient.selectProfile(prefs.tunXboxBaseUrl, prefs.tunXboxToken, profile.id, reload = true)
             res.fold(
                 onSuccess = {
+                    TelemetryLogBuffer.record("TUNXBOX", "Switched profile to ${profile.name}")
                     toast("Переключено на ${profile.name}")
                     openTvMenu()
                 },
                 onFailure = { err ->
+                    TelemetryLogBuffer.record("TUNXBOX", "Select profile error: ${err.message}", isError = true)
                     toast(err.message ?: "Ошибка переключения профиля")
                 }
             )
@@ -707,10 +879,12 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             val res = tunXboxClient.controlVpn(prefs.tunXboxBaseUrl, prefs.tunXboxToken, "reload")
             res.fold(
                 onSuccess = {
+                    TelemetryLogBuffer.record("TUNXBOX", "VPN reloaded")
                     toast("VPN перезапущен")
                     openTvMenu()
                 },
                 onFailure = { err ->
+                    TelemetryLogBuffer.record("TUNXBOX", "Reload VPN error: ${err.message}", isError = true)
                     toast(err.message ?: "Ошибка управления VPN")
                 }
             )
@@ -741,6 +915,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val etApiBase = labeledInput("Direct API Base URL:", prefs.apiBaseUrl)
         val etApiKey = labeledInput("Direct API Key:", prefs.apiKey)
         val etApiModel = labeledInput("Direct API Model:", prefs.apiModel)
+        val etDebugToken = labeledInput("Токен LAN-телеметрии (:8778):", prefs.debugToken, "Опционально для доступа по Wi-Fi")
 
         val cbTimestamps = CheckBox(this).apply {
             text = "Включать таймкоды в транскрипт"
@@ -750,13 +925,19 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             text = "Автоматически озвучивать готовый ответ ИИ (TTS)"
             isChecked = prefs.autoReadTts
         }
+        val cbDebugLan = CheckBox(this).apply {
+            text = "Разрешить LAN-доступ к телеметрии :${prefs.debugServerPort} (для отладки ТВ-приставки)"
+            isChecked = prefs.debugAllowLan
+        }
         container.addView(cbTimestamps)
         container.addView(cbAutoTts)
+        container.addView(cbDebugLan)
 
         AlertDialog.Builder(this)
             .setTitle("Настройки TubePilot TV")
             .setView(scroll)
             .setPositiveButton("Сохранить") { _, _ ->
+                val lanChanged = prefs.debugAllowLan != cbDebugLan.isChecked
                 prefs.tunXboxBaseUrl = etTunUrl.text.toString().ifBlank { "http://127.0.0.1:8766" }
                 prefs.tunXboxToken = etTunToken.text.toString()
                 prefs.maxAliveWebAiTabs = etPoolLimit.text.toString().toIntOrNull() ?: prefs.maxAliveWebAiTabs
@@ -764,8 +945,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 prefs.apiBaseUrl = etApiBase.text.toString()
                 prefs.apiKey = etApiKey.text.toString()
                 prefs.apiModel = etApiModel.text.toString()
+                prefs.debugToken = etDebugToken.text.toString()
                 prefs.includeTimestamps = cbTimestamps.isChecked
                 prefs.autoReadTts = cbAutoTts.isChecked
+                prefs.debugAllowLan = cbDebugLan.isChecked
+                if (lanChanged) {
+                    stopTelemetryServer()
+                    startTelemetryServer()
+                }
                 refreshMenuStatus()
                 toast("Настройки сохранены")
             }
@@ -775,6 +962,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val code = event.keyCode
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            TelemetryLogBuffer.record("KEY", "keyCode=$code (${KeyEvent.keyCodeToString(code)}) mode=${prefs.navMode.id}")
+        }
 
         if (code == KeyEvent.KEYCODE_MENU && event.action == KeyEvent.ACTION_UP) {
             if (readerOverlay.visibility == View.VISIBLE) {
@@ -943,6 +1133,191 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun startTelemetryServer() {
+        val bindHost = if (prefs.debugAllowLan) "0.0.0.0" else "127.0.0.1"
+        val port = prefs.debugServerPort
+        runCatching {
+            val server = DebugTelemetryServer(bindHost, port, { prefs.debugToken }, TelemetryBackend())
+            server.start()
+            telemetryServer = server
+            TelemetryLogBuffer.record("APP", "Telemetry server listening on $bindHost:$port")
+        }.onFailure { err ->
+            TelemetryLogBuffer.record("APP", "Telemetry server start failed: ${err.message}", isError = true)
+        }
+    }
+
+    private fun stopTelemetryServer() {
+        runCatching { telemetryServer?.stop() }
+        telemetryServer = null
+    }
+
+    private inner class TelemetryBackend : DebugTelemetryServer.Backend {
+        override fun getStatusJson(): JSONObject = runOnMainBlocking {
+            val wv = activeWebView()
+            val wvPkg = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                WebView.getCurrentWebViewPackage()?.let { "${it.packageName} (${it.versionName})" }
+            } else null
+            JSONObject().apply {
+                put("app", "TubePilot TV")
+                put("versionName", BuildConfig.VERSION_NAME)
+                put("versionCode", BuildConfig.VERSION_CODE)
+                put("currentUrl", wv.url.orEmpty())
+                put("pageTitle", wv.title.orEmpty())
+                put("visibleTab", webAiPool.visibleProviderId ?: "youtube")
+                put("navMode", prefs.navMode.id)
+                put("desktopUa", prefs.desktopYouTubeUa)
+                put("uaString", wv.settings.userAgentString)
+                put("menuOpen", tvMenuOverlay.visibility == View.VISIBLE)
+                put("readerOpen", readerOverlay.visibility == View.VISIBLE)
+                put("fullscreen", customView != null)
+                put("webViewPackage", wvPkg ?: "unknown")
+                put("webAiPool", webAiPool.activeTabSummary())
+                put("tunXboxSummary", lastTunXboxSummary)
+                put("lastError", TelemetryLogBuffer.lastError)
+            }
+        }
+
+        override fun getSnapshotJson(): JSONObject {
+            val script = """
+                (function() {
+                  var v = document.querySelector('video');
+                  return JSON.stringify({
+                    url: window.location.href,
+                    title: document.title || '',
+                    readyState: document.readyState,
+                    interactiveCount: document.querySelectorAll('a,button,input,textarea,[role=button]').length,
+                    video: v ? { paused: !!v.paused, currentTime: Math.floor(v.currentTime||0), duration: Math.floor(v.duration||0) } : null,
+                    bodySnippet: (document.body && document.body.innerText ? document.body.innerText : '').replace(/\s+/g,' ').trim().slice(0, 800)
+                  });
+                })()
+            """.trimIndent()
+            val res = evalJs(script)
+            val raw = res.optString("result", "")
+            val parsed = runCatching { JSONObject(raw) }.getOrNull()
+            return parsed ?: res
+        }
+
+        override fun evalJs(js: String): JSONObject {
+            val deferred = CompletableDeferred<String?>()
+            mainHandler.post {
+                activeWebView().evaluateJavascript(js) { value ->
+                    deferred.complete(value)
+                }
+            }
+            val raw = runBlocking { withTimeoutOrNull(4_000L) { deferred.await() } }
+            if (raw == null) return JSONObject().put("ok", false).put("error", "eval timeout")
+            val unwrapped = runCatching {
+                if (raw.startsWith("\"")) JSONObject("{\"v\":$raw}").getString("v") else raw
+            }.getOrDefault(raw)
+            return JSONObject().put("ok", true).put("result", unwrapped)
+        }
+
+        override fun dispatchRemoteKey(keyCode: Int): JSONObject {
+            mainHandler.post {
+                val now = SystemClock.uptimeMillis()
+                dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0))
+                dispatchKeyEvent(KeyEvent(now, now + 20L, KeyEvent.ACTION_UP, keyCode, 0))
+            }
+            return JSONObject().put("ok", true).put("keyCode", keyCode)
+        }
+
+        override fun performAction(req: JSONObject): JSONObject {
+            val action = req.optString("action", "")
+            mainHandler.post {
+                when (action) {
+                    "open_menu" -> openTvMenu()
+                    "close_menu" -> closeTvMenu()
+                    "navigate" -> req.optString("url", "").takeIf { it.isNotBlank() }?.let { activeWebView().loadUrl(it) }
+                    "set_nav_mode" -> {
+                        prefs.navMode = NavMode.fromId(req.optString("mode", ""))
+                        applyNavModeUi()
+                        updateMenuLabels()
+                    }
+                    "set_ua" -> {
+                        val dt = req.optBoolean("desktopUa", true)
+                        prefs.desktopYouTubeUa = dt
+                        youtubeWebView.settings.userAgentString = if (dt) DESKTOP_CHROME_UA else MOBILE_ANDROID_UA
+                        updateMenuLabels()
+                    }
+                    "read_transcript" -> readCurrentTranscript(sendToAiAfter = false)
+                    "switch_tab" -> {
+                        val pid = req.optString("providerId", "")
+                        val prov = WebAiProviderRegistry.getById(pid, prefs.customWebAiUrl)
+                        if (!prov.isApi) {
+                            youtubeWebView.visibility = View.INVISIBLE
+                            webAiPool.showProviderTab(prov)
+                            applyNavModeUi()
+                        }
+                    }
+                    "return_youtube" -> {
+                        webAiPool.hideAllTabsToBackground()
+                        youtubeWebView.visibility = View.VISIBLE
+                        applyNavModeUi()
+                    }
+                    "unload_ai" -> webAiPool.unloadInactiveTabs()
+                }
+            }
+            return JSONObject().put("ok", true).put("action", action)
+        }
+
+        override fun importCookies(url: String, cookies: List<String>): JSONObject {
+            val cm = CookieManager.getInstance()
+            cookies.forEach { cm.setCookie(url, it) }
+            cm.flush()
+            TelemetryLogBuffer.record("AUTH", "Imported ${cookies.size} cookies via telemetry API")
+            return JSONObject().put("ok", true).put("count", cookies.size)
+        }
+
+        override fun captureScreenshotPng(): ByteArray? {
+            val w = window.decorView.width
+            val h = window.decorView.height
+            if (w <= 0 || h <= 0) return null
+            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val latch = CountDownLatch(1)
+            var copyOk = false
+            mainHandler.post {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    runCatching {
+                        PixelCopy.request(window, bmp, { result ->
+                            copyOk = (result == PixelCopy.SUCCESS)
+                            latch.countDown()
+                        }, mainHandler)
+                    }.onFailure {
+                        runCatching {
+                            val canvas = Canvas(bmp)
+                            window.decorView.draw(canvas)
+                            copyOk = true
+                        }
+                        latch.countDown()
+                    }
+                } else {
+                    runCatching {
+                        val canvas = Canvas(bmp)
+                        window.decorView.draw(canvas)
+                        copyOk = true
+                    }
+                    latch.countDown()
+                }
+            }
+            latch.await(3, TimeUnit.SECONDS)
+            if (!copyOk) {
+                bmp.recycle()
+                return null
+            }
+            val out = ByteArrayOutputStream()
+            bmp.compress(Bitmap.CompressFormat.PNG, 90, out)
+            bmp.recycle()
+            return out.toByteArray()
+        }
+
+        private fun <T> runOnMainBlocking(block: () -> T): T {
+            if (Looper.myLooper() == Looper.getMainLooper()) return block()
+            val deferred = CompletableDeferred<T>()
+            mainHandler.post { deferred.complete(block()) }
+            return runBlocking { deferred.await() }
+        }
+    }
+
     private fun loadAsset(path: String): String {
         return assets.open(path).bufferedReader().use { it.readText() }
     }
@@ -964,6 +1339,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     override fun onDestroy() {
         mainHandler.removeCallbacksAndMessages(null)
+        stopTelemetryServer()
         activeAiJob?.cancel()
         tts?.stop()
         tts?.shutdown()

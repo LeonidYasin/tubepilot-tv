@@ -38,6 +38,7 @@ object SystemDocs {
             appendLine("• Фоновые WebAI-вкладки (DeepSeek, Claude, ChatGPT, Qwen, Gemini, Grok или произвольный URL)")
             appendLine("• Прямой OpenAI-совместимый API (${prefs.apiBaseUrl})")
             appendLine("• TunXBox LAN/Localhost API (${prefs.tunXboxBaseUrl})")
+            appendLine("• Встроенная телеметрия/отладка: :${prefs.debugServerPort} (LAN: ${if (prefs.debugAllowLan) "вкл" else "только localhost"})")
             appendLine()
             appendLine("Разрешения Android:")
             appendLine("• INTERNET — загрузка YouTube, веб-ИИ и локального API TunXBox")

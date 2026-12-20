@@ -7,6 +7,5 @@
         <item name="android:windowBackground">@color/tv_bg</item>
         <item name="android:statusBarColor">@color/tv_bg</item>
         <item name="android:navigationBarColor">@color/tv_bg</item>
-        <item name="android:windowFullscreen">true</item>
     </style>
 </resources>

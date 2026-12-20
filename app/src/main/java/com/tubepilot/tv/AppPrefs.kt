@@ -81,4 +81,16 @@ class AppPrefs(context: Context) {
     var apiModel: String
         get() = prefs.getString("api_model", "gpt-4o-mini") ?: "gpt-4o-mini"
         set(value) = prefs.edit().putString("api_model", value.trim()).apply()
+
+    var debugServerPort: Int
+        get() = prefs.getInt("debug_server_port", 8778).coerceIn(1024, 65535)
+        set(value) = prefs.edit().putInt("debug_server_port", value.coerceIn(1024, 65535)).apply()
+
+    var debugAllowLan: Boolean
+        get() = prefs.getBoolean("debug_allow_lan", false)
+        set(value) = prefs.edit().putBoolean("debug_allow_lan", value).apply()
+
+    var debugToken: String
+        get() = prefs.getString("debug_token", "") ?: ""
+        set(value) = prefs.edit().putString("debug_token", value.trim()).apply()
 }

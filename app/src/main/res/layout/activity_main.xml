@@ -33,21 +33,23 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
-    <!-- Compact HUD pill (clickable on phone; non-focusable so it never steals D-Pad) -->
+    <!-- Compact HUD pill (bottom-end so YouTube top bar & Sign-In stay 100% clear) -->
     <TextView
         android:id="@+id/hudPill"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_gravity="top|end"
-        android:layout_margin="12dp"
+        android:layout_gravity="bottom|end"
+        android:layout_marginEnd="12dp"
+        android:layout_marginBottom="12dp"
+        android:alpha="0.82"
         android:background="@drawable/tv_button_bg"
         android:clickable="true"
         android:focusable="false"
-        android:paddingStart="12dp"
-        android:paddingTop="6dp"
-        android:paddingEnd="12dp"
-        android:paddingBottom="6dp"
-        android:text="YouTube • D-Pad • Меню (удерж. OK)"
+        android:paddingStart="10dp"
+        android:paddingTop="5dp"
+        android:paddingEnd="10dp"
+        android:paddingBottom="5dp"
+        android:text="☰ Меню • D-Pad"
         android:textColor="@color/tv_text_primary"
         android:textSize="12sp" />
 
@@ -157,14 +159,27 @@
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginBottom="14dp"
+                    android:layout_marginBottom="8dp"
                     android:orientation="horizontal">
+
+                    <Button
+                        android:id="@+id/btnYouTubeSignIn"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="8dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/tv_button_bg"
+                        android:focusable="true"
+                        android:padding="12dp"
+                        android:text="🔑 Войти в YouTube"
+                        android:textAllCaps="false"
+                        android:textColor="@color/tv_text_primary"
+                        android:textSize="14sp" />
 
                     <Button
                         android:id="@+id/btnToggleUa"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:layout_marginEnd="8dp"
                         android:layout_weight="1"
                         android:background="@drawable/tv_button_bg"
                         android:focusable="true"
@@ -173,6 +188,13 @@
                         android:textAllCaps="false"
                         android:textColor="@color/tv_text_primary"
                         android:textSize="14sp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="14dp"
+                    android:orientation="horizontal">
 
                     <Button
                         android:id="@+id/btnReloadPage"

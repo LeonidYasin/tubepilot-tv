@@ -144,6 +144,7 @@ class WebAiPoolManager(
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 entry.pageFinished = true
+                TelemetryLogBuffer.record("WEBAI", "Loaded ${provider.id}: ${url.orEmpty()}")
                 view?.evaluateJavascript(bridgeAssetJsProvider(), null)
                 view?.evaluateJavascript(navAssetJsProvider(), null)
             }
@@ -152,6 +153,7 @@ class WebAiPoolManager(
 
         poolContainer.addView(wv)
         pool[provider.id] = entry
+        TelemetryLogBuffer.record("WEBAI", "Created WebView tab: ${provider.id}")
         wv.loadUrl(provider.homeUrl)
         return entry
     }
