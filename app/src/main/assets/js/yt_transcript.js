@@ -325,7 +325,7 @@
         if (apiKey && ytCtx) {
           let trParams = findTranscriptParamsInObject(window.ytInitialData);
           if (!trParams && videoId) {
-            const htmlResp = await fetch(`https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`, { credentials: "same-origin" }).catch(() => null);
+            const htmlResp = await fetch(`${window.location.origin}/watch?v=${encodeURIComponent(videoId)}`, { credentials: "same-origin" }).catch(() => null);
             const html = htmlResp && htmlResp.ok ? await htmlResp.text() : "";
             const pm = html.match(/"getTranscriptEndpoint"\s*:\s*\{\s*"params"\s*:\s*"([^"]+)"/);
             if (pm) trParams = pm[1];

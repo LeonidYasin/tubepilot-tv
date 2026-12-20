@@ -341,6 +341,7 @@
     const preNodes = collectAssistantNodes(provider);
     const preCount = preNodes.length;
     const preLastText = preCount > 0 ? extractMarkdownFromElement(preNodes[preCount - 1]) : "";
+    const startUrl = window.location.href;
 
     setPromptValue(input, promptText);
     await sleep(220);
@@ -370,10 +371,12 @@
       input.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true }));
     }
 
-    for (let w = 0; w < 8; w++) {
+    for (let w = 0; w < 22; w++) {
       await sleep(300);
-      if (getInputLength(input) === 0) break;
-      if (w === 2) {
+      if (getInputLength(input) === 0 || window.location.href !== startUrl || collectAssistantNodes(provider).length > preCount) {
+        break;
+      }
+      if (w === 6) {
         const retryBtn = findSendButton(provider, input, false);
         if (retryBtn) {
           clickReliable(retryBtn);
@@ -383,7 +386,10 @@
       }
     }
 
-    const cleared = getInputLength(input) === 0;
+    const cleared =
+      getInputLength(input) === 0 ||
+      window.location.href !== startUrl ||
+      collectAssistantNodes(provider).length > preCount;
     return { ok: true, preCount, preLastText, attached, cleared };
   }
 
