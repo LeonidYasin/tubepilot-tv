@@ -166,6 +166,7 @@ class WebAiPoolManager(
             databaseEnabled = true
             useWideViewPort = true
             loadWithOverviewMode = true
+            textZoom = 100
             userAgentString = desktopUserAgent
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             setSupportZoom(true)

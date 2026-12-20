@@ -21,6 +21,7 @@ class DebugTelemetryServer(
     interface Backend {
         fun getStatusJson(): JSONObject
         fun getSnapshotJson(): JSONObject
+        fun getUiAuditJson(): JSONObject
         fun evalJs(js: String): JSONObject
         fun dispatchRemoteKey(keyCode: Int): JSONObject
         fun performAction(req: JSONObject): JSONObject
@@ -72,6 +73,7 @@ class DebugTelemetryServer(
                     jsonOk(JSONObject().put("logs", TelemetryLogBuffer.recent(lines)))
                 }
                 uri == "/api/v1/snapshot" && method == "GET" -> jsonOk(backend.getSnapshotJson())
+                uri == "/api/v1/ui_audit" && method == "GET" -> jsonOk(backend.getUiAuditJson())
                 uri == "/api/v1/screenshot" && method == "GET" -> {
                     val png = backend.captureScreenshotPng()
                     if (png == null || png.isEmpty()) {

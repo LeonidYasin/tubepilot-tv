@@ -170,9 +170,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         if (prefs.uaProfile == UaProfile.AUTO && webAiPool.visibleProviderId == null) {
-            val targetUa = resolveYouTubeUserAgent()
-            if (youtubeWebView.settings.userAgentString != targetUa) {
-                youtubeWebView.settings.userAgentString = targetUa
+            val prevUa = youtubeWebView.settings.userAgentString
+            applyYouTubeWebSettingsUa()
+            if (youtubeWebView.settings.userAgentString != prevUa) {
                 TelemetryLogBuffer.record("WEB", "Orientation changed -> updated Auto UA")
             }
         }
@@ -193,6 +193,15 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 if (!isTvDevice() && isPortrait) MOBILE_ANDROID_UA else DESKTOP_CHROME_UA
             }
         }
+    }
+
+    private fun applyYouTubeWebSettingsUa() {
+        val ua = resolveYouTubeUserAgent()
+        val isMobile = (ua == MOBILE_ANDROID_UA)
+        youtubeWebView.settings.userAgentString = ua
+        youtubeWebView.settings.loadWithOverviewMode = !isMobile
+        youtubeWebView.settings.useWideViewPort = !isMobile
+        youtubeWebView.settings.textZoom = 100
     }
 
     private fun requestNotificationPermissionIfNeeded() {
@@ -296,7 +305,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         btnToggleUa.setOnClickListener {
             prefs.uaProfile = prefs.uaProfile.next()
-            youtubeWebView.settings.userAgentString = resolveYouTubeUserAgent()
+            applyYouTubeWebSettingsUa()
             TelemetryLogBuffer.record("WEB", "Switched UA profile=${prefs.uaProfile.id}")
             updateMenuLabels()
             if (prefs.uaProfile == UaProfile.SMART_TV) {
@@ -366,7 +375,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         if (prefs.uaProfile == UaProfile.SMART_TV) {
             prefs.uaProfile = UaProfile.AUTO
         }
-        youtubeWebView.settings.userAgentString = resolveYouTubeUserAgent()
+        applyYouTubeWebSettingsUa()
         youtubeWebView.loadUrl(YOUTUBE_HOME)
         applyToolbarUi()
         applyNavModeUi()
@@ -420,14 +429,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             domStorageEnabled = true
             databaseEnabled = true
             mediaPlaybackRequiresUserGesture = false
-            useWideViewPort = true
-            loadWithOverviewMode = true
-            userAgentString = resolveYouTubeUserAgent()
+            textZoom = 100
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             setSupportZoom(true)
             builtInZoomControls = true
             displayZoomControls = false
         }
+        applyYouTubeWebSettingsUa()
         CookieManager.getInstance().apply {
             setAcceptCookie(true)
             setAcceptThirdPartyCookies(youtubeWebView, true)
@@ -443,6 +451,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 TelemetryLogBuffer.record("WEB", "Start: ${url.orEmpty()}")
                 updateTvModeBarForUrl(url.orEmpty())
+                view?.evaluateJavascript(extractorJs, null)
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
@@ -1470,6 +1479,35 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             val raw = res.optString("result", "")
             val parsed = runCatching { JSONObject(raw) }.getOrNull()
             return parsed ?: res
+        }
+
+        override fun getUiAuditJson(): JSONObject = runOnMainBlocking {
+            val tbIds = listOf(
+                R.id.tbBack, R.id.tbHome, R.id.tbReload, R.id.tbSearch,
+                R.id.tbBookmark, R.id.tbTranscript, R.id.tbSummarize, R.id.tbAiTab, R.id.tbMenu
+            )
+            val toolbarChecks = org.json.JSONArray()
+            tbIds.forEach { id ->
+                val v = findViewById<Button>(id)
+                val lineHeight = v.paint.fontMetricsInt.let { it.descent - it.ascent }
+                val contentHeight = v.height - v.paddingTop - v.paddingBottom
+                toolbarChecks.put(
+                    JSONObject()
+                        .put("text", v.text.toString())
+                        .put("width", v.width)
+                        .put("height", v.height)
+                        .put("textHeight", lineHeight)
+                        .put("clippedVertically", v.height > 0 && contentHeight < lineHeight)
+                )
+            }
+            JSONObject().apply {
+                put("textZoom", youtubeWebView.settings.textZoom)
+                put("loadWithOverviewMode", youtubeWebView.settings.loadWithOverviewMode)
+                put("useWideViewPort", youtubeWebView.settings.useWideViewPort)
+                put("topToolbarVisible", topToolbar.visibility == View.VISIBLE)
+                put("readerTitleWidth", readerTitle.width)
+                put("toolbarButtons", toolbarChecks)
+            }
         }
 
         override fun evalJs(js: String): JSONObject {
