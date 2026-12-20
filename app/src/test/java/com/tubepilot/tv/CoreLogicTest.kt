@@ -120,4 +120,19 @@ class CoreLogicTest {
         assertTrue(PromptBuilder.FAST_TLDR_TASK.contains("Главное в 3 пунктах"))
         assertTrue(PromptBuilder.CHAPTERS_TASK.contains("[MM:SS]"))
     }
+
+    @Test
+    fun searchUrlResolverHandlesUrlsAndGoogleOrYoutubeQueries() {
+        assertEquals("https://example.com/path", SearchUrlResolver.resolve("example.com/path", SearchTarget.GOOGLE))
+        assertEquals("http://192.168.1.10:8080", SearchUrlResolver.resolve("http://192.168.1.10:8080", SearchTarget.YOUTUBE))
+        assertEquals(
+            "https://www.google.com/search?q=android%20tv%20box",
+            SearchUrlResolver.resolve("android tv box", SearchTarget.GOOGLE)
+        )
+        assertEquals(
+            "https://www.youtube.com/results?search_query=android%20tv%20box",
+            SearchUrlResolver.resolve("android tv box", SearchTarget.YOUTUBE)
+        )
+        assertEquals("https://www.google.com/", SearchUrlResolver.resolve("   ", SearchTarget.GOOGLE))
+    }
 }

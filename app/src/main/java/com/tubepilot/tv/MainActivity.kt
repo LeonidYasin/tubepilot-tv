@@ -110,9 +110,15 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var btnReaderSendToAi: Button
     private lateinit var btnReaderTts: Button
 
-    private lateinit var summaryCache: SummaryCacheStore
+    private lateinit var tabsOverlay: FrameLayout
+    private lateinit var tabsCustomHeader: TextView
+    private lateinit var tabsCustomContainer: LinearLayout
+    private lateinit var tabsAiContainer: LinearLayout
 
     private lateinit var webAiPool: WebAiPoolManager
+    private lateinit var browserTabs: BrowserTabManager
+    private lateinit var summaryCache: SummaryCacheStore
+
     private val directApiClient = DirectApiClient()
     private val tunXboxClient = TunXboxClient()
 
@@ -183,6 +189,20 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             navAssetJsProvider = { navJs }
         )
 
+        browserTabs = BrowserTabManager(
+            context = this,
+            tabsContainer = poolContainer,
+            navAssetJsProvider = { navJs },
+            onTabsChanged = {
+                mainHandler.post {
+                    applyToolbarUi()
+                    if (tabsOverlay.visibility == View.VISIBLE) {
+                        refreshTabsHubUi()
+                    }
+                }
+            }
+        )
+
         cursorOverlay.targetWebViewProvider = { activeWebView() }
         applyToolbarUi()
         applyNavModeUi()
@@ -193,10 +213,12 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (prefs.uaProfile == UaProfile.AUTO && webAiPool.visibleProviderId == null) {
+        if (prefs.uaProfile == UaProfile.AUTO && isMainYouTubeVisible()) {
             val prevUa = youtubeWebView.settings.userAgentString
             applyYouTubeWebSettingsUa()
-            if (youtubeWebView.settings.userAgentString != prevUa) {
+            val ua = youtubeWebView.settings.userAgentString
+            browserTabs.updateUserAgentAll(ua, ua == MOBILE_ANDROID_UA)
+            if (ua != prevUa) {
                 TelemetryLogBuffer.record("WEB", "Orientation changed -> updated Auto UA")
             }
         }
@@ -292,6 +314,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         btnReaderRefresh = findViewById(R.id.btnReaderRefresh)
         btnReaderSendToAi = findViewById(R.id.btnReaderSendToAi)
         btnReaderTts = findViewById(R.id.btnReaderTts)
+        tabsOverlay = findViewById(R.id.tabsOverlay)
+        tabsCustomHeader = findViewById(R.id.tabsCustomHeader)
+        tabsCustomContainer = findViewById(R.id.tabsCustomContainer)
+        tabsAiContainer = findViewById(R.id.tabsAiContainer)
+
         btnQuickSummaryBadge.setOnClickListener {
             readCurrentTranscript(sendToAiAfter = true, preset = "full")
         }
@@ -299,15 +326,37 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         // Top toolbar actions (non-overlapping UX)
         findViewById<Button>(R.id.tbBack).setOnClickListener { handleBackNavigation() }
         findViewById<Button>(R.id.tbHome).setOnClickListener {
-            returnToYouTubeHome()
+            if (!isMainYouTubeVisible()) {
+                switchToYouTube()
+            } else {
+                returnToYouTubeHome()
+            }
         }
         findViewById<Button>(R.id.tbReload).setOnClickListener { activeWebView().reload() }
         findViewById<Button>(R.id.tbSearch).setOnClickListener { showOpenUrlDialog() }
         findViewById<Button>(R.id.tbBookmark).setOnClickListener { saveCurrentPageBookmark() }
         findViewById<Button>(R.id.tbTranscript).setOnClickListener { readCurrentTranscript(sendToAiAfter = false) }
         findViewById<Button>(R.id.tbSummarize).setOnClickListener { readCurrentTranscript(sendToAiAfter = true) }
-        tbAiTab.setOnClickListener { toggleActiveAiTab() }
+        tbAiTab.setOnClickListener { openTabsHub() }
         findViewById<Button>(R.id.tbMenu).setOnClickListener { openTvMenu() }
+
+        findViewById<Button>(R.id.btnOpenTabsHub).setOnClickListener {
+            closeTvMenu()
+            openTabsHub()
+        }
+        findViewById<Button>(R.id.btnCloseTabsHub).setOnClickListener { closeTabsHub() }
+        findViewById<Button>(R.id.btnTabsYoutube).setOnClickListener {
+            closeTabsHub()
+            switchToYouTube()
+        }
+        findViewById<Button>(R.id.btnTabsGoogle).setOnClickListener {
+            closeTabsHub()
+            openNewBrowserTab("https://www.google.com/")
+        }
+        findViewById<Button>(R.id.btnTabsNewTab).setOnClickListener {
+            closeTabsHub()
+            showOpenUrlDialog(defaultNewTab = true)
+        }
 
         findViewById<Button>(R.id.btnExtractTvCode).setOnClickListener { extractTvActivationCode() }
         findViewById<Button>(R.id.btnExitTvMode).setOnClickListener {
@@ -320,12 +369,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         hudPill.setOnClickListener { openTvMenu() }
         findViewById<Button>(R.id.btnCloseMenu).setOnClickListener { closeTvMenu() }
         btnReturnYoutube.setOnClickListener {
-            webAiPool.hideAllTabsToBackground()
-            youtubeWebView.visibility = View.VISIBLE
-            youtubeWebView.requestFocus()
+            switchToYouTube()
             closeTvMenu()
-            applyToolbarUi()
-            applyNavModeUi()
         }
 
         btnCycleNavMode.setOnClickListener {
@@ -440,8 +485,58 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         findViewById<Button>(R.id.chipAsk).setOnClickListener { showAskVideoDialog() }
     }
 
+    private fun isMainYouTubeVisible(): Boolean {
+        return webAiPool.visibleProviderId == null && browserTabs.visibleTabId == null
+    }
+
+    private fun switchToYouTube() {
+        webAiPool.hideAllTabsToBackground()
+        browserTabs.hideAllTabs()
+        youtubeWebView.visibility = View.VISIBLE
+        youtubeWebView.requestFocus()
+        applyToolbarUi()
+        applyNavModeUi()
+        updateMenuLabels()
+    }
+
+    private fun switchToProviderTab(provider: WebAiProvider) {
+        if (provider.isApi) {
+            showAiProviderDialog()
+            return
+        }
+        browserTabs.hideAllTabs()
+        youtubeWebView.visibility = View.INVISIBLE
+        webAiPool.showProviderTab(provider)
+        applyToolbarUi()
+        applyNavModeUi()
+        updateMenuLabels()
+    }
+
+    private fun openNewBrowserTab(url: String) {
+        webAiPool.hideAllTabsToBackground()
+        youtubeWebView.visibility = View.INVISIBLE
+        val ua = resolveYouTubeUserAgent().let { if (it == SMART_TV_UA) DESKTOP_CHROME_UA else it }
+        browserTabs.openNewTab(url, ua, isMobile = (ua == MOBILE_ANDROID_UA))
+        applyToolbarUi()
+        applyNavModeUi()
+        updateMenuLabels()
+    }
+
+    private fun switchToCustomTab(tabId: String) {
+        webAiPool.hideAllTabsToBackground()
+        youtubeWebView.visibility = View.INVISIBLE
+        if (!browserTabs.showTab(tabId)) {
+            switchToYouTube()
+            return
+        }
+        applyToolbarUi()
+        applyNavModeUi()
+        updateMenuLabels()
+    }
+
     private fun returnToYouTubeHome() {
         webAiPool.hideAllTabsToBackground()
+        browserTabs.hideAllTabs()
         youtubeWebView.visibility = View.VISIBLE
         if (prefs.uaProfile == UaProfile.SMART_TV) {
             prefs.uaProfile = UaProfile.AUTO
@@ -453,30 +548,171 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         updateMenuLabels()
     }
 
-    private fun toggleActiveAiTab() {
-        if (webAiPool.visibleProviderId != null) {
-            webAiPool.hideAllTabsToBackground()
-            youtubeWebView.visibility = View.VISIBLE
-            youtubeWebView.requestFocus()
-        } else {
-            val provider = WebAiProviderRegistry.getById(prefs.selectedProviderId, prefs.customWebAiUrl)
-            if (provider.isApi) {
-                showAiProviderDialog()
-                return
-            }
-            youtubeWebView.visibility = View.INVISIBLE
-            webAiPool.showProviderTab(provider)
-        }
+    private fun openTabsHub() {
+        cursorOverlay.cursorEnabled = false
+        closeTvMenu()
+        refreshTabsHubUi()
+        tabsOverlay.visibility = View.VISIBLE
+        applyBadgeUi()
+        findViewById<Button>(R.id.btnTabsGoogle).requestFocus()
+    }
+
+    private fun closeTabsHub() {
+        tabsOverlay.visibility = View.GONE
         applyToolbarUi()
         applyNavModeUi()
-        updateMenuLabels()
+        activeWebView().requestFocus()
+    }
+
+    private fun refreshTabsHubUi() {
+        val dm = resources.displayMetrics
+        val gapPx = (6 * dm.density).toInt()
+        val padPx = (10 * dm.density).toInt()
+
+        val customList = browserTabs.listTabs()
+        tabsCustomContainer.removeAllViews()
+        tabsCustomHeader.visibility = if (customList.isEmpty()) View.GONE else View.VISIBLE
+        customList.forEach { tab ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = gapPx }
+            }
+            val isCurrent = browserTabs.visibleTabId == tab.id
+            val btnOpen = Button(this).apply {
+                text = (if (isCurrent) "● " else "") + "${tab.title.take(36)}"
+                isAllCaps = false
+                textSize = 13f
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                setTextColor(
+                    ContextCompat.getColor(
+                        this@MainActivity,
+                        if (isCurrent) R.color.tv_focus else R.color.tv_text_primary
+                    )
+                )
+                setBackgroundResource(R.drawable.tv_button_bg)
+                isFocusable = true
+                setPadding(padPx, padPx, padPx, padPx)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = gapPx
+                }
+                setOnClickListener {
+                    closeTabsHub()
+                    switchToCustomTab(tab.id)
+                }
+            }
+            val btnClose = Button(this).apply {
+                text = "✕"
+                textSize = 13f
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tv_text_primary))
+                setBackgroundResource(R.drawable.tv_button_bg)
+                isFocusable = true
+                minWidth = 0
+                minimumWidth = 0
+                setPadding(padPx, padPx, padPx, padPx)
+                layoutParams = LinearLayout.LayoutParams(
+                    (46 * dm.density).toInt(),
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                setOnClickListener {
+                    val wasVisible = (browserTabs.visibleTabId == tab.id)
+                    browserTabs.closeTab(tab.id)
+                    if (wasVisible) {
+                        val fallback = browserTabs.listTabs().lastOrNull()
+                        if (fallback != null) {
+                            switchToCustomTab(fallback.id)
+                        } else {
+                            switchToYouTube()
+                        }
+                    }
+                    refreshTabsHubUi()
+                }
+            }
+            row.addView(btnOpen)
+            row.addView(btnClose)
+            tabsCustomContainer.addView(row)
+        }
+
+        val loadedAi = webAiPool.loadedProviderIds()
+        tabsAiContainer.removeAllViews()
+        WebAiProviderRegistry.webProviders().forEach { provider ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = gapPx }
+            }
+            val isVisible = webAiPool.visibleProviderId == provider.id
+            val isDefault = prefs.selectedProviderId == provider.id
+            val memTag = if (loadedAi.contains(provider.id)) " [в памяти]" else ""
+            val btnOpenAi = Button(this).apply {
+                text = (if (isVisible) "● " else "") + provider.name + memTag
+                isAllCaps = false
+                textSize = 13f
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                setTextColor(
+                    ContextCompat.getColor(
+                        this@MainActivity,
+                        if (isVisible) R.color.tv_focus else R.color.tv_text_primary
+                    )
+                )
+                setBackgroundResource(R.drawable.tv_button_bg)
+                isFocusable = true
+                setPadding(padPx, padPx, padPx, padPx)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = gapPx
+                }
+                setOnClickListener {
+                    closeTabsHub()
+                    switchToProviderTab(provider)
+                }
+            }
+            val btnStar = Button(this).apply {
+                text = if (isDefault) "★" else "☆"
+                textSize = 15f
+                setTextColor(
+                    ContextCompat.getColor(
+                        this@MainActivity,
+                        if (isDefault) R.color.tv_focus else R.color.tv_text_secondary
+                    )
+                )
+                setBackgroundResource(R.drawable.tv_button_bg)
+                isFocusable = true
+                minWidth = 0
+                minimumWidth = 0
+                setPadding(padPx, padPx, padPx, padPx)
+                layoutParams = LinearLayout.LayoutParams(
+                    (46 * dm.density).toInt(),
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                setOnClickListener {
+                    prefs.selectedProviderId = provider.id
+                    updateMenuLabels()
+                    refreshMenuStatus()
+                    refreshTabsHubUi()
+                    toast("ИИ для саммари: ${provider.name}")
+                }
+            }
+            row.addView(btnOpenAi)
+            row.addView(btnStar)
+            tabsAiContainer.addView(row)
+        }
     }
 
     private fun applyToolbarUi() {
         val visible = prefs.showTopToolbar && customView == null
         topToolbar.visibility = if (visible) View.VISIBLE else View.GONE
         hudPill.visibility = if (!visible && customView == null) View.VISIBLE else View.GONE
-        tbAiTab.text = if (webAiPool.visibleProviderId != null) "▶ YT" else "🤖 Чат"
+        val totalExtraTabs = browserTabs.count() + webAiPool.loadedProviderIds().size
+        tbAiTab.text = when {
+            webAiPool.visibleProviderId != null -> "🗂 ИИ"
+            browserTabs.visibleTabId != null -> "🗂 ${browserTabs.count()}"
+            totalExtraTabs > 0 -> "🗂 $totalExtraTabs"
+            else -> "🗂 Вкл."
+        }
         applyBadgeUi()
     }
 
@@ -740,8 +976,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             .setTitle("⭐ Избранное (${items.size})")
             .setItems(labels) { _, idx ->
                 val picked = items[idx]
-                webAiPool.hideAllTabsToBackground()
-                youtubeWebView.visibility = View.VISIBLE
+                switchToYouTube()
                 youtubeWebView.loadUrl(picked.url)
                 closeTvMenu()
             }
@@ -769,26 +1004,29 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         customViewCallback = null
         applySafeAreaInsets()
         applyToolbarUi()
-        if (webAiPool.visibleProviderId == null) {
+        if (isMainYouTubeVisible()) {
             youtubeWebView.visibility = View.VISIBLE
         }
     }
 
     private fun activeWebView(): WebView {
-        return webAiPool.currentVisibleWebView() ?: youtubeWebView
+        return webAiPool.currentVisibleWebView()
+            ?: browserTabs.currentVisibleWebView()
+            ?: youtubeWebView
     }
 
     private fun applyNavModeUi() {
         val mode = prefs.navMode
         cursorOverlay.cursorEnabled = (mode == NavMode.CURSOR &&
             tvMenuOverlay.visibility != View.VISIBLE &&
+            tabsOverlay.visibility != View.VISIBLE &&
             readerOverlay.visibility != View.VISIBLE)
         if (mode != NavMode.SPATIAL) {
             activeWebView().evaluateJavascript("window.__tubePilotNav && window.__tubePilotNav.clearFocusRing()", null)
         }
         val tabLabel = webAiPool.visibleProviderId?.let {
             WebAiProviderRegistry.getById(it, prefs.customWebAiUrl).name.removeSuffix(" Web")
-        } ?: "YT"
+        } ?: browserTabs.currentVisibleTab()?.let { "WEB" } ?: "YT"
         hudPill.text = if (tabLabel == "YT") "☰" else "☰ $tabLabel"
         applyBadgeUi()
     }
@@ -799,13 +1037,15 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         btnToggleUa.text = "🖥 Вид: ${prefs.uaProfile.label}"
         val provider = WebAiProviderRegistry.getById(prefs.selectedProviderId, prefs.customWebAiUrl)
         btnSelectAiProvider.text = "🤖 ИИ / Открыть вкладку: ${provider.name}"
-        btnReturnYoutube.visibility = if (webAiPool.visibleProviderId != null) View.VISIBLE else View.GONE
+        btnReturnYoutube.visibility = if (!isMainYouTubeVisible()) View.VISIBLE else View.GONE
     }
 
     private fun refreshMenuStatus() {
         val provider = WebAiProviderRegistry.getById(prefs.selectedProviderId, prefs.customWebAiUrl)
         val activeTab = webAiPool.visibleProviderId?.let {
             "Вкладка: ${WebAiProviderRegistry.getById(it, prefs.customWebAiUrl).name}"
+        } ?: browserTabs.currentVisibleTab()?.let {
+            "Вкладка: ${it.title.take(28)}"
         } ?: "Вкладка: YouTube"
         val lanIps = if (prefs.debugAllowLan) LanDiscoveryBeacon.findPhysicalLanIps() else emptyList()
         val debugAddr = when {
@@ -815,7 +1055,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
         tvMenuStatus.text = buildString {
             appendLine("$activeTab  |  ИИ: ${provider.name}")
-            appendLine("${webAiPool.activeTabSummary()}  |  Отладка/OTA: $debugAddr")
+            appendLine("${webAiPool.activeTabSummary()} • Сайты: ${browserTabs.count()}  |  OTA: $debugAddr")
             append(lastTunXboxSummary)
         }
     }
@@ -998,10 +1238,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         if (!::btnQuickSummaryBadge.isInitialized) return
         val onVideo = isYouTubeVideoUrl(youtubeWebView.url.orEmpty())
         val canShow = onVideo &&
-            webAiPool.visibleProviderId == null &&
+            isMainYouTubeVisible() &&
             customView == null &&
             readerOverlay.visibility != View.VISIBLE &&
-            tvMenuOverlay.visibility != View.VISIBLE
+            tvMenuOverlay.visibility != View.VISIBLE &&
+            tabsOverlay.visibility != View.VISIBLE
         if (!canShow) {
             btnQuickSummaryBadge.visibility = View.GONE
             return
@@ -1289,9 +1530,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         forceRefresh: Boolean = false,
         preset: String = "full"
     ) {
-        if (webAiPool.visibleProviderId != null) {
-            webAiPool.hideAllTabsToBackground()
-            youtubeWebView.visibility = View.VISIBLE
+        if (!isMainYouTubeVisible()) {
+            switchToYouTube()
         }
         closeTvMenu()
 
@@ -1595,30 +1835,87 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         )
     }
 
-    private fun showOpenUrlDialog() {
+    private fun showOpenUrlDialog(defaultNewTab: Boolean = false) {
+        val dm = resources.displayMetrics
+        val pad = (16 * dm.density).toInt()
+        val wrapper = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, (10 * dm.density).toInt(), pad, 4)
+        }
         val input = EditText(this).apply {
-            hint = "Запрос в YouTube или URL сайта"
+            hint = "Запрос для Google / YouTube или адрес (site.com)"
             setSingleLine(true)
         }
-        AlertDialog.Builder(this)
-            .setTitle("Поиск YouTube / Открыть URL")
-            .setView(input)
-            .setPositiveButton("Открыть") { _, _ ->
-                val raw = input.text.toString().trim()
-                if (raw.isNotEmpty()) {
-                    val target = when {
-                        raw.startsWith("http://") || raw.startsWith("https://") -> raw
-                        raw.contains('.') && !raw.contains(' ') -> "https://$raw"
-                        else -> "https://www.youtube.com/results?search_query=${Uri.encode(raw)}"
-                    }
-                    webAiPool.hideAllTabsToBackground()
-                    youtubeWebView.visibility = View.VISIBLE
-                    youtubeWebView.loadUrl(target)
+        wrapper.addView(input)
+
+        val label = TextView(this).apply {
+            text = "Быстрые переходы (в новой вкладке):"
+            textSize = 12f
+            setPadding(0, (10 * dm.density).toInt(), 0, (6 * dm.density).toInt())
+        }
+        wrapper.addView(label)
+
+        val quickScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        val quickRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        quickScroll.addView(quickRow)
+        wrapper.addView(quickScroll)
+
+        var dialog: AlertDialog? = null
+        val quickLinks = listOf(
+            "G Google" to "https://www.google.com/",
+            "Perplexity" to "https://www.perplexity.ai/",
+            "DeepSeek" to "https://chat.deepseek.com/",
+            "Claude" to "https://claude.ai/new",
+            "ChatGPT" to "https://chatgpt.com/",
+            "Gemini" to "https://gemini.google.com/app",
+            "Wikipedia" to "https://ru.wikipedia.org/"
+        )
+        quickLinks.forEach { (title, url) ->
+            val chip = Button(this).apply {
+                text = title
+                isAllCaps = false
+                textSize = 12f
+                minHeight = 0
+                minimumHeight = 0
+                isFocusable = true
+                setOnClickListener {
+                    dialog?.dismiss()
                     closeTvMenu()
+                    openNewBrowserTab(url)
                 }
             }
-            .setNegativeButton("Отмена", null)
-            .show()
+            quickRow.addView(chip)
+        }
+
+        val builder = AlertDialog.Builder(this)
+            .setTitle(if (defaultNewTab) "Новая вкладка: Google или URL" else "Поиск (Google / YouTube) или URL")
+            .setView(wrapper)
+            .setPositiveButton("G В Google (вкладка)") { _, _ ->
+                val raw = input.text.toString().trim()
+                val target = SearchUrlResolver.resolve(raw, SearchTarget.GOOGLE)
+                closeTvMenu()
+                openNewBrowserTab(target)
+            }
+            .setNeutralButton(if (defaultNewTab) "В YouTube" else "+ Вкладка (URL)") { _, _ ->
+                val raw = input.text.toString().trim()
+                closeTvMenu()
+                if (defaultNewTab) {
+                    switchToYouTube()
+                    youtubeWebView.loadUrl(SearchUrlResolver.resolve(raw, SearchTarget.YOUTUBE))
+                } else {
+                    openNewBrowserTab(SearchUrlResolver.resolve(raw, SearchTarget.DIRECT_URL))
+                }
+            }
+            .setNegativeButton("▶ В YouTube") { _, _ ->
+                val raw = input.text.toString().trim()
+                if (raw.isNotEmpty()) {
+                    closeTvMenu()
+                    switchToYouTube()
+                    youtubeWebView.loadUrl(SearchUrlResolver.resolve(raw, SearchTarget.YOUTUBE))
+                }
+            }
+        dialog = builder.create()
+        dialog.show()
     }
 
     private fun showAskVideoDialog() {
@@ -1882,12 +2179,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         if (code == KeyEvent.KEYCODE_MENU && event.action == KeyEvent.ACTION_UP) {
-            if (readerOverlay.visibility == View.VISIBLE) {
-                closeReader()
-            } else if (tvMenuOverlay.visibility == View.VISIBLE) {
-                closeTvMenu()
-            } else {
-                openTvMenu()
+            when {
+                readerOverlay.visibility == View.VISIBLE -> closeReader()
+                tabsOverlay.visibility == View.VISIBLE -> closeTabsHub()
+                tvMenuOverlay.visibility == View.VISIBLE -> closeTvMenu()
+                else -> openTvMenu()
             }
             return true
         }
@@ -1899,7 +2195,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             return true
         }
 
-        if (readerOverlay.visibility == View.VISIBLE || tvMenuOverlay.visibility == View.VISIBLE) {
+        if (readerOverlay.visibility == View.VISIBLE ||
+            tabsOverlay.visibility == View.VISIBLE ||
+            tvMenuOverlay.visibility == View.VISIBLE
+        ) {
             return super.dispatchKeyEvent(event)
         }
 
@@ -2020,6 +2319,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             closeReader()
             return
         }
+        if (tabsOverlay.visibility == View.VISIBLE) {
+            closeTabsHub()
+            return
+        }
         if (tvMenuOverlay.visibility == View.VISIBLE) {
             closeTvMenu()
             return
@@ -2033,11 +2336,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             activeWv.goBack()
             return
         }
-        if (webAiPool.visibleProviderId != null) {
-            webAiPool.hideAllTabsToBackground()
-            youtubeWebView.visibility = View.VISIBLE
-            applyToolbarUi()
-            applyNavModeUi()
+        if (!isMainYouTubeVisible()) {
+            switchToYouTube()
             return
         }
         val now = System.currentTimeMillis()
@@ -2069,7 +2369,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 put("versionCode", BuildConfig.VERSION_CODE)
                 put("currentUrl", wv.url.orEmpty())
                 put("pageTitle", wv.title.orEmpty())
-                put("visibleTab", webAiPool.visibleProviderId ?: "youtube")
+                put("visibleTab", webAiPool.visibleProviderId ?: browserTabs.visibleTabId ?: "youtube")
+                put("customTabsCount", browserTabs.count())
+                put("tabsHubOpen", tabsOverlay.visibility == View.VISIBLE)
                 put("navMode", prefs.navMode.id)
                 put("uaProfile", prefs.uaProfile.id)
                 put("showTopToolbar", prefs.showTopToolbar)
@@ -2189,22 +2491,31 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     "read_transcript" -> readCurrentTranscript(sendToAiAfter = false)
                     "summarize_video" -> readCurrentTranscript(sendToAiAfter = true)
                     "summary_history" -> showSummaryHistoryDialog()
+                    "open_tabs_hub" -> openTabsHub()
+                    "open_tab" -> {
+                        val url = SearchUrlResolver.resolve(req.optString("url", "https://www.google.com/"), SearchTarget.DIRECT_URL)
+                        openNewBrowserTab(url)
+                    }
+                    "search_google" -> {
+                        val q = req.optString("query", "")
+                        val url = SearchUrlResolver.resolve(q, SearchTarget.GOOGLE)
+                        openNewBrowserTab(url)
+                    }
+                    "close_tab" -> {
+                        val tid = req.optString("tabId", "")
+                        val targetId = tid.ifBlank { browserTabs.visibleTabId.orEmpty() }
+                        if (targetId.isNotBlank()) {
+                            val wasVisible = browserTabs.visibleTabId == targetId
+                            browserTabs.closeTab(targetId)
+                            if (wasVisible) switchToYouTube()
+                        }
+                    }
                     "switch_tab" -> {
                         val pid = req.optString("providerId", "")
                         val prov = WebAiProviderRegistry.getById(pid, prefs.customWebAiUrl)
-                        if (!prov.isApi) {
-                            youtubeWebView.visibility = View.INVISIBLE
-                            webAiPool.showProviderTab(prov)
-                            applyToolbarUi()
-                            applyNavModeUi()
-                        }
+                        switchToProviderTab(prov)
                     }
-                    "return_youtube" -> {
-                        webAiPool.hideAllTabsToBackground()
-                        youtubeWebView.visibility = View.VISIBLE
-                        applyToolbarUi()
-                        applyNavModeUi()
-                    }
+                    "return_youtube" -> switchToYouTube()
                     "unload_ai" -> webAiPool.unloadInactiveTabs()
                 }
             }
@@ -2295,6 +2606,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         tts?.stop()
         tts?.shutdown()
         webAiPool.destroyAll()
+        browserTabs.destroyAll()
         youtubeWebView.destroy()
         super.onDestroy()
     }
