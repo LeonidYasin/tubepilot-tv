@@ -45,6 +45,8 @@ class BrowserTabManager(
 
     fun listTabs(): List<CustomTab> = tabs.values.toList()
 
+    fun getTab(tabId: String): CustomTab? = tabs[tabId]
+
     fun count(): Int = tabs.size
 
     fun currentVisibleTab(): CustomTab? = visibleTabId?.let { tabs[it] }

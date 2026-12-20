@@ -21,9 +21,10 @@ class DebugTelemetryServer(
 
     interface Backend {
         fun getStatusJson(): JSONObject
-        fun getSnapshotJson(): JSONObject
+        fun getTabsJson(): JSONObject
+        fun getSnapshotJson(tabId: String? = null): JSONObject
         fun getUiAuditJson(): JSONObject
-        fun evalJs(js: String): JSONObject
+        fun evalJs(js: String, tabId: String? = null): JSONObject
         fun dispatchRemoteKey(keyCode: Int): JSONObject
         fun performAction(req: JSONObject): JSONObject
         fun importCookies(url: String, cookies: List<String>): JSONObject
@@ -92,14 +93,18 @@ class DebugTelemetryServer(
                 uri == "/" && method == "GET" -> newFixedLengthResponse(
                     Response.Status.OK,
                     "text/plain; charset=utf-8",
-                    "TubePilot TV Telemetry :$listeningPort\nEndpoints: /api/v1/health, /api/v1/status, /api/v1/logs, /api/v1/screenshot, /api/v1/snapshot, /api/v1/ui_audit, POST /api/v1/eval, POST /api/v1/key, POST /api/v1/action, POST /api/v1/update/apk"
+                    "TubePilot TV Telemetry :$listeningPort\nEndpoints: /api/v1/health, /api/v1/status, /api/v1/tabs, /api/v1/logs, /api/v1/screenshot, /api/v1/snapshot?tabId=..., /api/v1/ui_audit, POST /api/v1/eval, POST /api/v1/key, POST /api/v1/action, POST /api/v1/update/apk"
                 )
                 uri == "/api/v1/status" && method == "GET" -> jsonOk(backend.getStatusJson())
+                uri == "/api/v1/tabs" && method == "GET" -> jsonOk(backend.getTabsJson())
                 uri == "/api/v1/logs" && method == "GET" -> {
                     val lines = session.parameters["lines"]?.firstOrNull()?.toIntOrNull() ?: 120
                     jsonOk(JSONObject().put("logs", TelemetryLogBuffer.recent(lines)))
                 }
-                uri == "/api/v1/snapshot" && method == "GET" -> jsonOk(backend.getSnapshotJson())
+                uri == "/api/v1/snapshot" && method == "GET" -> {
+                    val tabId = session.parameters["tabId"]?.firstOrNull()
+                    jsonOk(backend.getSnapshotJson(tabId))
+                }
                 uri == "/api/v1/ui_audit" && method == "GET" -> jsonOk(backend.getUiAuditJson())
                 uri == "/api/v1/screenshot" && method == "GET" -> {
                     val png = backend.captureScreenshotPng()
@@ -117,8 +122,9 @@ class DebugTelemetryServer(
                 uri == "/api/v1/eval" && method == "POST" -> {
                     val req = parseJsonOrEmpty(body)
                     val js = req.optString("js", "")
+                    val tabId = req.optString("tabId", "").takeIf { it.isNotBlank() }
                     if (js.isBlank()) return jsonError(Response.Status.BAD_REQUEST, "Missing js")
-                    jsonOk(backend.evalJs(js))
+                    jsonOk(backend.evalJs(js, tabId))
                 }
                 uri == "/api/v1/key" && method == "POST" -> {
                     val req = parseJsonOrEmpty(body)

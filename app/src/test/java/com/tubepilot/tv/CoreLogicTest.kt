@@ -135,4 +135,26 @@ class CoreLogicTest {
         )
         assertEquals("https://www.google.com/", SearchUrlResolver.resolve("   ", SearchTarget.GOOGLE))
     }
+
+    @Test
+    fun aiActionPlanExtractsFencedBlocksAndDescribesSafely() {
+        val reply = """
+            <think>анализирую</think>
+            Вот подходящие товары. Можно отсортировать или ввести запрос:
+            ```json
+            {"actions":[{"op":"type","el":2,"text":"RTX 3060","reason":"Поиск видеокарты"}]}
+            ```
+        """.trimIndent()
+        val blocks = AiActionPlan.extractJsonBlocks(reply)
+        assertEquals(1, blocks.size)
+        assertTrue(blocks[0].contains("\"actions\""))
+
+        val sampleAction = AiActionPlan.ProposedAction(
+            op = "click",
+            elementIndex = 12,
+            reason = "Открыть объявление"
+        )
+        assertTrue(sampleAction.describe().contains("#12"))
+        assertTrue(sampleAction.describe().contains("Открыть объявление"))
+    }
 }

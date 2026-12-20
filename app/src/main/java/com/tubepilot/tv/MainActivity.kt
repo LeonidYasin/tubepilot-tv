@@ -108,6 +108,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var readerTimestampsRow: LinearLayout
     private lateinit var btnReaderDock: Button
     private lateinit var btnReaderRefresh: Button
+    private lateinit var btnReaderExecuteActions: Button
     private lateinit var btnReaderSendToAi: Button
     private lateinit var btnReaderTts: Button
 
@@ -115,6 +116,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var tabsCustomHeader: TextView
     private lateinit var tabsCustomContainer: LinearLayout
     private lateinit var tabsAiContainer: LinearLayout
+    private lateinit var btnTabsSendSelectedToAi: Button
 
     private lateinit var webAiPool: WebAiPoolManager
     private lateinit var browserTabs: BrowserTabManager
@@ -145,6 +147,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private var activeSummaryPreset: String = "full"
     private var activeAiThreadVideoId: String = ""
     private var activeAiThreadProviderId: String = ""
+    private val selectedTabIdsForAi = linkedSetOf<String>()
+    private var pendingAiActions: List<AiActionPlan.ProposedAction> = emptyList()
+    private var lastActionTargetTabIds: List<String> = emptyList()
+    private var lastActionTaskText: String = ""
     private var cachedVideoBottomInRootPx: Int = -1
     private var readerDockedMode = true
     private var lastSummaryTask: String = PromptBuilder.DEFAULT_SUMMARY_TASK
@@ -159,6 +165,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private val navJs: String by lazy { loadAsset("js/tv_nav.js") }
     private val extractorJs: String by lazy { loadAsset("js/yt_transcript.js") }
+    private val pageReaderJs: String by lazy { loadAsset("js/page_reader.js") }
     private val webAiBridgeJs: String by lazy { loadAsset("js/webai_bridge.js") }
 
     private val longOkRunnable = Runnable {
@@ -319,12 +326,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         readerBody.movementMethod = LinkMovementMethod.getInstance()
         btnReaderDock = findViewById(R.id.btnReaderDock)
         btnReaderRefresh = findViewById(R.id.btnReaderRefresh)
+        btnReaderExecuteActions = findViewById(R.id.btnReaderExecuteActions)
         btnReaderSendToAi = findViewById(R.id.btnReaderSendToAi)
         btnReaderTts = findViewById(R.id.btnReaderTts)
         tabsOverlay = findViewById(R.id.tabsOverlay)
         tabsCustomHeader = findViewById(R.id.tabsCustomHeader)
         tabsCustomContainer = findViewById(R.id.tabsCustomContainer)
         tabsAiContainer = findViewById(R.id.tabsAiContainer)
+        btnTabsSendSelectedToAi = findViewById(R.id.btnTabsSendSelectedToAi)
 
         btnQuickSummaryBadge.setOnClickListener {
             readCurrentTranscript(sendToAiAfter = true, preset = "full")
@@ -342,10 +351,24 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         findViewById<Button>(R.id.tbReload).setOnClickListener { activeWebView().reload() }
         findViewById<Button>(R.id.tbSearch).setOnClickListener { showOpenUrlDialog() }
         findViewById<Button>(R.id.tbBookmark).setOnClickListener { saveCurrentPageBookmark() }
-        findViewById<Button>(R.id.tbTranscript).setOnClickListener { readCurrentTranscript(sendToAiAfter = false) }
-        tbSummarize.setOnClickListener { readCurrentTranscript(sendToAiAfter = true) }
+        findViewById<Button>(R.id.tbTranscript).setOnClickListener { readActivePageOrTranscript(sendToAiAfter = false) }
+        tbSummarize.setOnClickListener { readActivePageOrTranscript(sendToAiAfter = true) }
         tbAiTab.setOnClickListener { openTabsHub() }
         findViewById<Button>(R.id.tbMenu).setOnClickListener { openTvMenu() }
+
+        btnReaderExecuteActions.setOnClickListener { showExecuteActionsConfirmDialog() }
+        btnTabsSendSelectedToAi.setOnClickListener {
+            val picked = selectedTabIdsForAi.toList().ifEmpty {
+                val activeId = activeTabIdForAi()
+                if (activeId == "youtube") browserTabs.listTabs().map { it.id } else listOf(activeId)
+            }
+            if (picked.isEmpty()) {
+                toast("Откройте или выберите вкладку для передачи в ИИ")
+                return@setOnClickListener
+            }
+            closeTabsHub()
+            showAnalyzeTabsDialog(picked)
+        }
 
         findViewById<Button>(R.id.btnOpenTabsHub).setOnClickListener {
             closeTvMenu()
@@ -414,8 +437,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         findViewById<Button>(R.id.btnOpenUrl).setOnClickListener { showOpenUrlDialog() }
-        findViewById<Button>(R.id.btnReadTranscript).setOnClickListener { readCurrentTranscript(sendToAiAfter = false) }
-        findViewById<Button>(R.id.btnSummarizeVideo).setOnClickListener { readCurrentTranscript(sendToAiAfter = true) }
+        findViewById<Button>(R.id.btnReadTranscript).setOnClickListener { readActivePageOrTranscript(sendToAiAfter = false) }
+        findViewById<Button>(R.id.btnSummarizeVideo).setOnClickListener { readActivePageOrTranscript(sendToAiAfter = true) }
         findViewById<Button>(R.id.btnAskAboutVideo).setOnClickListener { showAskVideoDialog() }
         findViewById<Button>(R.id.btnSummaryHistory).setOnClickListener { showSummaryHistoryDialog() }
         btnSelectAiProvider.setOnClickListener { showAiProviderDialog() }
@@ -577,19 +600,87 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val padPx = (10 * dm.density).toInt()
 
         val customList = browserTabs.listTabs()
+        val validIds = buildSet {
+            add("youtube")
+            customList.forEach { add(it.id) }
+        }
+        selectedTabIdsForAi.retainAll(validIds)
+
         tabsCustomContainer.removeAllViews()
         tabsCustomHeader.visibility = if (customList.isEmpty()) View.GONE else View.VISIBLE
-        customList.forEach { tab ->
-            val row = LinearLayout(this).apply {
+        btnTabsSendSelectedToAi.visibility = if (customList.isNotEmpty() || !isMainYouTubeVisible()) View.VISIBLE else View.GONE
+
+        fun updateSendSelectedButtonLabel() {
+            val n = selectedTabIdsForAi.size
+            btnTabsSendSelectedToAi.text = if (n > 0) {
+                "✨ Передать в ИИ (выбрано: $n)"
+            } else {
+                "✨ Передать открытые вкладки в ИИ"
+            }
+        }
+        updateSendSelectedButtonLabel()
+
+        if (customList.isNotEmpty()) {
+            val ytRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { bottomMargin = gapPx }
             }
+            val cbYt = CheckBox(this).apply {
+                isChecked = selectedTabIdsForAi.contains("youtube")
+                setOnCheckedChangeListener { _, checked ->
+                    if (checked) selectedTabIdsForAi += "youtube" else selectedTabIdsForAi -= "youtube"
+                    updateSendSelectedButtonLabel()
+                }
+            }
+            val btnYtRow = Button(this).apply {
+                val ytTitle = youtubeWebView.title?.take(30)?.ifBlank { "YouTube" } ?: "YouTube"
+                text = (if (isMainYouTubeVisible()) "● " else "") + "YouTube: $ytTitle"
+                isAllCaps = false
+                textSize = 13f
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                setTextColor(
+                    ContextCompat.getColor(
+                        this@MainActivity,
+                        if (isMainYouTubeVisible()) R.color.tv_focus else R.color.tv_text_primary
+                    )
+                )
+                setBackgroundResource(R.drawable.tv_button_bg)
+                isFocusable = true
+                setPadding(padPx, padPx, padPx, padPx)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                setOnClickListener {
+                    closeTabsHub()
+                    switchToYouTube()
+                }
+            }
+            ytRow.addView(cbYt)
+            ytRow.addView(btnYtRow)
+            tabsCustomContainer.addView(ytRow)
+        }
+
+        customList.forEach { tab ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = gapPx }
+            }
+            val cbTab = CheckBox(this).apply {
+                isChecked = selectedTabIdsForAi.contains(tab.id)
+                setOnCheckedChangeListener { _, checked ->
+                    if (checked) selectedTabIdsForAi += tab.id else selectedTabIdsForAi -= tab.id
+                    updateSendSelectedButtonLabel()
+                }
+            }
             val isCurrent = browserTabs.visibleTabId == tab.id
             val btnOpen = Button(this).apply {
-                text = (if (isCurrent) "● " else "") + "${tab.title.take(36)}"
+                text = (if (isCurrent) "● " else "") + "${tab.title.take(34)}"
                 isAllCaps = false
                 textSize = 13f
                 gravity = Gravity.START or Gravity.CENTER_VERTICAL
@@ -624,6 +715,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     ViewGroup.LayoutParams.MATCH_PARENT
                 )
                 setOnClickListener {
+                    selectedTabIdsForAi -= tab.id
                     val wasVisible = (browserTabs.visibleTabId == tab.id)
                     browserTabs.closeTab(tab.id)
                     if (wasVisible) {
@@ -637,6 +729,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     refreshTabsHubUi()
                 }
             }
+            row.addView(cbTab)
             row.addView(btnOpen)
             row.addView(btnClose)
             tabsCustomContainer.addView(row)
@@ -1501,6 +1594,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         readerChipsBar.visibility = if (showChips) View.VISIBLE else View.GONE
         btnReaderDock.visibility = if (dockable) View.VISIBLE else View.GONE
         btnReaderRefresh.visibility = if (showRefresh) View.VISIBLE else View.GONE
+        btnReaderExecuteActions.visibility = View.GONE
         btnReaderSendToAi.visibility = if (showSendToAi) View.VISIBLE else View.GONE
         readerOverlay.visibility = View.VISIBLE
         applyBadgeUi()
@@ -1552,6 +1646,266 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             summarizeTranscript(cachedTr, promptTask, forceRefresh = false, preset = preset)
         } else {
             readCurrentTranscript(sendToAiAfter = true, customQuestion = promptTask, preset = preset)
+        }
+    }
+
+    private fun activeTabIdForAi(): String {
+        return webAiPool.visibleProviderId
+            ?: browserTabs.visibleTabId
+            ?: "youtube"
+    }
+
+    private fun resolveTabWebView(tabId: String?): WebView {
+        val id = tabId?.trim().orEmpty()
+        if (id.isEmpty()) return activeWebView()
+        if (id == "youtube") return youtubeWebView
+        return browserTabs.getTab(id)?.webView
+            ?: webAiPool.getWebView(id)
+            ?: activeWebView()
+    }
+
+    private fun readActivePageOrTranscript(sendToAiAfter: Boolean) {
+        if (isMainYouTubeVisible() && isYouTubeVideoUrl(youtubeWebView.url.orEmpty())) {
+            readCurrentTranscript(sendToAiAfter = sendToAiAfter)
+            return
+        }
+        val tabId = activeTabIdForAi()
+        if (!sendToAiAfter) {
+            closeTvMenu()
+            openReader(
+                title = "Текст и элементы страницы",
+                body = "Чтение содержимого текущей вкладки...",
+                status = "Извлечение DOM и интерактивных элементов...",
+                showSendToAi = false,
+                dockable = false,
+                formatMarkdown = false
+            )
+            lifecycleScope.launch {
+                val res = extractPageSnapshotAsync(tabId)
+                if (res == null || !res.optBoolean("ok", false)) {
+                    readerStatus.text = "Не удалось прочитать страницу"
+                    setFormattedReaderText("Страница ещё загружается или недоступна.", formatMarkdown = false)
+                    return@launch
+                }
+                val title = res.optString("title", "Веб-страница").ifBlank { res.optString("url") }
+                val text = res.optString("text", "")
+                val map = res.optString("elementsMap", "")
+                lastActionTargetTabIds = listOf(tabId)
+                readerTitle.text = title
+                readerStatus.text = "${res.optString("url")} • ${text.length} симв."
+                setFormattedReaderText(
+                    buildString {
+                        appendLine(text)
+                        if (map.isNotBlank()) {
+                            appendLine()
+                            appendLine("=== ИНТЕРАКТИВНЫЕ ЭЛЕМЕНТЫ ===")
+                            append(map)
+                        }
+                    },
+                    formatMarkdown = false
+                )
+            }
+        } else {
+            closeTvMenu()
+            showAnalyzeTabsDialog(listOf(tabId))
+        }
+    }
+
+    private suspend fun extractPageSnapshotAsync(tabId: String): JSONObject? {
+        val wv = resolveTabWebView(tabId)
+        val deferred = CompletableDeferred<String?>()
+        mainHandler.post {
+            wv.evaluateJavascript(pageReaderJs) {
+                wv.evaluateJavascript("window.__tubePilotPageReader.readPage(36000, 70)") { res ->
+                    deferred.complete(res)
+                }
+            }
+        }
+        val raw = withTimeoutOrNull(8_000L) { deferred.await() } ?: return null
+        val unwrapped = runCatching {
+            if (raw.startsWith("\"")) JSONObject("{\"v\":$raw}").getString("v") else raw
+        }.getOrDefault(raw)
+        return runCatching { JSONObject(unwrapped) }.getOrNull()
+    }
+
+    private fun showAnalyzeTabsDialog(tabIds: List<String>) {
+        val input = EditText(this).apply {
+            hint = "Задача (пусто = краткий разбор и выводы по странице)"
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Отправить вкладки в ИИ (${tabIds.size} шт.)")
+            .setView(input)
+            .setPositiveButton("В ИИ") { _, _ ->
+                val task = input.text.toString().trim().ifBlank {
+                    "Проанализируй содержимое прикреплённых веб-страниц, выдели главное, цены/факты и ответь кратко и структурированно на русском языке."
+                }
+                analyzeTabsWithAi(tabIds, task)
+            }
+            .setNeutralButton("Только прочитать (без действий)") { _, _ ->
+                val task = input.text.toString().trim().ifBlank {
+                    "Сделай структурированную выжимку текста выбранных страниц на русском языке."
+                }
+                analyzeTabsWithAi(tabIds, task, allowActionsPrompt = false)
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
+    }
+
+    private fun analyzeTabsWithAi(
+        tabIds: List<String>,
+        userTask: String,
+        allowActionsPrompt: Boolean = prefs.aiCanProposePageActions
+    ) {
+        activeAiJob?.cancel()
+        pendingAiActions = emptyList()
+        lastActionTargetTabIds = tabIds
+        lastActionTaskText = userTask
+        val provider = WebAiProviderRegistry.getById(prefs.selectedProviderId, prefs.customWebAiUrl)
+
+        openReader(
+            title = "${provider.name}: Анализ вкладок (${tabIds.size})",
+            body = "Сбор текста и интерактивных элементов выбранных вкладок...",
+            status = "Чтение ${tabIds.size} вкладок...",
+            showSendToAi = false,
+            dockable = false
+        )
+
+        activeAiJob = lifecycleScope.launch {
+            val bundle = StringBuilder()
+            var readCount = 0
+            for (tid in tabIds) {
+                val snap = extractPageSnapshotAsync(tid) ?: continue
+                if (!snap.optBoolean("ok", false)) continue
+                readCount++
+                val pageTitle = snap.optString("title", tid)
+                val pageUrl = snap.optString("url", "")
+                val text = snap.optString("text", "")
+                val elMap = snap.optString("elementsMap", "")
+                bundle.appendLine("===== ВКЛАДКА [$tid] =====")
+                bundle.appendLine("Заголовок: $pageTitle")
+                bundle.appendLine("URL: $pageUrl")
+                bundle.appendLine()
+                bundle.appendLine(text)
+                if (allowActionsPrompt && elMap.isNotBlank()) {
+                    bundle.appendLine()
+                    bundle.appendLine("=== ЭЛЕМЕНТЫ НА СТРАНИЦЕ [$tid] ===")
+                    bundle.appendLine(elMap)
+                }
+                bundle.appendLine()
+            }
+
+            if (readCount == 0 || bundle.isBlank()) {
+                readerStatus.text = "Нет данных со страниц"
+                setFormattedReaderText("Не удалось извлечь текст выбранных вкладок (убедитесь, что страницы загрузились).", formatMarkdown = false)
+                return@launch
+            }
+
+            val actionSpec = if (allowActionsPrompt) {
+                "\n\nЕсли задача требует действий на странице (клик по элементу, ввод текста в поиск, прокрутка или переход по ссылке), предложи их СТРОГО в конце ответа в JSON-блоке:\n```json\n{\"actions\":[{\"tabId\":\"${tabIds.first()}\",\"op\":\"click|type|scroll|open\",\"el\":1,\"text\":\"...\",\"submit\":true,\"reason\":\"почему\"}]}\n```\nБез согласия пользователя ничего само не выполнится."
+            } else {
+                ""
+            }
+            val fullPrompt = "Изучи прикреплённые данные открытых веб-вкладок.\nЗадача пользователя: $userTask$actionSpec"
+
+            var finalResult: WebAiPoolManager.QueryResult? = null
+            if (!provider.isApi) {
+                val attRes = webAiPool.queryProvider(
+                    provider = provider,
+                    promptText = fullPrompt,
+                    newChat = true,
+                    attachmentName = "browser_pages_${System.currentTimeMillis() % 100000}.txt",
+                    attachmentText = bundle.toString(),
+                    onStatus = { st -> readerStatus.text = st },
+                    onPartialText = { partial -> setFormattedReaderText(partial, formatMarkdown = true) }
+                )
+                if (attRes.ok || !attRes.noFileInput) {
+                    finalResult = attRes
+                }
+            }
+            if (finalResult == null) {
+                val limit = (provider.recommendedMaxChars - 4_000).coerceAtLeast(16_000)
+                val chunk = PromptBuilder.splitTextIntoChunks(bundle.toString(), limit).firstOrNull().orEmpty()
+                val textPrompt = "$fullPrompt\n\n=== КОНТЕНТ СТРАНИЦ ===\n$chunk"
+                finalResult = askSinglePrompt(provider, textPrompt, newChat = true)
+            }
+
+            if (finalResult.ok) {
+                val modeTag = if (finalResult.attachedFile) "файл .txt" else "текст"
+                TelemetryLogBuffer.record("WEBAI", "Pages ok (${provider.id}, $readCount tabs, $modeTag, ${finalResult.text.length} chars)")
+                val proposed = if (allowActionsPrompt) AiActionPlan.parse(finalResult.text) else emptyList()
+                pendingAiActions = proposed
+                btnReaderExecuteActions.visibility = if (proposed.isNotEmpty()) {
+                    btnReaderExecuteActions.text = "⚡ Действия (${proposed.size})"
+                    View.VISIBLE
+                } else {
+                    View.GONE
+                }
+                readerStatus.text = if (proposed.isNotEmpty()) {
+                    "Готово (${provider.name}) • Найдено действий: ${proposed.size} (нужно подтверждение)"
+                } else {
+                    "Готово (${provider.name}, $readCount вкладок, $modeTag)"
+                }
+                setFormattedReaderText(finalResult.text, formatMarkdown = true)
+            } else {
+                TelemetryLogBuffer.record("WEBAI", "Pages error (${provider.id}): ${finalResult.error}", isError = true)
+                readerStatus.text = "Ошибка (${provider.name})"
+                setFormattedReaderText(finalResult.error, formatMarkdown = false)
+            }
+        }
+    }
+
+    private fun showExecuteActionsConfirmDialog() {
+        val actions = pendingAiActions
+        if (actions.isEmpty()) return
+        val defaultTab = actions.firstOrNull { it.targetTabId.isNotBlank() }?.targetTabId
+            ?: lastActionTargetTabIds.firstOrNull()
+            ?: activeTabIdForAi()
+
+        val labels = actions.mapIndexed { idx, act -> "${idx + 1}. ${act.describe()}" }.toTypedArray()
+        val checked = BooleanArray(actions.size) { true }
+
+        AlertDialog.Builder(this)
+            .setTitle("Разрешить действия на [$defaultTab]?")
+            .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
+                checked[which] = isChecked
+            }
+            .setPositiveButton("▶ Разрешить и выполнить") { _, _ ->
+                val chosen = actions.filterIndexed { idx, _ -> checked[idx] }
+                if (chosen.isNotEmpty()) {
+                    executeApprovedActions(chosen, defaultTab)
+                }
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
+    }
+
+    private fun executeApprovedActions(actions: List<AiActionPlan.ProposedAction>, targetTabId: String) {
+        val wv = resolveTabWebView(targetTabId)
+        closeReader()
+        if (targetTabId == "youtube") {
+            switchToYouTube()
+        } else if (browserTabs.getTab(targetTabId) != null) {
+            switchToCustomTab(targetTabId)
+        }
+
+        lifecycleScope.launch {
+            val report = mutableListOf<String>()
+            for (act in actions) {
+                val deferred = CompletableDeferred<String?>()
+                mainHandler.post {
+                    wv.evaluateJavascript(pageReaderJs) {
+                        wv.evaluateJavascript(
+                            "window.__tubePilotPageReader.executeAction(${act.toJsCallJson()})",
+                            { res -> deferred.complete(res) }
+                        )
+                    }
+                }
+                val raw = withTimeoutOrNull(4_000L) { deferred.await() } ?: "{}"
+                TelemetryLogBuffer.record("PAGE_ACT", "$targetTabId: ${act.op} -> $raw")
+                report += "${act.describe()} → ok"
+                delay(650L)
+            }
+            toast("Выполнено шагов: ${report.size}")
         }
     }
 
@@ -2162,10 +2516,15 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             text = "Разрешить LAN + UDP ${LanDiscoveryBeacon.DISCOVERY_PORT} (отладка и Wi-Fi OTA)"
             isChecked = prefs.debugAllowLan
         }
+        val cbAiPageActions = CheckBox(this).apply {
+            text = "Разрешать ИИ предлагать действия на открытых страницах (по подтверждению)"
+            isChecked = prefs.aiCanProposePageActions
+        }
         container.addView(cbTimestamps)
         container.addView(cbAutoPrefetch)
         container.addView(cbAutoSummarize)
         container.addView(cbAutoTts)
+        container.addView(cbAiPageActions)
         container.addView(cbDebugLan)
 
         AlertDialog.Builder(this)
@@ -2185,6 +2544,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 prefs.autoPrefetchTranscript = cbAutoPrefetch.isChecked
                 prefs.autoSummarizeOnOpen = cbAutoSummarize.isChecked
                 prefs.autoReadTts = cbAutoTts.isChecked
+                prefs.aiCanProposePageActions = cbAiPageActions.isChecked
                 prefs.debugAllowLan = cbDebugLan.isChecked
                 if (lanChanged) {
                     TelemetryKeepAliveService.restartServer(this, prefs)
@@ -2419,7 +2779,45 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }
         }
 
-        override fun getSnapshotJson(): JSONObject {
+        override fun getTabsJson(): JSONObject = runOnMainBlocking {
+            val arr = org.json.JSONArray()
+            arr.put(
+                JSONObject()
+                    .put("id", "youtube")
+                    .put("kind", "primary")
+                    .put("title", youtubeWebView.title.orEmpty())
+                    .put("url", youtubeWebView.url.orEmpty())
+                    .put("visible", isMainYouTubeVisible())
+            )
+            browserTabs.listTabs().forEach { tab ->
+                arr.put(
+                    JSONObject()
+                        .put("id", tab.id)
+                        .put("kind", "browser")
+                        .put("title", tab.title)
+                        .put("url", tab.url)
+                        .put("visible", browserTabs.visibleTabId == tab.id)
+                )
+            }
+            webAiPool.loadedProviderIds().forEach { pid ->
+                val prov = WebAiProviderRegistry.getById(pid, prefs.customWebAiUrl)
+                val wv = webAiPool.getWebView(pid)
+                arr.put(
+                    JSONObject()
+                        .put("id", pid)
+                        .put("kind", "webai")
+                        .put("title", wv?.title.orEmpty().ifBlank { prov.name })
+                        .put("url", wv?.url.orEmpty().ifBlank { prov.homeUrl })
+                        .put("visible", webAiPool.visibleProviderId == pid)
+                )
+            }
+            JSONObject()
+                .put("ok", true)
+                .put("visibleTab", activeTabIdForAi())
+                .put("tabs", arr)
+        }
+
+        override fun getSnapshotJson(tabId: String?): JSONObject {
             val script = """
                 (function() {
                   var v = document.querySelector('video');
@@ -2429,11 +2827,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     readyState: document.readyState,
                     interactiveCount: document.querySelectorAll('a,button,input,textarea,[role=button]').length,
                     video: v ? { paused: !!v.paused, currentTime: Math.floor(v.currentTime||0), duration: Math.floor(v.duration||0) } : null,
-                    bodySnippet: (document.body && document.body.innerText ? document.body.innerText : '').replace(/\s+/g,' ').trim().slice(0, 800)
+                    bodySnippet: (document.body && document.body.innerText ? document.body.innerText : '').replace(/\s+/g,' ').trim().slice(0, 1200)
                   });
                 })()
             """.trimIndent()
-            val res = evalJs(script)
+            val res = evalJs(script, tabId)
             val raw = res.optString("result", "")
             val parsed = runCatching { JSONObject(raw) }.getOrNull()
             return parsed ?: res
@@ -2468,10 +2866,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }
         }
 
-        override fun evalJs(js: String): JSONObject {
+        override fun evalJs(js: String, tabId: String?): JSONObject {
             val deferred = CompletableDeferred<String?>()
             mainHandler.post {
-                activeWebView().evaluateJavascript(js) { value ->
+                val targetWv = resolveTabWebView(tabId)
+                targetWv.evaluateJavascript(js) { value ->
                     deferred.complete(value)
                 }
             }
@@ -2519,8 +2918,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         applyToolbarUi()
                         updateMenuLabels()
                     }
-                    "read_transcript" -> readCurrentTranscript(sendToAiAfter = false)
-                    "summarize_video" -> readCurrentTranscript(sendToAiAfter = true)
+                    "read_transcript" -> readActivePageOrTranscript(sendToAiAfter = false)
+                    "summarize_video" -> readActivePageOrTranscript(sendToAiAfter = true)
+                    "read_page" -> readActivePageOrTranscript(sendToAiAfter = false)
                     "summary_history" -> showSummaryHistoryDialog()
                     "open_tabs_hub" -> openTabsHub()
                     "open_tab" -> {

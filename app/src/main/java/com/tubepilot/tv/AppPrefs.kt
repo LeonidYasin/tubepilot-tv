@@ -93,6 +93,10 @@ class AppPrefs(context: Context) {
         get() = prefs.getBoolean("auto_summarize_on_open", false)
         set(value) = prefs.edit().putBoolean("auto_summarize_on_open", value).apply()
 
+    var aiCanProposePageActions: Boolean
+        get() = prefs.getBoolean("ai_can_propose_page_actions", true)
+        set(value) = prefs.edit().putBoolean("ai_can_propose_page_actions", value).apply()
+
     var tunXboxBaseUrl: String
         get() = prefs.getString("tunxbox_url", "http://127.0.0.1:8766") ?: "http://127.0.0.1:8766"
         set(value) = prefs.edit().putString("tunxbox_url", value.trim().trimEnd('/')).apply()

@@ -69,6 +69,8 @@ class WebAiPoolManager(
 
     fun loadedProviderIds(): Set<String> = pool.keys.toSet()
 
+    fun getWebView(providerId: String): WebView? = pool[providerId]?.webView
+
     fun currentVisibleWebView(): WebView? {
         val id = visibleProviderId ?: return null
         return pool[id]?.webView

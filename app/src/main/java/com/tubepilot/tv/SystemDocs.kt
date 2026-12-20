@@ -41,10 +41,11 @@ object SystemDocs {
             appendLine()
             appendLine("Реальные источники данных и интеграции:")
             appendLine("• YouTube (https://www.youtube.com/) — воспроизведение и субтитры (captionTracks / youtubei / DOM)")
+            appendLine("• Пользовательские веб-вкладки (Google, Avito, Ozon, LinkedIn, Facebook, Reddit и др.) — чтение DOM и безопасные действия с подтверждением пользователя (assets/js/page_reader.js)")
             appendLine("• Фоновые WebAI-вкладки (DeepSeek, Claude, ChatGPT, Qwen, Gemini, Grok или произвольный URL)")
             appendLine("• Прямой OpenAI-совместимый API (${prefs.apiBaseUrl})")
             appendLine("• TunXBox LAN/Localhost API (${prefs.tunXboxBaseUrl})")
-            appendLine("• Отладка / Wi-Fi OTA (/api/v1/update/apk): $lanEndpoint")
+            appendLine("• Отладка / Мульти-вкладки / Wi-Fi OTA (/api/v1/tabs, /api/v1/snapshot?tabId=..., /api/v1/update/apk): $lanEndpoint")
             appendLine()
             appendLine("Разрешения Android:")
             appendLine("• INTERNET — загрузка YouTube, веб-ИИ и локального API TunXBox")
@@ -98,10 +99,10 @@ TubePilot TV (v${BuildConfig.VERSION_NAME})
    • Выходит из полноэкранного режима видео,
    • Возвращается назад по истории страницы (или по длинному/повторному нажатию закрывает приложение).
 
-4. Как открывать сайты, Google и разные веб-ИИ:
-   • Нажмите «🗂 Вкл.» сверху (или в TV-меню → «🗂 Вкладки, Google Поиск и все веб-ИИ») — откроется единый список: YouTube, Google Поиск, «+ Новая вкладка» и все 7 веб-ИИ (`DeepSeek`, `Claude`, `ChatGPT`, `Qwen`, `Gemini`, `Grok`, `Perplexity`).
-   • Нажмите «★» напротив любого ИИ, чтобы назначить его основным для саммари видео; войдите в аккаунт один раз — сессия сохранится в общем CookieManager.
-   • Через «🔍 Поиск» можно в 1 клик искать в Google (в новой вкладке), в YouTube или открыть любой URL.
+4. Как открывать сайты, передавать вкладки в ИИ и разрешать действия:
+   • Нажмите «🗂» сверху (или в TV-меню → «🗂 Вкладки, Google Поиск и все веб-ИИ») — откроется список: YouTube, Google Поиск, «+ Новая вкладка» и все 7 веб-ИИ (`DeepSeek`, `Claude`, `ChatGPT`, `Qwen`, `Gemini`, `Grok`, `Perplexity`).
+   • На любой открытой странице (Avito, Ozon, LinkedIn, статья) кнопки «📄» и «✨ ИИ» считывают текст и элементы страницы для ИИ; в «🗂» можно отметить галочками сразу несколько вкладок и нажать «✨ Передать в ИИ».
+   • Если ИИ предлагает клик, ввод текста или переход — появляется кнопка «⚡ Действия» с окном подтверждения. Ни одно действие не выполняется без вашего явного разрешения.
 
 5. Подключение TunXBox:
    • В приложении TunXBox включите локальный сервер (:8766) и разрешение Remote Control.

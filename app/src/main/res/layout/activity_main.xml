@@ -817,6 +817,26 @@
                     android:visibility="gone" />
 
                 <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnReaderExecuteActions"
+                    android:layout_width="wrap_content"
+                    android:layout_height="30dp"
+                    android:layout_marginEnd="5dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:minHeight="0dp"
+                    android:paddingStart="9dp"
+                    android:paddingTop="0dp"
+                    android:paddingEnd="9dp"
+                    android:paddingBottom="0dp"
+                    android:text="⚡ Выполнить"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_focus"
+                    android:textSize="11sp"
+                    android:textStyle="bold"
+                    android:visibility="gone" />
+
+                <androidx.appcompat.widget.AppCompatButton
                     android:id="@+id/btnReaderSendToAi"
                     android:layout_width="wrap_content"
                     android:layout_height="30dp"
@@ -1119,6 +1139,21 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical" />
+
+                <Button
+                    android:id="@+id/btnTabsSendSelectedToAi"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:focusable="true"
+                    android:padding="10dp"
+                    android:text="✨ Передать выбранные вкладки в ИИ (чтение / действия)"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_focus"
+                    android:textSize="13sp"
+                    android:textStyle="bold"
+                    android:visibility="gone" />
 
                 <TextView
                     android:layout_width="match_parent"
