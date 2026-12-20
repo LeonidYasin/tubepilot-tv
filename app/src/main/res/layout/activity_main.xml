@@ -33,15 +33,15 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
-    <!-- Compact HUD pill (bottom-end so YouTube top bar & Sign-In stay 100% clear) -->
+    <!-- Compact HUD pill (bottom-end minimal chip so page controls stay unobstructed) -->
     <TextView
         android:id="@+id/hudPill"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom|end"
-        android:layout_marginEnd="12dp"
-        android:layout_marginBottom="12dp"
-        android:alpha="0.82"
+        android:layout_marginEnd="8dp"
+        android:layout_marginBottom="8dp"
+        android:alpha="0.68"
         android:background="@drawable/tv_button_bg"
         android:clickable="true"
         android:focusable="false"
@@ -49,9 +49,9 @@
         android:paddingTop="5dp"
         android:paddingEnd="10dp"
         android:paddingBottom="5dp"
-        android:text="☰ Меню • D-Pad"
+        android:text="☰"
         android:textColor="@color/tv_text_primary"
-        android:textSize="12sp" />
+        android:textSize="13sp" />
 
     <!-- TV Menu Overlay -->
     <FrameLayout

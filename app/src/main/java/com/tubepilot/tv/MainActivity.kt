@@ -90,7 +90,6 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var webAiPool: WebAiPoolManager
     private val directApiClient = DirectApiClient()
     private val tunXboxClient = TunXboxClient()
-    private var telemetryServer: DebugTelemetryServer? = null
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val transcriptCallbacks = ConcurrentHashMap<String, CompletableDeferred<JSONObject>>()
@@ -383,7 +382,22 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         ) { res ->
             if (res == "true") {
                 TelemetryLogBuffer.record("AUTH", "Google blocked WebView OAuth (disallowed_useragent)", isError = true)
-                toast("Google заблокировал вход внутри WebView. Откройте «☰ Меню → 🔑 Войти в YouTube → ТВ-код (yt.be/activate)»")
+                AlertDialog.Builder(this)
+                    .setTitle("Google заблокировал WebView-вход")
+                    .setMessage("Google запрещает ввод пароля на accounts.google.com внутри встроенного WebView.\n\nПопробуйте вход через ТВ-код (youtube.com/tv → yt.be/activate) или импортируйте cookies из обычного браузера.")
+                    .setPositiveButton("Вход через ТВ-код") { _, _ ->
+                        youtubeWebView.settings.userAgentString = SMART_TV_UA
+                        youtubeWebView.loadUrl(YOUTUBE_TV_URL)
+                    }
+                    .setNeutralButton("Импорт cookies") { _, _ ->
+                        showImportCookiesDialog()
+                    }
+                    .setNegativeButton("На YouTube") { _, _ ->
+                        youtubeWebView.settings.userAgentString =
+                            if (prefs.desktopYouTubeUa) DESKTOP_CHROME_UA else MOBILE_ANDROID_UA
+                        youtubeWebView.loadUrl(YOUTUBE_HOME)
+                    }
+                    .show()
             }
         }
     }
@@ -416,12 +430,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val tabLabel = webAiPool.visibleProviderId?.let {
             WebAiProviderRegistry.getById(it, prefs.customWebAiUrl).name.removeSuffix(" Web")
         } ?: "YT"
-        val shortMode = when (mode) {
-            NavMode.SPATIAL -> "D-Pad"
-            NavMode.CURSOR -> "Курсор"
-            NavMode.PLAYER -> "Плеер"
-        }
-        hudPill.text = "☰ Меню • $tabLabel ($shortMode)"
+        hudPill.text = if (tabLabel == "YT") "☰" else "☰ $tabLabel"
     }
 
     private fun updateMenuLabels() {
@@ -950,8 +959,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 prefs.autoReadTts = cbAutoTts.isChecked
                 prefs.debugAllowLan = cbDebugLan.isChecked
                 if (lanChanged) {
-                    stopTelemetryServer()
-                    startTelemetryServer()
+                    TelemetryKeepAliveService.restartServer(prefs)
                 }
                 refreshMenuStatus()
                 toast("Настройки сохранены")
@@ -1134,21 +1142,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun startTelemetryServer() {
-        val bindHost = if (prefs.debugAllowLan) "0.0.0.0" else "127.0.0.1"
-        val port = prefs.debugServerPort
-        runCatching {
-            val server = DebugTelemetryServer(bindHost, port, { prefs.debugToken }, TelemetryBackend())
-            server.start()
-            telemetryServer = server
-            TelemetryLogBuffer.record("APP", "Telemetry server listening on $bindHost:$port")
-        }.onFailure { err ->
-            TelemetryLogBuffer.record("APP", "Telemetry server start failed: ${err.message}", isError = true)
-        }
+        TelemetryKeepAliveService.start(this, prefs, TelemetryBackend())
     }
 
     private fun stopTelemetryServer() {
-        runCatching { telemetryServer?.stop() }
-        telemetryServer = null
+        TelemetryKeepAliveService.stop(this)
     }
 
     private inner class TelemetryBackend : DebugTelemetryServer.Backend {

@@ -1,0 +1,134 @@
+package com.tubepilot.tv
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import androidx.core.app.NotificationCompat
+
+/**
+ * Lightweight foreground keep-alive service so Android's Cached App Freezer does not suspend
+ * the embedded :8778 telemetry/debug server while switching between TubePilot TV and Antigravity.
+ */
+class TelemetryKeepAliveService : Service() {
+
+    companion object {
+        private const val CHANNEL_ID = "tubepilot_telemetry"
+        private const val NOTIF_ID = 8778
+        const val ACTION_STOP = "com.tubepilot.tv.ACTION_STOP_TELEMETRY"
+
+        @Volatile
+        var backendRef: DebugTelemetryServer.Backend? = null
+
+        @Volatile
+        private var server: DebugTelemetryServer? = null
+
+        fun start(context: Context, prefs: AppPrefs, backend: DebugTelemetryServer.Backend) {
+            backendRef = backend
+            restartServer(prefs)
+            val intent = Intent(context, TelemetryKeepAliveService::class.java)
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            }
+        }
+
+        fun stop(context: Context) {
+            stopServer()
+            backendRef = null
+            runCatching {
+                context.stopService(Intent(context, TelemetryKeepAliveService::class.java))
+            }
+        }
+
+        fun restartServer(prefs: AppPrefs) {
+            stopServer()
+            val backend = backendRef ?: return
+            val bindHost = if (prefs.debugAllowLan) "0.0.0.0" else "127.0.0.1"
+            val port = prefs.debugServerPort
+            runCatching {
+                val srv = DebugTelemetryServer(bindHost, port, { prefs.debugToken }, backend)
+                srv.start()
+                server = srv
+                TelemetryLogBuffer.record("APP", "Telemetry server active on $bindHost:$port")
+            }.onFailure { err ->
+                TelemetryLogBuffer.record("APP", "Telemetry server start failed: ${err.message}", isError = true)
+            }
+        }
+
+        private fun stopServer() {
+            runCatching { server?.stop() }
+            server = null
+        }
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            stop(this)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        createChannel()
+        val notif = buildNotification()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            startForeground(NOTIF_ID, notif)
+        }
+        return START_STICKY
+    }
+
+    private fun createChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = getSystemService(NotificationManager::class.java) ?: return
+            if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+                val ch = NotificationChannel(
+                    CHANNEL_ID,
+                    "TubePilot TV Telemetry",
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    description = "Локальный отладочный сервер телеметрии (:8778)"
+                    setShowBadge(false)
+                }
+                nm.createNotificationChannel(ch)
+            }
+        }
+    }
+
+    private fun buildNotification(): Notification {
+        val openIntent = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val stopIntent = PendingIntent.getService(
+            this,
+            1,
+            Intent(this, TelemetryKeepAliveService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val prefs = AppPrefs(this)
+        val addr = if (prefs.debugAllowLan) "0.0.0.0:${prefs.debugServerPort}" else "127.0.0.1:${prefs.debugServerPort}"
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_play_arrow)
+            .setContentTitle("TubePilot TV Телеметрия")
+            .setContentText("Отладочный сервер активен на $addr")
+            .setContentIntent(openIntent)
+            .addAction(0, "Остановить", stopIntent)
+            .setOngoing(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+    }
+}
