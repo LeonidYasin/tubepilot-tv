@@ -96,4 +96,28 @@ class CoreLogicTest {
         assertFalse(LanDiscoveryBeacon.isPhysicalLanInterface("lo"))
         assertFalse(LanDiscoveryBeacon.isPhysicalLanInterface(""))
     }
+
+    @Test
+    fun extractChaptersDeduplicatesAndFormatsTimestamps() {
+        val sample = """
+            ### Главное в 3 пунктах
+            - [00:45] **Введение** и постановка вопроса
+            - 00:45 Повтор того же таймкода
+            - [1:02:05] Финальный разбор и выводы по теме видео с очень длинным хвостом строки
+        """.trimIndent()
+        val chapters = MarkdownFormatter.extractChapters(sample)
+        assertEquals(2, chapters.size)
+        assertEquals(45, chapters[0].seconds)
+        assertEquals("00:45", chapters[0].timestamp)
+        assertTrue(chapters[0].label.contains("Введение"))
+        assertEquals(3725, chapters[1].seconds)
+        assertEquals("1:02:05", chapters[1].timestamp)
+    }
+
+    @Test
+    fun summaryPresetsEnforceConciseThreePointOpening() {
+        assertTrue(PromptBuilder.DEFAULT_SUMMARY_TASK.contains("Главное в 3 пунктах"))
+        assertTrue(PromptBuilder.FAST_TLDR_TASK.contains("Главное в 3 пунктах"))
+        assertTrue(PromptBuilder.CHAPTERS_TASK.contains("[MM:SS]"))
+    }
 }

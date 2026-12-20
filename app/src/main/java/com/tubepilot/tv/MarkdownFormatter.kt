@@ -19,7 +19,51 @@ import android.view.View
  */
 object MarkdownFormatter {
 
+    data class TimestampChapter(
+        val seconds: Int,
+        val timestamp: String,
+        val label: String
+    )
+
     private val TIMESTAMP_REGEX = Regex("\\b(?:(\\d{1,2}):)?([0-5]?\\d):([0-5]\\d)\\b")
+
+    fun formatSeconds(totalSeconds: Int): String {
+        val safe = totalSeconds.coerceAtLeast(0)
+        val h = safe / 3600
+        val m = (safe % 3600) / 60
+        val s = safe % 60
+        return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
+    }
+
+    fun extractChapters(rawText: String, maxItems: Int = 20): List<TimestampChapter> {
+        val cleaned = rawText
+            .replace(Regex("(?is)<think>.*?</think>"), "")
+            .replace("\r\n", "\n")
+        val seenSec = HashSet<Int>()
+        val result = mutableListOf<TimestampChapter>()
+        for (rawLine in cleaned.split('\n')) {
+            val line = rawLine.trim()
+            if (line.isEmpty()) continue
+            val m = TIMESTAMP_REGEX.find(line) ?: continue
+            val sec = parseTimestampSeconds(m.value) ?: continue
+            if (!seenSec.add(sec)) continue
+
+            val withoutTs = line
+                .removeRange(m.range)
+                .replace(Regex("[\\[\\]()*#`•>|]"), " ")
+                .replace(Regex("^[-–—:\\s]+"), "")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            val label = when {
+                withoutTs.length > 34 -> withoutTs.substring(0, 33).trimEnd() + "…"
+                withoutTs.isNotEmpty() -> withoutTs
+                else -> "Момент ${formatSeconds(sec)}"
+            }
+            result.add(TimestampChapter(sec, formatSeconds(sec), label))
+            if (result.size >= maxItems) break
+        }
+        return result
+    }
 
     fun parseTimestampSeconds(token: String): Int? {
         val m = TIMESTAMP_REGEX.matchEntire(token.trim()) ?: return null
@@ -76,9 +120,9 @@ object MarkdownFormatter {
                 val start = sb.length
                 appendInline(sb, text, onTimestampClick)
                 val size = when (level) {
-                    1 -> 1.24f
-                    2 -> 1.15f
-                    else -> 1.07f
+                    1 -> 1.12f
+                    2 -> 1.07f
+                    else -> 1.03f
                 }
                 val color = if (level <= 2) Color.parseColor("#FACC15") else Color.parseColor("#60A5FA")
                 sb.setSpan(StyleSpan(Typeface.BOLD), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)

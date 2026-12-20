@@ -213,6 +213,30 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent" />
 
+            <!-- Floating quick Gemini-style summary pill shown on /watch when transcript/summary is ready -->
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/btnQuickSummaryBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:layout_gravity="bottom|start"
+                android:layout_marginStart="10dp"
+                android:layout_marginBottom="10dp"
+                android:alpha="0.90"
+                android:background="@drawable/tv_button_bg"
+                android:focusable="true"
+                android:gravity="center"
+                android:minHeight="0dp"
+                android:paddingStart="12dp"
+                android:paddingTop="0dp"
+                android:paddingEnd="12dp"
+                android:paddingBottom="0dp"
+                android:text="✨ Саммари"
+                android:textAllCaps="false"
+                android:textColor="@color/tv_focus"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+
             <!-- Minimal floating chip shown ONLY when topToolbar is hidden (e.g. TV mode) -->
             <TextView
                 android:id="@+id/hudPill"
@@ -541,6 +565,20 @@
                     android:textColor="@color/tv_text_primary"
                     android:textSize="14sp" />
 
+                <Button
+                    android:id="@+id/btnSummaryHistory"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="6dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:focusable="true"
+                    android:gravity="start|center_vertical"
+                    android:padding="11dp"
+                    android:text="📚 История сохранённых саммари"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="14sp" />
+
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -709,36 +747,36 @@
             android:id="@+id/readerCard"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:layout_margin="12dp"
-            android:background="#F2111827"
+            android:layout_margin="8dp"
+            android:background="#F5111827"
             android:clickable="true"
             android:focusable="true"
             android:orientation="vertical"
-            android:padding="14dp">
+            android:padding="10dp">
 
             <TextView
                 android:id="@+id/readerTitle"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
-                android:maxLines="2"
+                android:maxLines="1"
                 android:text="Заголовок"
                 android:textColor="@color/tv_text_primary"
-                android:textSize="16sp"
+                android:textSize="14sp"
                 android:textStyle="bold" />
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
+                android:layout_marginTop="6dp"
                 android:gravity="end|center_vertical"
                 android:orientation="horizontal">
 
                 <androidx.appcompat.widget.AppCompatButton
                     android:id="@+id/btnReaderDock"
-                    android:layout_width="38dp"
-                    android:layout_height="34dp"
-                    android:layout_marginEnd="6dp"
+                    android:layout_width="34dp"
+                    android:layout_height="30dp"
+                    android:layout_marginEnd="5dp"
                     android:background="@drawable/tv_button_bg"
                     android:contentDescription="Панель / Весь экран"
                     android:focusable="true"
@@ -748,13 +786,13 @@
                     android:padding="0dp"
                     android:text="⛶"
                     android:textColor="@color/tv_text_primary"
-                    android:textSize="14sp" />
+                    android:textSize="13sp" />
 
                 <androidx.appcompat.widget.AppCompatButton
                     android:id="@+id/btnReaderRefresh"
-                    android:layout_width="38dp"
-                    android:layout_height="34dp"
-                    android:layout_marginEnd="6dp"
+                    android:layout_width="34dp"
+                    android:layout_height="30dp"
+                    android:layout_marginEnd="5dp"
                     android:background="@drawable/tv_button_bg"
                     android:contentDescription="Обновить резюме"
                     android:focusable="true"
@@ -764,91 +802,187 @@
                     android:padding="0dp"
                     android:text="↻"
                     android:textColor="@color/tv_text_primary"
-                    android:textSize="15sp"
+                    android:textSize="14sp"
                     android:visibility="gone" />
 
                 <androidx.appcompat.widget.AppCompatButton
                     android:id="@+id/btnReaderSendToAi"
                     android:layout_width="wrap_content"
-                    android:layout_height="34dp"
-                    android:layout_marginEnd="6dp"
+                    android:layout_height="30dp"
+                    android:layout_marginEnd="5dp"
                     android:background="@drawable/tv_button_bg"
                     android:focusable="true"
                     android:gravity="center"
                     android:minHeight="0dp"
-                    android:paddingStart="10dp"
+                    android:paddingStart="9dp"
                     android:paddingTop="0dp"
-                    android:paddingEnd="10dp"
+                    android:paddingEnd="9dp"
                     android:paddingBottom="0dp"
                     android:text="✨ В ИИ"
                     android:textAllCaps="false"
                     android:textColor="@color/tv_text_primary"
-                    android:textSize="12sp"
+                    android:textSize="11sp"
                     android:visibility="gone" />
 
                 <androidx.appcompat.widget.AppCompatButton
                     android:id="@+id/btnReaderTts"
                     android:layout_width="wrap_content"
-                    android:layout_height="34dp"
-                    android:layout_marginEnd="6dp"
+                    android:layout_height="30dp"
+                    android:layout_marginEnd="5dp"
                     android:background="@drawable/tv_button_bg"
                     android:focusable="true"
                     android:gravity="center"
                     android:minHeight="0dp"
-                    android:paddingStart="10dp"
+                    android:paddingStart="9dp"
                     android:paddingTop="0dp"
-                    android:paddingEnd="10dp"
+                    android:paddingEnd="9dp"
                     android:paddingBottom="0dp"
                     android:text="🔊 Озвуч."
                     android:textAllCaps="false"
                     android:textColor="@color/tv_text_primary"
-                    android:textSize="12sp" />
+                    android:textSize="11sp" />
 
                 <androidx.appcompat.widget.AppCompatButton
                     android:id="@+id/btnReaderClose"
-                    android:layout_width="wrap_content"
-                    android:layout_height="34dp"
+                    android:layout_width="34dp"
+                    android:layout_height="30dp"
                     android:background="@drawable/tv_button_bg"
                     android:focusable="true"
                     android:gravity="center"
+                    android:minWidth="0dp"
                     android:minHeight="0dp"
-                    android:paddingStart="10dp"
-                    android:paddingTop="0dp"
-                    android:paddingEnd="10dp"
-                    android:paddingBottom="0dp"
+                    android:padding="0dp"
                     android:text="✕"
                     android:textAllCaps="false"
                     android:textColor="@color/tv_text_primary"
-                    android:textSize="13sp" />
+                    android:textSize="12sp" />
             </LinearLayout>
+
+            <HorizontalScrollView
+                android:id="@+id/readerChipsBar"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="5dp"
+                android:scrollbars="none"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/chipTldr"
+                        android:layout_width="wrap_content"
+                        android:layout_height="28dp"
+                        android:layout_marginEnd="5dp"
+                        android:background="@drawable/tv_button_bg"
+                        android:focusable="true"
+                        android:minHeight="0dp"
+                        android:paddingStart="9dp"
+                        android:paddingTop="0dp"
+                        android:paddingEnd="9dp"
+                        android:paddingBottom="0dp"
+                        android:text="⚡ 3 тезиса"
+                        android:textAllCaps="false"
+                        android:textColor="@color/tv_text_primary"
+                        android:textSize="11sp" />
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/chipFull"
+                        android:layout_width="wrap_content"
+                        android:layout_height="28dp"
+                        android:layout_marginEnd="5dp"
+                        android:background="@drawable/tv_button_bg"
+                        android:focusable="true"
+                        android:minHeight="0dp"
+                        android:paddingStart="9dp"
+                        android:paddingTop="0dp"
+                        android:paddingEnd="9dp"
+                        android:paddingBottom="0dp"
+                        android:text="🧾 Полное"
+                        android:textAllCaps="false"
+                        android:textColor="@color/tv_text_primary"
+                        android:textSize="11sp" />
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/chipChapters"
+                        android:layout_width="wrap_content"
+                        android:layout_height="28dp"
+                        android:layout_marginEnd="5dp"
+                        android:background="@drawable/tv_button_bg"
+                        android:focusable="true"
+                        android:minHeight="0dp"
+                        android:paddingStart="9dp"
+                        android:paddingTop="0dp"
+                        android:paddingEnd="9dp"
+                        android:paddingBottom="0dp"
+                        android:text="⏱ Главы"
+                        android:textAllCaps="false"
+                        android:textColor="@color/tv_text_primary"
+                        android:textSize="11sp" />
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/chipAsk"
+                        android:layout_width="wrap_content"
+                        android:layout_height="28dp"
+                        android:background="@drawable/tv_button_bg"
+                        android:focusable="true"
+                        android:minHeight="0dp"
+                        android:paddingStart="9dp"
+                        android:paddingTop="0dp"
+                        android:paddingEnd="9dp"
+                        android:paddingBottom="0dp"
+                        android:text="💬 Спросить"
+                        android:textAllCaps="false"
+                        android:textColor="@color/tv_text_primary"
+                        android:textSize="11sp" />
+                </LinearLayout>
+            </HorizontalScrollView>
+
+            <HorizontalScrollView
+                android:id="@+id/readerTimestampsScroll"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="5dp"
+                android:scrollbars="none"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:id="@+id/readerTimestampsRow"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal" />
+            </HorizontalScrollView>
 
             <TextView
                 android:id="@+id/readerStatus"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
+                android:layout_marginTop="4dp"
+                android:ellipsize="end"
+                android:maxLines="1"
                 android:textColor="@color/tv_focus"
-                android:textSize="13sp"
+                android:textSize="12sp"
                 android:visibility="gone" />
 
             <ScrollView
                 android:id="@+id/readerScroll"
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
-                android:layout_marginTop="10dp"
+                android:layout_marginTop="6dp"
                 android:layout_weight="1"
                 android:background="@color/tv_bg"
                 android:focusable="true"
-                android:padding="14dp">
+                android:padding="10dp">
 
                 <TextView
                     android:id="@+id/readerBody"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:lineSpacingMultiplier="1.25"
+                    android:lineSpacingMultiplier="1.18"
                     android:textColor="@color/tv_text_primary"
-                    android:textIsSelectable="true"
-                    android:textSize="16sp" />
+                    android:textSize="14sp" />
             </ScrollView>
         </LinearLayout>
     </FrameLayout>

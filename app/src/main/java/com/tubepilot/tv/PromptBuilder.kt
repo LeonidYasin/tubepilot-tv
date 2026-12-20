@@ -6,6 +6,15 @@ package com.tubepilot.tv
  */
 object PromptBuilder {
 
+    const val DEFAULT_SUMMARY_TASK: String =
+        "Отвечай сразу с сути без вступлений и без повтора заголовка. Сначала блок «### Главное в 3 пунктах» (3 очень коротких тезиса), затем «### Ключевые моменты с таймкодами» в формате `[MM:SS] Тема — 1 фраза`. Язык: русский."
+
+    const val FAST_TLDR_TASK: String =
+        "Сверхкратко (до 8 строк, без вступления): «### Главное в 3 пунктах» (3 короткие строки) и 3 самых важных таймкода `[MM:SS]`. Язык: русский."
+
+    const val CHAPTERS_TASK: String =
+        "Составь только список глав и ключевых моментов видео с точными таймкодами в формате `[MM:SS] Короткое название — суть`. Без воды и вступлений. Язык: русский."
+
     fun splitTextIntoChunks(text: String, maxChunkChars: Int = 36_000): List<String> {
         val clean = text.trim()
         if (clean.isEmpty()) return emptyList()

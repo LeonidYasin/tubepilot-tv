@@ -87,6 +87,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var fullscreenContainer: FrameLayout
     private lateinit var cursorOverlay: CursorOverlayView
     private lateinit var hudPill: TextView
+    private lateinit var btnQuickSummaryBadge: Button
     private lateinit var tvMenuOverlay: FrameLayout
     private lateinit var tvMenuStatus: TextView
     private lateinit var btnReturnYoutube: Button
@@ -101,10 +102,15 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var readerTitle: TextView
     private lateinit var readerStatus: TextView
     private lateinit var readerBody: TextView
+    private lateinit var readerChipsBar: HorizontalScrollView
+    private lateinit var readerTimestampsScroll: HorizontalScrollView
+    private lateinit var readerTimestampsRow: LinearLayout
     private lateinit var btnReaderDock: Button
     private lateinit var btnReaderRefresh: Button
     private lateinit var btnReaderSendToAi: Button
     private lateinit var btnReaderTts: Button
+
+    private lateinit var summaryCache: SummaryCacheStore
 
     private lateinit var webAiPool: WebAiPoolManager
     private val directApiClient = DirectApiClient()
@@ -122,14 +128,19 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private var isSpeaking = false
 
     private var activeAiJob: Job? = null
+    private var prefetchJob: Job? = null
+    private var bgSummarizeJob: Job? = null
     private var lastTranscriptJson: JSONObject? = null
-    private var readerDockedMode = true
-    private var lastSummaryTask: String =
-        "Сделай подробное и понятное резюме этого видео на русском языке: главные тезисы, выводы и ключевые таймкоды в формате [MM:SS]."
-    private data class CachedSummary(val providerName: String, val text: String, val modeTag: String)
-    private val summaryCache = object : LinkedHashMap<String, CachedSummary>(32, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedSummary>?): Boolean = size > 24
+    private val transcriptCache = object : LinkedHashMap<String, JSONObject>(24, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, JSONObject>?): Boolean = size > 20
     }
+    private var lastPrefetchedVideoId: String = ""
+    private var activeSummaryPreset: String = "full"
+    private var activeAiThreadVideoId: String = ""
+    private var activeAiThreadProviderId: String = ""
+    private var cachedVideoBottomInRootPx: Int = -1
+    private var readerDockedMode = true
+    private var lastSummaryTask: String = PromptBuilder.DEFAULT_SUMMARY_TASK
     private var lastTunXboxSummary: String = "TunXBox: проверка не выполнялась"
     private var lastBackPressMs: Long = 0L
     private var longPressMenuTriggered = false
@@ -155,6 +166,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         setContentView(R.layout.activity_main)
 
         prefs = AppPrefs(this)
+        summaryCache = SummaryCacheStore(this)
         TelemetryLogBuffer.record("APP", "TubePilot TV v${BuildConfig.VERSION_NAME} started (isTv=${isTvDevice()})")
         bindViews()
         setupWindowInsets()
@@ -256,6 +268,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         fullscreenContainer = findViewById(R.id.fullscreenContainer)
         cursorOverlay = findViewById(R.id.cursorOverlay)
         hudPill = findViewById(R.id.hudPill)
+        btnQuickSummaryBadge = findViewById(R.id.btnQuickSummaryBadge)
         tvMenuOverlay = findViewById(R.id.tvMenuOverlay)
         tvMenuStatus = findViewById(R.id.tvMenuStatus)
         btnReturnYoutube = findViewById(R.id.btnReturnYoutube)
@@ -270,12 +283,18 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         readerTitle = findViewById(R.id.readerTitle)
         readerStatus = findViewById(R.id.readerStatus)
         readerBody = findViewById(R.id.readerBody)
+        readerChipsBar = findViewById(R.id.readerChipsBar)
+        readerTimestampsScroll = findViewById(R.id.readerTimestampsScroll)
+        readerTimestampsRow = findViewById(R.id.readerTimestampsRow)
         readerBody.setTextIsSelectable(false)
         readerBody.movementMethod = LinkMovementMethod.getInstance()
         btnReaderDock = findViewById(R.id.btnReaderDock)
         btnReaderRefresh = findViewById(R.id.btnReaderRefresh)
         btnReaderSendToAi = findViewById(R.id.btnReaderSendToAi)
         btnReaderTts = findViewById(R.id.btnReaderTts)
+        btnQuickSummaryBadge.setOnClickListener {
+            readCurrentTranscript(sendToAiAfter = true, preset = "full")
+        }
 
         // Top toolbar actions (non-overlapping UX)
         findViewById<Button>(R.id.tbBack).setOnClickListener { handleBackNavigation() }
@@ -346,6 +365,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         findViewById<Button>(R.id.btnReadTranscript).setOnClickListener { readCurrentTranscript(sendToAiAfter = false) }
         findViewById<Button>(R.id.btnSummarizeVideo).setOnClickListener { readCurrentTranscript(sendToAiAfter = true) }
         findViewById<Button>(R.id.btnAskAboutVideo).setOnClickListener { showAskVideoDialog() }
+        findViewById<Button>(R.id.btnSummaryHistory).setOnClickListener { showSummaryHistoryDialog() }
         btnSelectAiProvider.setOnClickListener { showAiProviderDialog() }
         findViewById<Button>(R.id.btnUnloadAiTabs).setOnClickListener {
             webAiPool.unloadInactiveTabs()
@@ -396,21 +416,28 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             if (cachedTr != null && cachedTr.optBoolean("ok", false) &&
                 (activeVid.isBlank() || cachedTr.optString("videoId") == activeVid)
             ) {
-                summarizeTranscript(cachedTr, lastSummaryTask, forceRefresh = true)
+                summarizeTranscript(cachedTr, lastSummaryTask, forceRefresh = true, preset = activeSummaryPreset)
             } else {
-                readCurrentTranscript(sendToAiAfter = true, customQuestion = lastSummaryTask, forceRefresh = true)
+                readCurrentTranscript(sendToAiAfter = true, customQuestion = lastSummaryTask, forceRefresh = true, preset = activeSummaryPreset)
             }
         }
         btnReaderTts.setOnClickListener { toggleTtsReading() }
         btnReaderSendToAi.setOnClickListener {
             val cached = lastTranscriptJson
             if (cached != null && cached.optBoolean("ok", false)) {
-                summarizeTranscript(
-                    cached,
-                    "Сделай чёткое структурированное резюме видео на русском языке с ключевыми мыслями и таймкодами в формате [MM:SS]."
-                )
+                summarizeTranscript(cached, PromptBuilder.DEFAULT_SUMMARY_TASK, preset = "full")
             }
         }
+        findViewById<Button>(R.id.chipTldr).setOnClickListener {
+            runPresetSummary("tldr", PromptBuilder.FAST_TLDR_TASK)
+        }
+        findViewById<Button>(R.id.chipFull).setOnClickListener {
+            runPresetSummary("full", PromptBuilder.DEFAULT_SUMMARY_TASK)
+        }
+        findViewById<Button>(R.id.chipChapters).setOnClickListener {
+            runPresetSummary("chapters", PromptBuilder.CHAPTERS_TASK)
+        }
+        findViewById<Button>(R.id.chipAsk).setOnClickListener { showAskVideoDialog() }
     }
 
     private fun returnToYouTubeHome() {
@@ -450,6 +477,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         topToolbar.visibility = if (visible) View.VISIBLE else View.GONE
         hudPill.visibility = if (!visible && customView == null) View.VISIBLE else View.GONE
         tbAiTab.text = if (webAiPool.visibleProviderId != null) "▶ YT" else "🤖 Чат"
+        applyBadgeUi()
     }
 
     private fun setupTts() {
@@ -504,6 +532,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 updateTvModeBarForUrl(current)
                 view?.evaluateJavascript(navJs, null)
                 view?.evaluateJavascript(extractorJs, null)
+                schedulePrefetchIfVideo(current)
                 if (current.contains("accounts.google.com")) {
                     checkGoogleLoginBlock(view, current)
                 }
@@ -513,6 +542,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 super.doUpdateVisitedHistory(view, url, isReload)
                 val current = url.orEmpty()
                 updateTvModeBarForUrl(current)
+                schedulePrefetchIfVideo(current)
                 if (current.contains("accounts.google.com")) {
                     mainHandler.postDelayed({ checkGoogleLoginBlock(view, current) }, 350L)
                 }
@@ -760,6 +790,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             WebAiProviderRegistry.getById(it, prefs.customWebAiUrl).name.removeSuffix(" Web")
         } ?: "YT"
         hudPill.text = if (tabLabel == "YT") "☰" else "☰ $tabLabel"
+        applyBadgeUi()
     }
 
     private fun updateMenuLabels() {
@@ -794,6 +825,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         updateMenuLabels()
         refreshMenuStatus()
         tvMenuOverlay.visibility = View.VISIBLE
+        applyBadgeUi()
         btnCycleNavMode.requestFocus()
 
         lifecycleScope.launch {
@@ -919,6 +951,216 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         } else {
             rawText
         }
+        if (formatMarkdown) {
+            populateTimestampsRow(rawText)
+        } else {
+            readerTimestampsScroll.visibility = View.GONE
+        }
+    }
+
+    private fun populateTimestampsRow(rawText: String) {
+        val chapters = MarkdownFormatter.extractChapters(rawText)
+        if (chapters.isEmpty()) {
+            readerTimestampsScroll.visibility = View.GONE
+            return
+        }
+        readerTimestampsRow.removeAllViews()
+        val dm = resources.displayMetrics
+        val heightPx = (28 * dm.density).toInt()
+        val padPx = (9 * dm.density).toInt()
+        val marginEndPx = (5 * dm.density).toInt()
+        chapters.forEach { ch ->
+            val btn = Button(this).apply {
+                text = "${ch.timestamp} ${ch.label}"
+                isAllCaps = false
+                textSize = 11f
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tv_focus))
+                setBackgroundResource(R.drawable.tv_button_bg)
+                isFocusable = true
+                minHeight = 0
+                minimumHeight = 0
+                minWidth = 0
+                minimumWidth = 0
+                setPadding(padPx, 0, padPx, 0)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    heightPx
+                ).apply { marginEnd = marginEndPx }
+                setOnClickListener { seekYouTubeTo(ch.seconds) }
+            }
+            readerTimestampsRow.addView(btn)
+        }
+        readerTimestampsScroll.visibility = View.VISIBLE
+        readerTimestampsScroll.scrollTo(0, 0)
+    }
+
+    private fun applyBadgeUi() {
+        if (!::btnQuickSummaryBadge.isInitialized) return
+        val onVideo = isYouTubeVideoUrl(youtubeWebView.url.orEmpty())
+        val canShow = onVideo &&
+            webAiPool.visibleProviderId == null &&
+            customView == null &&
+            readerOverlay.visibility != View.VISIBLE &&
+            tvMenuOverlay.visibility != View.VISIBLE
+        if (!canShow) {
+            btnQuickSummaryBadge.visibility = View.GONE
+            return
+        }
+        val vid = extractVideoIdFromUrl(youtubeWebView.url.orEmpty())
+        val hasSummary = summaryCache.getLatestForVideo(vid) != null
+        val hasTranscript = transcriptCache.containsKey(vid)
+        when {
+            hasSummary -> {
+                btnQuickSummaryBadge.text = "✨ Саммари готово"
+                btnQuickSummaryBadge.visibility = View.VISIBLE
+            }
+            hasTranscript -> {
+                btnQuickSummaryBadge.text = "✨ Саммари"
+                btnQuickSummaryBadge.visibility = View.VISIBLE
+            }
+            else -> btnQuickSummaryBadge.visibility = View.GONE
+        }
+    }
+
+    private fun isYouTubeVideoUrl(url: String): Boolean {
+        return url.contains("youtube.com/watch") ||
+            url.contains("youtube.com/shorts/") ||
+            url.contains("youtu.be/")
+    }
+
+    private fun schedulePrefetchIfVideo(rawUrl: String) {
+        applyBadgeUi()
+        val videoId = extractVideoIdFromUrl(rawUrl)
+        if (!isYouTubeVideoUrl(rawUrl) || videoId.isBlank() || !prefs.autoPrefetchTranscript) {
+            return
+        }
+        if (videoId == lastPrefetchedVideoId && transcriptCache.containsKey(videoId)) {
+            return
+        }
+        prefetchJob?.cancel()
+        prefetchJob = lifecycleScope.launch {
+            delay(1_600L)
+            val currentVid = extractVideoIdFromUrl(youtubeWebView.url.orEmpty())
+            if (currentVid != videoId || webAiPool.visibleProviderId != null) return@launch
+            lastPrefetchedVideoId = videoId
+
+            val cachedTr = transcriptCache[videoId]
+            val trObj = cachedTr ?: prefetchTranscriptSilently(videoId) ?: return@launch
+            transcriptCache[videoId] = trObj
+            lastTranscriptJson = trObj
+            TelemetryLogBuffer.record(
+                "PREFETCH",
+                "Ready $videoId (${trObj.optString("text").length} chars via ${trObj.optString("source")})"
+            )
+            applyBadgeUi()
+
+            if (prefs.autoSummarizeOnOpen &&
+                summaryCache.getLatestForVideo(videoId, "full") == null &&
+                activeAiJob?.isActive != true &&
+                bgSummarizeJob?.isActive != true
+            ) {
+                runSilentAutoSummary(trObj)
+            }
+        }
+    }
+
+    private suspend fun prefetchTranscriptSilently(expectedVideoId: String): JSONObject? {
+        val reqId = "pf_${seq.getAndIncrement()}"
+        val deferred = CompletableDeferred<JSONObject>()
+        transcriptCallbacks[reqId] = deferred
+        youtubeWebView.evaluateJavascript(extractorJs, null)
+        youtubeWebView.evaluateJavascript(
+            "window.__tubePilotExtractor.runYouTubeTranscript(${JSONObject.quote(reqId)}, ${prefs.includeTimestamps});",
+            null
+        )
+        val res = withTimeoutOrNull(14_000L) { deferred.await() }
+        transcriptCallbacks.remove(reqId)
+        if (res == null || !res.optBoolean("ok", false)) return null
+        val extractedVid = res.optString("videoId", "")
+        if (extractedVid.isNotBlank() && extractedVid != expectedVideoId) return null
+        return res
+    }
+
+    private fun runSilentAutoSummary(transcriptObj: JSONObject) {
+        val provider = WebAiProviderRegistry.getById(prefs.selectedProviderId, prefs.customWebAiUrl)
+        val title = transcriptObj.optString("title", "YouTube видео")
+        val url = transcriptObj.optString("url", "")
+        val videoId = transcriptObj.optString("videoId", "")
+        val fullText = transcriptObj.optString("text", "")
+        if (videoId.isBlank() || fullText.isBlank()) return
+
+        bgSummarizeJob?.cancel()
+        bgSummarizeJob = lifecycleScope.launch {
+            val res: WebAiPoolManager.QueryResult = if (!provider.isApi) {
+                val fileContent = buildString {
+                    appendLine("YouTube: $title")
+                    if (url.isNotBlank()) appendLine("URL: $url")
+                    appendLine()
+                    append(fullText)
+                }
+                val filePrompt = buildString {
+                    appendLine("Изучи прикреплённый файл транскрипта видео YouTube («$title»${if (url.isNotBlank()) ", $url" else ""}) целиком.")
+                    append("Задача: ${PromptBuilder.DEFAULT_SUMMARY_TASK}")
+                }
+                webAiPool.queryProvider(
+                    provider = provider,
+                    promptText = filePrompt,
+                    newChat = true,
+                    attachmentName = "transcript_$videoId.txt",
+                    attachmentText = fileContent,
+                    onStatus = {},
+                    onPartialText = {}
+                )
+            } else {
+                val chunk = PromptBuilder.splitTextIntoChunks(fullText, 32_000).firstOrNull().orEmpty()
+                val prompt = PromptBuilder.buildTranscriptPrompt(title, url, chunk, PromptBuilder.DEFAULT_SUMMARY_TASK)
+                directApiClient.complete(prefs.apiBaseUrl, prefs.apiKey, prefs.apiModel, prompt).fold(
+                    onSuccess = { WebAiPoolManager.QueryResult(ok = true, text = it) },
+                    onFailure = { WebAiPoolManager.QueryResult(ok = false, error = it.message ?: "API error") }
+                )
+            }
+
+            if (res.ok && res.text.isNotBlank()) {
+                val modeTag = if (res.attachedFile) "файл .txt" else "текст"
+                summaryCache.put(
+                    SummaryCacheStore.Entry(
+                        key = SummaryCacheStore.makeKey(videoId, provider.id, "full"),
+                        videoId = videoId,
+                        providerId = provider.id,
+                        providerName = provider.name,
+                        title = title,
+                        url = url,
+                        text = res.text,
+                        modeTag = modeTag,
+                        updatedAtMs = System.currentTimeMillis()
+                    )
+                )
+                if (!provider.isApi) {
+                    activeAiThreadVideoId = videoId
+                    activeAiThreadProviderId = provider.id
+                }
+                TelemetryLogBuffer.record("PREFETCH", "Auto-summary ready ($videoId via ${provider.id})")
+                applyBadgeUi()
+            }
+        }
+    }
+
+    private fun refreshVideoBottomMeasurement() {
+        val js = "(function(){var v=document.querySelector('video');if(!v)return -1;var r=v.getBoundingClientRect();return r.height>40?Math.round(r.bottom):-1;})()"
+        youtubeWebView.evaluateJavascript(js) { raw ->
+            val cssBottom = raw?.trim()?.toFloatOrNull() ?: -1f
+            if (cssBottom > 60f) {
+                val dm = resources.displayMetrics
+                val frameTop = (youtubeWebView.parent as? View)?.top ?: 0
+                val pxBottom = frameTop + (cssBottom * dm.density).toInt()
+                if (pxBottom != cachedVideoBottomInRootPx) {
+                    cachedVideoBottomInRootPx = pxBottom
+                    if (readerOverlay.visibility == View.VISIBLE && readerDockedMode) {
+                        applyReaderLayout()
+                    }
+                }
+            }
+        }
     }
 
     private fun applyReaderLayout() {
@@ -942,8 +1184,16 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 lp.setMargins(marginPx, marginPx, marginPx, marginPx)
             } else {
                 val baseH = rootContainer.height.takeIf { it > 0 } ?: dm.heightPixels
+                val desiredHeight = if (cachedVideoBottomInRootPx > 0) {
+                    val belowPlayer = baseH - cachedVideoBottomInRootPx - (marginPx * 2)
+                    val minH = (baseH * 0.42f).toInt()
+                    val maxH = (baseH * 0.60f).toInt()
+                    belowPlayer.coerceIn(minH, maxH)
+                } else {
+                    (baseH * 0.49f).toInt()
+                }
                 lp.width = ViewGroup.LayoutParams.MATCH_PARENT
-                lp.height = (baseH * 0.56f).toInt().coerceAtLeast((260 * dm.density).toInt())
+                lp.height = desiredHeight.coerceAtLeast((240 * dm.density).toInt())
                 lp.gravity = Gravity.BOTTOM
                 lp.setMargins(marginPx, marginPx, marginPx, marginPx)
             }
@@ -958,11 +1208,15 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         status: String = "",
         showSendToAi: Boolean = false,
         showRefresh: Boolean = false,
+        showChips: Boolean = false,
         dockable: Boolean = true,
         formatMarkdown: Boolean = true
     ) {
         cursorOverlay.cursorEnabled = false
         readerDockedMode = dockable
+        if (dockable) {
+            refreshVideoBottomMeasurement()
+        }
         applyReaderLayout()
         readerTitle.text = title
         setFormattedReaderText(body, formatMarkdown)
@@ -972,10 +1226,12 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         } else {
             readerStatus.visibility = View.GONE
         }
+        readerChipsBar.visibility = if (showChips) View.VISIBLE else View.GONE
         btnReaderDock.visibility = if (dockable) View.VISIBLE else View.GONE
         btnReaderRefresh.visibility = if (showRefresh) View.VISIBLE else View.GONE
         btnReaderSendToAi.visibility = if (showSendToAi) View.VISIBLE else View.GONE
         readerOverlay.visibility = View.VISIBLE
+        applyBadgeUi()
         findViewById<ScrollView>(R.id.readerScroll).scrollTo(0, 0)
         findViewById<Button>(R.id.btnReaderClose).requestFocus()
     }
@@ -1011,14 +1267,27 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun stopTts() {
         isSpeaking = false
-        btnReaderTts.text = "🔊 Озвучить"
+        btnReaderTts.text = "🔊 Озвуч."
         tts?.stop()
+    }
+
+    private fun runPresetSummary(preset: String, promptTask: String) {
+        val activeVid = extractVideoIdFromUrl(youtubeWebView.url.orEmpty())
+        val cachedTr = transcriptCache[activeVid] ?: lastTranscriptJson
+        if (cachedTr != null && cachedTr.optBoolean("ok", false) &&
+            (activeVid.isBlank() || cachedTr.optString("videoId") == activeVid)
+        ) {
+            summarizeTranscript(cachedTr, promptTask, forceRefresh = false, preset = preset)
+        } else {
+            readCurrentTranscript(sendToAiAfter = true, customQuestion = promptTask, preset = preset)
+        }
     }
 
     private fun readCurrentTranscript(
         sendToAiAfter: Boolean,
         customQuestion: String? = null,
-        forceRefresh: Boolean = false
+        forceRefresh: Boolean = false,
+        preset: String = "full"
     ) {
         if (webAiPool.visibleProviderId != null) {
             webAiPool.hideAllTabsToBackground()
@@ -1028,26 +1297,53 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         val activeVideoId = extractVideoIdFromUrl(youtubeWebView.url.orEmpty())
         val provider = WebAiProviderRegistry.getById(prefs.selectedProviderId, prefs.customWebAiUrl)
-        val task = customQuestion?.takeIf { it.isNotBlank() }
-            ?: "Сделай подробное и понятное резюме этого видео на русском языке: главные тезисы, выводы и ключевые таймкоды в формате [MM:SS]."
+        val task = customQuestion?.takeIf { it.isNotBlank() } ?: PromptBuilder.DEFAULT_SUMMARY_TASK
         if (sendToAiAfter) {
             lastSummaryTask = task
+            activeSummaryPreset = preset
         }
 
-        // Fast Gemini-style instant summary hit from local per-video cache
-        if (sendToAiAfter && !forceRefresh && customQuestion.isNullOrBlank() && activeVideoId.isNotBlank()) {
-            val cachedSummary = summaryCache["$activeVideoId|${provider.id}"]
+        // Fast Gemini-style instant hit from persistent disk cache
+        if (sendToAiAfter && !forceRefresh && preset != "ask" && activeVideoId.isNotBlank()) {
+            val cachedSummary = summaryCache.get(activeVideoId, provider.id, preset)
             if (cachedSummary != null) {
-                val title = youtubeWebView.title?.replace(Regex("\\s*-\\s*YouTube$"), "")?.trim().orEmpty()
-                    .ifBlank { "YouTube видео" }
+                val title = cachedSummary.title.ifBlank {
+                    youtubeWebView.title?.replace(Regex("\\s*-\\s*YouTube$"), "")?.trim().orEmpty().ifBlank { "YouTube видео" }
+                }
                 openReader(
                     title = "${cachedSummary.providerName}: $title",
                     body = cachedSummary.text,
-                    status = "Из кэша (${cachedSummary.providerName}, ${cachedSummary.modeTag}) • Нажмите [MM:SS] для перемотки",
+                    status = "Из кэша (${cachedSummary.providerName}, ${cachedSummary.modeTag}) • [MM:SS] кликабельны",
                     showSendToAi = false,
                     showRefresh = true,
+                    showChips = true,
                     dockable = true
                 )
+                return
+            }
+        }
+
+        // Instant hit from background-prefetched transcript cache
+        if (activeVideoId.isNotBlank() && !forceRefresh) {
+            val prefetched = transcriptCache[activeVideoId]
+            if (prefetched != null && prefetched.optBoolean("ok", false)) {
+                lastTranscriptJson = prefetched
+                if (!sendToAiAfter) {
+                    val title = prefetched.optString("title", "YouTube видео")
+                    val text = prefetched.optString("text", "")
+                    val source = prefetched.optString("source", "")
+                    val lang = prefetched.optString("language", "")
+                    openReader(
+                        title = "Транскрипт: $title",
+                        body = text,
+                        status = "Источник: $source • Язык: ${lang.ifBlank { "auto" }} • ${text.length} симв.",
+                        showSendToAi = true,
+                        showChips = true,
+                        dockable = true
+                    )
+                } else {
+                    summarizeTranscript(prefetched, task, forceRefresh = false, preset = preset)
+                }
                 return
             }
         }
@@ -1058,6 +1354,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             status = "Чтение captionTracks / youtubei / DOM...",
             showSendToAi = false,
             showRefresh = sendToAiAfter,
+            showChips = sendToAiAfter,
             dockable = true
         )
 
@@ -1086,6 +1383,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }
 
             lastTranscriptJson = res
+            val extractedVid = res.optString("videoId", activeVideoId)
+            if (extractedVid.isNotBlank()) transcriptCache[extractedVid] = res
+            applyBadgeUi()
+
             val title = res.optString("title", "YouTube видео")
             val text = res.optString("text", "")
             val source = res.optString("source", "")
@@ -1098,8 +1399,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 readerStatus.visibility = View.VISIBLE
                 setFormattedReaderText(text, formatMarkdown = true)
                 btnReaderSendToAi.visibility = View.VISIBLE
+                readerChipsBar.visibility = View.VISIBLE
             } else {
-                summarizeTranscript(res, task, forceRefresh = forceRefresh)
+                summarizeTranscript(res, task, forceRefresh = forceRefresh, preset = preset)
             }
         }
     }
@@ -1107,19 +1409,21 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private fun summarizeTranscript(
         transcriptObj: JSONObject,
         userTask: String,
-        forceRefresh: Boolean = false
+        forceRefresh: Boolean = false,
+        preset: String = "full"
     ) {
         activeAiJob?.cancel()
+        bgSummarizeJob?.cancel()
         val provider = WebAiProviderRegistry.getById(prefs.selectedProviderId, prefs.customWebAiUrl)
         val title = transcriptObj.optString("title", "YouTube видео")
         val url = transcriptObj.optString("url", "")
         val videoId = transcriptObj.optString("videoId", "").ifBlank { "youtube" }
         val fullText = transcriptObj.optString("text", "")
         lastSummaryTask = userTask
+        activeSummaryPreset = preset
 
-        val cacheKey = "$videoId|${provider.id}"
-        if (!forceRefresh && userTask.contains("резюме", ignoreCase = true)) {
-            val cached = summaryCache[cacheKey]
+        if (!forceRefresh && preset != "ask" && videoId != "youtube") {
+            val cached = summaryCache.get(videoId, provider.id, preset)
             if (cached != null) {
                 openReader(
                     title = "${cached.providerName}: $title",
@@ -1127,6 +1431,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     status = "Из кэша (${cached.providerName}, ${cached.modeTag}) • Нажмите [MM:SS] для перемотки",
                     showSendToAi = false,
                     showRefresh = true,
+                    showChips = true,
                     dockable = true
                 )
                 return
@@ -1139,6 +1444,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             status = "Подключение к ${provider.name}...",
             showSendToAi = false,
             showRefresh = true,
+            showChips = true,
             dockable = true
         )
 
@@ -1149,30 +1455,51 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 return@launch
             }
 
-            // 1. Prefer sending full transcript as a .txt file attachment in WebAI tabs
+            // 1. Reuse open chat thread for follow-ups on the same video when file is already uploaded
+            val canReuseThread = !forceRefresh &&
+                !provider.isApi &&
+                videoId != "youtube" &&
+                activeAiThreadVideoId == videoId &&
+                activeAiThreadProviderId == provider.id
+
             var finalResult: WebAiPoolManager.QueryResult? = null
             if (!provider.isApi) {
-                val fileContent = buildString {
-                    appendLine("YouTube: $title")
-                    if (url.isNotBlank()) appendLine("URL: $url")
-                    appendLine()
-                    append(fullText)
+                if (canReuseThread) {
+                    val followPrompt = "По этому же видео («$title»), опираясь на уже загруженный транскрипт:\n$userTask"
+                    val followRes = webAiPool.queryProvider(
+                        provider = provider,
+                        promptText = followPrompt,
+                        newChat = false,
+                        onStatus = { st -> readerStatus.text = st },
+                        onPartialText = { partial -> setFormattedReaderText(partial, formatMarkdown = true) }
+                    )
+                    if (followRes.ok) {
+                        finalResult = followRes
+                    }
                 }
-                val filePrompt = buildString {
-                    appendLine("Изучи прикреплённый файл транскрипта видео YouTube («$title»${if (url.isNotBlank()) ", $url" else ""}) целиком.")
-                    append("Задача: $userTask")
-                }
-                val attRes = webAiPool.queryProvider(
-                    provider = provider,
-                    promptText = filePrompt,
-                    newChat = true,
-                    attachmentName = "transcript_$videoId.txt",
-                    attachmentText = fileContent,
-                    onStatus = { st -> readerStatus.text = st },
-                    onPartialText = { partial -> setFormattedReaderText(partial, formatMarkdown = true) }
-                )
-                if (attRes.ok || !attRes.noFileInput) {
-                    finalResult = attRes
+                if (finalResult == null) {
+                    val fileContent = buildString {
+                        appendLine("YouTube: $title")
+                        if (url.isNotBlank()) appendLine("URL: $url")
+                        appendLine()
+                        append(fullText)
+                    }
+                    val filePrompt = buildString {
+                        appendLine("Изучи прикреплённый файл транскрипта видео YouTube («$title»${if (url.isNotBlank()) ", $url" else ""}) целиком.")
+                        append("Задача: $userTask")
+                    }
+                    val attRes = webAiPool.queryProvider(
+                        provider = provider,
+                        promptText = filePrompt,
+                        newChat = true,
+                        attachmentName = "transcript_$videoId.txt",
+                        attachmentText = fileContent,
+                        onStatus = { st -> readerStatus.text = st },
+                        onPartialText = { partial -> setFormattedReaderText(partial, formatMarkdown = true) }
+                    )
+                    if (attRes.ok || !attRes.noFileInput) {
+                        finalResult = attRes
+                    }
                 }
             }
 
@@ -1211,10 +1538,27 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }
 
             if (finalResult.ok) {
-                val modeTag = if (finalResult.attachedFile) "файл .txt" else "текст"
+                val modeTag = if (finalResult.attachedFile) "файл .txt" else if (canReuseThread) "диалог" else "текст"
                 TelemetryLogBuffer.record("WEBAI", "Query ok (${provider.id}, $modeTag, ${finalResult.text.length} chars)")
-                if (userTask.contains("резюме", ignoreCase = true) && videoId != "youtube") {
-                    summaryCache[cacheKey] = CachedSummary(provider.name, finalResult.text, modeTag)
+                if (!provider.isApi && videoId != "youtube") {
+                    activeAiThreadVideoId = videoId
+                    activeAiThreadProviderId = provider.id
+                }
+                if (preset != "ask" && videoId != "youtube") {
+                    summaryCache.put(
+                        SummaryCacheStore.Entry(
+                            key = SummaryCacheStore.makeKey(videoId, provider.id, preset),
+                            videoId = videoId,
+                            providerId = provider.id,
+                            providerName = provider.name,
+                            title = title,
+                            url = url,
+                            text = finalResult.text,
+                            modeTag = modeTag,
+                            updatedAtMs = System.currentTimeMillis()
+                        )
+                    )
+                    applyBadgeUi()
                 }
                 readerStatus.text = "Готово (${provider.name}, $modeTag) • Нажмите [MM:SS] для перемотки"
                 setFormattedReaderText(finalResult.text, formatMarkdown = true)
@@ -1287,10 +1631,49 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             .setPositiveButton("Спросить") { _, _ ->
                 val q = input.text.toString().trim()
                 if (q.isNotEmpty()) {
-                    readCurrentTranscript(sendToAiAfter = true, customQuestion = q)
+                    readCurrentTranscript(sendToAiAfter = true, customQuestion = q, preset = "ask")
                 }
             }
             .setNegativeButton("Отмена", null)
+            .show()
+    }
+
+    private fun showSummaryHistoryDialog() {
+        val items = summaryCache.listRecent()
+        if (items.isEmpty()) {
+            AlertDialog.Builder(this)
+                .setTitle("📚 История саммари")
+                .setMessage("Сохранённых конспектов пока нет.\n\nНажмите «✨ Саммари» или «✨ ИИ» на любом видео с субтитрами — готовые ответы будут автоматически сохраняться здесь для мгновенного повторного просмотра.")
+                .setNegativeButton("Закрыть", null)
+                .show()
+            return
+        }
+        val labels = items.map { entry ->
+            val shortPreview = entry.text.replace(Regex("[#*]"), "").replace(Regex("\\s+"), " ").trim().take(72)
+            "${entry.title}\n[${entry.providerName}] $shortPreview…"
+        }.toTypedArray()
+
+        AlertDialog.Builder(this)
+            .setTitle("📚 История саммари (${items.size})")
+            .setItems(labels) { _, idx ->
+                val picked = items[idx]
+                closeTvMenu()
+                openReader(
+                    title = "${picked.providerName}: ${picked.title}",
+                    body = picked.text,
+                    status = "Из истории (${picked.providerName}, ${picked.modeTag}) • [MM:SS] кликабельны",
+                    showSendToAi = false,
+                    showRefresh = picked.url.isNotBlank(),
+                    showChips = true,
+                    dockable = true
+                )
+            }
+            .setNeutralButton("Очистить") { _, _ ->
+                summaryCache.clear()
+                applyBadgeUi()
+                toast("История саммари очищена")
+            }
+            .setNegativeButton("Закрыть", null)
             .show()
     }
 
@@ -1435,6 +1818,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             text = "Включать таймкоды в транскрипт"
             isChecked = prefs.includeTimestamps
         }
+        val cbAutoPrefetch = CheckBox(this).apply {
+            text = "Авто-префетч субтитров и кнопка «✨ Саммари» на видео"
+            isChecked = prefs.autoPrefetchTranscript
+        }
+        val cbAutoSummarize = CheckBox(this).apply {
+            text = "Тихо готовить саммари в фоне сразу при открытии видео"
+            isChecked = prefs.autoSummarizeOnOpen
+        }
         val cbAutoTts = CheckBox(this).apply {
             text = "Автоматически озвучивать готовый ответ ИИ (TTS)"
             isChecked = prefs.autoReadTts
@@ -1444,6 +1835,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             isChecked = prefs.debugAllowLan
         }
         container.addView(cbTimestamps)
+        container.addView(cbAutoPrefetch)
+        container.addView(cbAutoSummarize)
         container.addView(cbAutoTts)
         container.addView(cbDebugLan)
 
@@ -1461,11 +1854,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 prefs.apiModel = etApiModel.text.toString()
                 prefs.debugToken = etDebugToken.text.toString()
                 prefs.includeTimestamps = cbTimestamps.isChecked
+                prefs.autoPrefetchTranscript = cbAutoPrefetch.isChecked
+                prefs.autoSummarizeOnOpen = cbAutoSummarize.isChecked
                 prefs.autoReadTts = cbAutoTts.isChecked
                 prefs.debugAllowLan = cbDebugLan.isChecked
                 if (lanChanged) {
                     TelemetryKeepAliveService.restartServer(this, prefs)
                 }
+                applyBadgeUi()
                 refreshMenuStatus()
                 toast("Настройки сохранены")
             }
@@ -1680,6 +2076,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 put("uaString", wv.settings.userAgentString)
                 put("menuOpen", tvMenuOverlay.visibility == View.VISIBLE)
                 put("readerOpen", readerOverlay.visibility == View.VISIBLE)
+                put("quickBadgeText", if (btnQuickSummaryBadge.visibility == View.VISIBLE) btnQuickSummaryBadge.text.toString() else "")
+                put("timestampsChipsCount", readerTimestampsRow.childCount)
                 put("fullscreen", customView != null)
                 put("webViewPackage", wvPkg ?: "unknown")
                 put("webAiPool", webAiPool.activeTabSummary())
@@ -1790,6 +2188,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     }
                     "read_transcript" -> readCurrentTranscript(sendToAiAfter = false)
                     "summarize_video" -> readCurrentTranscript(sendToAiAfter = true)
+                    "summary_history" -> showSummaryHistoryDialog()
                     "switch_tab" -> {
                         val pid = req.optString("providerId", "")
                         val prov = WebAiProviderRegistry.getById(pid, prefs.customWebAiUrl)
