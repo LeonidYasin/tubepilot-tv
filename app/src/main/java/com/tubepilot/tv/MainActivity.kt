@@ -95,6 +95,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var btnToggleToolbar: Button
     private lateinit var btnToggleUa: Button
     private lateinit var btnSelectAiProvider: Button
+    private lateinit var tbSummarize: Button
     private lateinit var tbAiTab: Button
 
     private lateinit var readerOverlay: FrameLayout
@@ -263,12 +264,17 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun setupWindowInsets() {
         ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { _, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
             sysInsetLeft = bars.left
             sysInsetTop = bars.top
             sysInsetRight = bars.right
             sysInsetBottom = bars.bottom
             applySafeAreaInsets()
+            if (readerOverlay.visibility == View.VISIBLE) {
+                applyReaderLayout()
+            }
             insets
         }
     }
@@ -298,6 +304,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         btnToggleToolbar = findViewById(R.id.btnToggleToolbar)
         btnToggleUa = findViewById(R.id.btnToggleUa)
         btnSelectAiProvider = findViewById(R.id.btnSelectAiProvider)
+        tbSummarize = findViewById(R.id.tbSummarize)
         tbAiTab = findViewById(R.id.tbAiTab)
 
         readerOverlay = findViewById(R.id.readerOverlay)
@@ -336,7 +343,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         findViewById<Button>(R.id.tbSearch).setOnClickListener { showOpenUrlDialog() }
         findViewById<Button>(R.id.tbBookmark).setOnClickListener { saveCurrentPageBookmark() }
         findViewById<Button>(R.id.tbTranscript).setOnClickListener { readCurrentTranscript(sendToAiAfter = false) }
-        findViewById<Button>(R.id.tbSummarize).setOnClickListener { readCurrentTranscript(sendToAiAfter = true) }
+        tbSummarize.setOnClickListener { readCurrentTranscript(sendToAiAfter = true) }
         tbAiTab.setOnClickListener { openTabsHub() }
         findViewById<Button>(R.id.tbMenu).setOnClickListener { openTvMenu() }
 
@@ -711,7 +718,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             webAiPool.visibleProviderId != null -> "🗂 ИИ"
             browserTabs.visibleTabId != null -> "🗂 ${browserTabs.count()}"
             totalExtraTabs > 0 -> "🗂 $totalExtraTabs"
-            else -> "🗂 Вкл."
+            else -> "🗂"
         }
         applyBadgeUi()
     }
@@ -1235,21 +1242,41 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun applyBadgeUi() {
-        if (!::btnQuickSummaryBadge.isInitialized) return
-        val onVideo = isYouTubeVideoUrl(youtubeWebView.url.orEmpty())
-        val canShow = onVideo &&
+        if (!::btnQuickSummaryBadge.isInitialized || !::tbSummarize.isInitialized) return
+        val url = youtubeWebView.url.orEmpty()
+        val onVideo = isYouTubeVideoUrl(url)
+        val vid = if (onVideo) extractVideoIdFromUrl(url) else ""
+        val hasSummary = onVideo && summaryCache.getLatestForVideo(vid) != null
+        val hasTranscript = onVideo && transcriptCache.containsKey(vid)
+
+        // Highlight the top toolbar button cleanly without covering bottom video/Shorts captions
+        when {
+            hasSummary -> {
+                tbSummarize.text = "✨ ✓"
+                tbSummarize.setTextColor(ContextCompat.getColor(this, R.color.tv_focus))
+            }
+            hasTranscript -> {
+                tbSummarize.text = "✨ ИИ•"
+                tbSummarize.setTextColor(ContextCompat.getColor(this, R.color.tv_focus))
+            }
+            else -> {
+                tbSummarize.text = "✨ ИИ"
+                tbSummarize.setTextColor(ContextCompat.getColor(this, R.color.tv_text_primary))
+            }
+        }
+
+        // Show floating top-right pill ONLY when top toolbar is hidden (TV mode), never overlapping Shorts bottom
+        val canShowFloating = onVideo &&
+            !prefs.showTopToolbar &&
             isMainYouTubeVisible() &&
             customView == null &&
             readerOverlay.visibility != View.VISIBLE &&
             tvMenuOverlay.visibility != View.VISIBLE &&
             tabsOverlay.visibility != View.VISIBLE
-        if (!canShow) {
+        if (!canShowFloating) {
             btnQuickSummaryBadge.visibility = View.GONE
             return
         }
-        val vid = extractVideoIdFromUrl(youtubeWebView.url.orEmpty())
-        val hasSummary = summaryCache.getLatestForVideo(vid) != null
-        val hasTranscript = transcriptCache.containsKey(vid)
         when {
             hasSummary -> {
                 btnQuickSummaryBadge.text = "✨ Саммари готово"
@@ -1406,37 +1433,41 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun applyReaderLayout() {
         val dm = resources.displayMetrics
-        val marginPx = (8 * dm.density).toInt()
+        val sideMarginPx = (4 * dm.density).toInt()
+        val fullMarginPx = (8 * dm.density).toInt()
         val lp = FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT
         )
         if (!readerDockedMode) {
-            lp.setMargins(marginPx, marginPx, marginPx, marginPx)
+            lp.setMargins(fullMarginPx, fullMarginPx, fullMarginPx, fullMarginPx)
             lp.gravity = Gravity.FILL
             btnReaderDock.text = "◫"
         } else {
             val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
             if (isLandscape) {
-                val baseW = rootContainer.width.takeIf { it > 0 } ?: dm.widthPixels
+                val baseW = (rootContainer.width - rootContainer.paddingLeft - rootContainer.paddingRight)
+                    .takeIf { it > 0 } ?: (dm.widthPixels - sysInsetLeft - sysInsetRight)
                 lp.width = (baseW * 0.45f).toInt().coerceAtLeast((320 * dm.density).toInt())
                 lp.height = ViewGroup.LayoutParams.MATCH_PARENT
                 lp.gravity = Gravity.END or Gravity.TOP or Gravity.BOTTOM
-                lp.setMargins(marginPx, marginPx, marginPx, marginPx)
+                lp.setMargins(fullMarginPx, fullMarginPx, fullMarginPx, fullMarginPx)
             } else {
-                val baseH = rootContainer.height.takeIf { it > 0 } ?: dm.heightPixels
+                val contentH = (rootContainer.height - rootContainer.paddingTop - rootContainer.paddingBottom)
+                    .takeIf { it > 0 } ?: (dm.heightPixels - sysInsetTop - sysInsetBottom)
+                val playerClearancePx = (12 * dm.density).toInt()
                 val desiredHeight = if (cachedVideoBottomInRootPx > 0) {
-                    val belowPlayer = baseH - cachedVideoBottomInRootPx - (marginPx * 2)
-                    val minH = (baseH * 0.42f).toInt()
-                    val maxH = (baseH * 0.60f).toInt()
+                    val belowPlayer = contentH - cachedVideoBottomInRootPx - playerClearancePx
+                    val minH = (contentH * 0.36f).toInt()
+                    val maxH = (contentH * 0.56f).toInt()
                     belowPlayer.coerceIn(minH, maxH)
                 } else {
-                    (baseH * 0.49f).toInt()
+                    (contentH * 0.48f).toInt()
                 }
                 lp.width = ViewGroup.LayoutParams.MATCH_PARENT
-                lp.height = desiredHeight.coerceAtLeast((240 * dm.density).toInt())
+                lp.height = desiredHeight.coerceAtLeast((220 * dm.density).toInt())
                 lp.gravity = Gravity.BOTTOM
-                lp.setMargins(marginPx, marginPx, marginPx, marginPx)
+                lp.setMargins(sideMarginPx, 0, sideMarginPx, 0)
             }
             btnReaderDock.text = "⛶"
         }

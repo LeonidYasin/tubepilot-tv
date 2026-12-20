@@ -11,11 +11,11 @@
         android:layout_height="match_parent"
         android:orientation="vertical">
 
-        <!-- Non-overlapping quick toolbar above WebView (zero overlap with page controls) -->
+        <!-- Non-overlapping compact toolbar above WebView (fits standard phone width without clipping) -->
         <HorizontalScrollView
             android:id="@+id/topToolbar"
             android:layout_width="match_parent"
-            android:layout_height="48dp"
+            android:layout_height="44dp"
             android:background="@color/tv_surface"
             android:fillViewport="true"
             android:scrollbars="none">
@@ -25,14 +25,14 @@
                 android:layout_height="match_parent"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
-                android:paddingStart="6dp"
-                android:paddingEnd="6dp">
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp">
 
                 <androidx.appcompat.widget.AppCompatButton
                     android:id="@+id/tbBack"
-                    android:layout_width="40dp"
-                    android:layout_height="36dp"
-                    android:layout_marginEnd="4dp"
+                    android:layout_width="34dp"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="3dp"
                     android:background="@drawable/tv_button_bg"
                     android:contentDescription="Назад"
                     android:focusable="true"
@@ -42,13 +42,13 @@
                     android:padding="0dp"
                     android:text="◀"
                     android:textColor="@color/tv_text_primary"
-                    android:textSize="14sp" />
+                    android:textSize="13sp" />
 
                 <androidx.appcompat.widget.AppCompatButton
                     android:id="@+id/tbHome"
-                    android:layout_width="40dp"
-                    android:layout_height="36dp"
-                    android:layout_marginEnd="4dp"
+                    android:layout_width="34dp"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="3dp"
                     android:background="@drawable/tv_button_bg"
                     android:contentDescription="YouTube Домой"
                     android:focusable="true"
@@ -58,13 +58,13 @@
                     android:padding="0dp"
                     android:text="🏠"
                     android:textColor="@color/tv_text_primary"
-                    android:textSize="14sp" />
+                    android:textSize="13sp" />
 
                 <androidx.appcompat.widget.AppCompatButton
                     android:id="@+id/tbReload"
-                    android:layout_width="40dp"
-                    android:layout_height="36dp"
-                    android:layout_marginEnd="4dp"
+                    android:layout_width="34dp"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="3dp"
                     android:background="@drawable/tv_button_bg"
                     android:contentDescription="Обновить"
                     android:focusable="true"
@@ -74,32 +74,30 @@
                     android:padding="0dp"
                     android:text="↻"
                     android:textColor="@color/tv_text_primary"
-                    android:textSize="16sp" />
+                    android:textSize="15sp" />
 
                 <androidx.appcompat.widget.AppCompatButton
                     android:id="@+id/tbSearch"
-                    android:layout_width="wrap_content"
-                    android:layout_height="36dp"
-                    android:layout_marginEnd="4dp"
+                    android:layout_width="36dp"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="3dp"
                     android:background="@drawable/tv_button_bg"
+                    android:contentDescription="Поиск Google / YouTube / URL"
                     android:focusable="true"
                     android:gravity="center"
-                    android:minWidth="44dp"
+                    android:minWidth="0dp"
                     android:minHeight="0dp"
-                    android:paddingStart="10dp"
-                    android:paddingTop="0dp"
-                    android:paddingEnd="10dp"
-                    android:paddingBottom="0dp"
-                    android:text="🔍 Поиск"
+                    android:padding="0dp"
+                    android:text="🔍"
                     android:textAllCaps="false"
                     android:textColor="@color/tv_text_primary"
                     android:textSize="13sp" />
 
                 <androidx.appcompat.widget.AppCompatButton
                     android:id="@+id/tbBookmark"
-                    android:layout_width="40dp"
-                    android:layout_height="36dp"
-                    android:layout_marginEnd="4dp"
+                    android:layout_width="34dp"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="3dp"
                     android:background="@drawable/tv_button_bg"
                     android:contentDescription="В избранное"
                     android:focusable="true"
@@ -109,23 +107,21 @@
                     android:padding="0dp"
                     android:text="⭐"
                     android:textColor="@color/tv_text_primary"
-                    android:textSize="14sp" />
+                    android:textSize="13sp" />
 
                 <androidx.appcompat.widget.AppCompatButton
                     android:id="@+id/tbTranscript"
-                    android:layout_width="wrap_content"
-                    android:layout_height="36dp"
-                    android:layout_marginEnd="4dp"
+                    android:layout_width="36dp"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="3dp"
                     android:background="@drawable/tv_button_bg"
+                    android:contentDescription="Транскрипт"
                     android:focusable="true"
                     android:gravity="center"
-                    android:minWidth="44dp"
+                    android:minWidth="0dp"
                     android:minHeight="0dp"
-                    android:paddingStart="10dp"
-                    android:paddingTop="0dp"
-                    android:paddingEnd="10dp"
-                    android:paddingBottom="0dp"
-                    android:text="📄 Субт."
+                    android:padding="0dp"
+                    android:text="📄"
                     android:textAllCaps="false"
                     android:textColor="@color/tv_text_primary"
                     android:textSize="13sp" />
@@ -133,58 +129,57 @@
                 <androidx.appcompat.widget.AppCompatButton
                     android:id="@+id/tbSummarize"
                     android:layout_width="wrap_content"
-                    android:layout_height="36dp"
-                    android:layout_marginEnd="4dp"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="3dp"
                     android:background="@drawable/tv_button_bg"
+                    android:contentDescription="ИИ саммари"
                     android:focusable="true"
                     android:gravity="center"
-                    android:minWidth="44dp"
+                    android:minWidth="46dp"
                     android:minHeight="0dp"
-                    android:paddingStart="10dp"
+                    android:paddingStart="7dp"
                     android:paddingTop="0dp"
-                    android:paddingEnd="10dp"
+                    android:paddingEnd="7dp"
                     android:paddingBottom="0dp"
                     android:text="✨ ИИ"
                     android:textAllCaps="false"
                     android:textColor="@color/tv_text_primary"
-                    android:textSize="13sp" />
+                    android:textSize="12sp" />
 
                 <androidx.appcompat.widget.AppCompatButton
                     android:id="@+id/tbAiTab"
                     android:layout_width="wrap_content"
-                    android:layout_height="36dp"
-                    android:layout_marginEnd="4dp"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="3dp"
                     android:background="@drawable/tv_button_bg"
                     android:contentDescription="Вкладки и ИИ"
                     android:focusable="true"
                     android:gravity="center"
-                    android:minWidth="44dp"
+                    android:minWidth="42dp"
                     android:minHeight="0dp"
-                    android:paddingStart="10dp"
+                    android:paddingStart="7dp"
                     android:paddingTop="0dp"
-                    android:paddingEnd="10dp"
+                    android:paddingEnd="7dp"
                     android:paddingBottom="0dp"
-                    android:text="🗂 Вкл."
+                    android:text="🗂"
                     android:textAllCaps="false"
                     android:textColor="@color/tv_text_primary"
-                    android:textSize="13sp" />
+                    android:textSize="12sp" />
 
                 <androidx.appcompat.widget.AppCompatButton
                     android:id="@+id/tbMenu"
-                    android:layout_width="wrap_content"
-                    android:layout_height="36dp"
+                    android:layout_width="34dp"
+                    android:layout_height="34dp"
                     android:background="@drawable/tv_button_bg"
+                    android:contentDescription="Меню"
                     android:focusable="true"
                     android:gravity="center"
-                    android:minWidth="42dp"
+                    android:minWidth="0dp"
                     android:minHeight="0dp"
-                    android:paddingStart="10dp"
-                    android:paddingTop="0dp"
-                    android:paddingEnd="10dp"
-                    android:paddingBottom="0dp"
+                    android:padding="0dp"
                     android:text="☰"
                     android:textColor="@color/tv_text_primary"
-                    android:textSize="15sp" />
+                    android:textSize="14sp" />
             </LinearLayout>
         </HorizontalScrollView>
 
@@ -214,22 +209,22 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent" />
 
-            <!-- Floating quick Gemini-style summary pill shown on /watch when transcript/summary is ready -->
+            <!-- Floating quick Gemini-style summary pill shown in top-right ONLY when toolbar is hidden (keeps bottom Shorts captions clear) -->
             <androidx.appcompat.widget.AppCompatButton
                 android:id="@+id/btnQuickSummaryBadge"
                 android:layout_width="wrap_content"
-                android:layout_height="34dp"
-                android:layout_gravity="bottom|start"
-                android:layout_marginStart="10dp"
-                android:layout_marginBottom="10dp"
-                android:alpha="0.90"
+                android:layout_height="32dp"
+                android:layout_gravity="top|end"
+                android:layout_marginTop="52dp"
+                android:layout_marginEnd="10dp"
+                android:alpha="0.88"
                 android:background="@drawable/tv_button_bg"
                 android:focusable="true"
                 android:gravity="center"
                 android:minHeight="0dp"
-                android:paddingStart="12dp"
+                android:paddingStart="10dp"
                 android:paddingTop="0dp"
-                android:paddingEnd="12dp"
+                android:paddingEnd="10dp"
                 android:paddingBottom="0dp"
                 android:text="✨ Саммари"
                 android:textAllCaps="false"
