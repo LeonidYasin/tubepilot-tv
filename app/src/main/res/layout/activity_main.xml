@@ -914,7 +914,7 @@
                         android:paddingTop="0dp"
                         android:paddingEnd="9dp"
                         android:paddingBottom="0dp"
-                        android:text="⚡ 3 тезиса"
+                        android:text="📝 Суть"
                         android:textAllCaps="false"
                         android:textColor="@color/tv_text_primary"
                         android:textSize="11sp" />
@@ -931,7 +931,7 @@
                         android:paddingTop="0dp"
                         android:paddingEnd="9dp"
                         android:paddingBottom="0dp"
-                        android:text="🧾 Полное"
+                        android:text="📖 Подробно"
                         android:textAllCaps="false"
                         android:textColor="@color/tv_text_primary"
                         android:textSize="11sp" />
@@ -948,7 +948,24 @@
                         android:paddingTop="0dp"
                         android:paddingEnd="9dp"
                         android:paddingBottom="0dp"
-                        android:text="⏱ Главы"
+                        android:text="⏱ Таймкоды"
+                        android:textAllCaps="false"
+                        android:textColor="@color/tv_text_primary"
+                        android:textSize="11sp" />
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/chipComments"
+                        android:layout_width="wrap_content"
+                        android:layout_height="28dp"
+                        android:layout_marginEnd="5dp"
+                        android:background="@drawable/tv_button_bg"
+                        android:focusable="true"
+                        android:minHeight="0dp"
+                        android:paddingStart="9dp"
+                        android:paddingTop="0dp"
+                        android:paddingEnd="9dp"
+                        android:paddingBottom="0dp"
+                        android:text="💭 +Комменты"
                         android:textAllCaps="false"
                         android:textColor="@color/tv_text_primary"
                         android:textSize="11sp" />

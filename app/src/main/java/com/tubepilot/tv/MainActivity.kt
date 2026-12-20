@@ -336,7 +336,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         btnTabsSendSelectedToAi = findViewById(R.id.btnTabsSendSelectedToAi)
 
         btnQuickSummaryBadge.setOnClickListener {
-            readCurrentTranscript(sendToAiAfter = true, preset = "full")
+            readCurrentTranscript(sendToAiAfter = true, preset = "tldr")
         }
 
         // Top toolbar actions (non-overlapping UX)
@@ -486,6 +486,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             applyReaderLayout()
         }
         btnReaderRefresh.setOnClickListener {
+            if (activeSummaryPreset == "comments") {
+                analyzeYouTubeFullPageAndComments(forceRefresh = true)
+                return@setOnClickListener
+            }
             val cachedTr = lastTranscriptJson
             val activeVid = extractVideoIdFromUrl(youtubeWebView.url.orEmpty())
             if (cachedTr != null && cachedTr.optBoolean("ok", false) &&
@@ -500,17 +504,20 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         btnReaderSendToAi.setOnClickListener {
             val cached = lastTranscriptJson
             if (cached != null && cached.optBoolean("ok", false)) {
-                summarizeTranscript(cached, PromptBuilder.DEFAULT_SUMMARY_TASK, preset = "full")
+                summarizeTranscript(cached, PromptBuilder.CLASSIC_SUMMARY_TASK, preset = "tldr")
             }
         }
         findViewById<Button>(R.id.chipTldr).setOnClickListener {
-            runPresetSummary("tldr", PromptBuilder.FAST_TLDR_TASK)
+            runPresetSummary("tldr", PromptBuilder.CLASSIC_SUMMARY_TASK)
         }
         findViewById<Button>(R.id.chipFull).setOnClickListener {
-            runPresetSummary("full", PromptBuilder.DEFAULT_SUMMARY_TASK)
+            runPresetSummary("full", PromptBuilder.DETAILED_SUMMARY_TASK)
         }
         findViewById<Button>(R.id.chipChapters).setOnClickListener {
             runPresetSummary("chapters", PromptBuilder.CHAPTERS_TASK)
+        }
+        findViewById<Button>(R.id.chipComments).setOnClickListener {
+            analyzeYouTubeFullPageAndComments(forceRefresh = false)
         }
         findViewById<Button>(R.id.chipAsk).setOnClickListener { showAskVideoDialog() }
     }
@@ -1416,7 +1423,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             applyBadgeUi()
 
             if (prefs.autoSummarizeOnOpen &&
-                summaryCache.getLatestForVideo(videoId, "full") == null &&
+                summaryCache.getLatestForVideo(videoId, "tldr") == null &&
                 activeAiJob?.isActive != true &&
                 bgSummarizeJob?.isActive != true
             ) {
@@ -1485,7 +1492,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 val modeTag = if (res.attachedFile) "файл .txt" else "текст"
                 summaryCache.put(
                     SummaryCacheStore.Entry(
-                        key = SummaryCacheStore.makeKey(videoId, provider.id, "full"),
+                        key = SummaryCacheStore.makeKey(videoId, provider.id, "tldr"),
                         videoId = videoId,
                         providerId = provider.id,
                         providerName = provider.name,
@@ -1637,6 +1644,73 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         tts?.stop()
     }
 
+    private fun analyzeYouTubeFullPageAndComments(forceRefresh: Boolean = false) {
+        if (!isMainYouTubeVisible()) {
+            switchToYouTube()
+        }
+        closeTvMenu()
+
+        val activeVideoId = extractVideoIdFromUrl(youtubeWebView.url.orEmpty())
+        val provider = WebAiProviderRegistry.getById(prefs.selectedProviderId, prefs.customWebAiUrl)
+        activeSummaryPreset = "comments"
+        lastSummaryTask = PromptBuilder.PAGE_AND_COMMENTS_TASK
+
+        if (!forceRefresh && activeVideoId.isNotBlank()) {
+            val cached = summaryCache.get(activeVideoId, provider.id, "comments")
+            if (cached != null) {
+                openReader(
+                    title = "${cached.providerName}: ${cached.title}",
+                    body = cached.text,
+                    status = "Из кэша (Страница + комменты • ${cached.providerName})",
+                    showSendToAi = false,
+                    showRefresh = true,
+                    showChips = true,
+                    dockable = true
+                )
+                return
+            }
+        }
+
+        openReader(
+            title = "Страница ролика + комментарии",
+            body = "Сбор транскрипта, описания под видео и комментариев зрителей...",
+            status = "Загрузка описания и комментариев YouTube...",
+            showSendToAi = false,
+            showRefresh = true,
+            showChips = true,
+            dockable = true
+        )
+
+        lifecycleScope.launch {
+            val reqId = "ytfull_${seq.getAndIncrement()}"
+            val deferred = CompletableDeferred<JSONObject>()
+            transcriptCallbacks[reqId] = deferred
+
+            youtubeWebView.evaluateJavascript(extractorJs, null)
+            youtubeWebView.evaluateJavascript(
+                "window.__tubePilotExtractor.runYouTubeFullPage(${JSONObject.quote(reqId)}, ${prefs.includeTimestamps});",
+                null
+            )
+
+            val res = withTimeoutOrNull(22_000L) { deferred.await() }
+            transcriptCallbacks.remove(reqId)
+
+            if (res == null || !res.optBoolean("ok", false)) {
+                val err = res?.optString("error")?.ifBlank { null }
+                    ?: "Не удалось собрать страницу и комментарии ролика."
+                TelemetryLogBuffer.record("YTFULL", err, isError = true)
+                readerStatus.text = "Ошибка сбора страницы"
+                setFormattedReaderText(err, formatMarkdown = false)
+                return@launch
+            }
+
+            val cmCount = res.optInt("commentsCount", 0)
+            val trChars = res.optInt("transcriptChars", 0)
+            TelemetryLogBuffer.record("YTFULL", "Collected full page: transcript=$trChars chars, comments=$cmCount")
+            summarizeTranscript(res, PromptBuilder.PAGE_AND_COMMENTS_TASK, forceRefresh = true, preset = "comments")
+        }
+    }
+
     private fun runPresetSummary(preset: String, promptTask: String) {
         val activeVid = extractVideoIdFromUrl(youtubeWebView.url.orEmpty())
         val cachedTr = transcriptCache[activeVid] ?: lastTranscriptJson
@@ -1666,7 +1740,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun readActivePageOrTranscript(sendToAiAfter: Boolean) {
         if (isMainYouTubeVisible() && isYouTubeVideoUrl(youtubeWebView.url.orEmpty())) {
-            readCurrentTranscript(sendToAiAfter = sendToAiAfter)
+            readCurrentTranscript(sendToAiAfter = sendToAiAfter, preset = "tldr")
             return
         }
         val tabId = activeTabIdForAi()

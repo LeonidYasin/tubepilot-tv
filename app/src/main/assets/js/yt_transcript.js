@@ -473,9 +473,178 @@
     };
   }
 
+  function collectCommentsFromDom(limit) {
+    const selectors = [
+      "ytm-comment-thread-renderer",
+      "ytd-comment-thread-renderer",
+      "ytd-comment-view-model",
+      "ytm-comment-renderer"
+    ];
+    const seen = new Set();
+    const out = [];
+    for (const sel of selectors) {
+      const nodes = document.querySelectorAll(sel);
+      for (let i = 0; i < nodes.length && out.length < limit; i++) {
+        const n = nodes[i];
+        const raw = (n.innerText || n.textContent || "")
+          .split("\n")
+          .map((s) => s.replace(/\s+/g, " ").trim())
+          .filter((s) => s.length > 0 && !/^(ответить|reply|нравится|like|ещё|read more)$/i.test(s));
+        if (raw.length === 0) continue;
+        const text = raw.join(" — ").slice(0, 420);
+        if (seen.has(text)) continue;
+        seen.add(text);
+        out.push(text);
+      }
+      if (out.length > 0) break;
+    }
+    return out;
+  }
+
+  async function collectYouTubeCommentsAndMeta() {
+    const prevScrollY = window.scrollY || 0;
+    let channel = "";
+    let description = "";
+    let resolvedTitle = "";
+    let viewCount = "";
+    try {
+      const mp = getActivePlayer();
+      const pr = (mp && typeof mp.getPlayerResponse === "function" ? mp.getPlayerResponse() : null) || window.ytInitialPlayerResponse;
+      const vd = pr && pr.videoDetails ? pr.videoDetails : null;
+      if (vd) {
+        resolvedTitle = vd.title || "";
+        channel = vd.author || "";
+        description = vd.shortDescription || "";
+        viewCount = vd.viewCount || "";
+      }
+    } catch (_) {}
+
+    if (!description) {
+      const descEl = document.querySelector(
+        "#description-inline-expander, ytm-video-description-header-renderer, ytm-expandable-video-description-body-renderer, #description"
+      );
+      if (descEl) {
+        description = (descEl.innerText || descEl.textContent || "").trim();
+      }
+    }
+
+    let comments = collectCommentsFromDom(60);
+    let openedSheet = false;
+    if (comments.length < 4) {
+      const entry = document.querySelector(
+        "ytm-comments-entry-point-header-renderer, ytm-item-section-renderer[section-identifier='comments-entry-point'], #comments-button button"
+      );
+      if (entry) {
+        try {
+          entry.click();
+          openedSheet = true;
+          for (let i = 0; i < 8; i++) {
+            await sleep(320);
+            comments = collectCommentsFromDom(60);
+            if (comments.length >= 6) break;
+          }
+        } catch (_) {}
+      } else {
+        const cmSec = document.querySelector("#comments, ytd-comments");
+        if (cmSec && cmSec.scrollIntoView) {
+          try {
+            cmSec.scrollIntoView({ behavior: "auto" });
+            for (let i = 0; i < 7; i++) {
+              await sleep(320);
+              comments = collectCommentsFromDom(60);
+              if (comments.length >= 6) break;
+            }
+          } catch (_) {}
+        }
+      }
+    }
+
+    if (openedSheet) {
+      const closeBtn = document.querySelector(
+        "ytm-engagement-panel-title-header-renderer button[aria-label*='Закрыть' i], ytm-engagement-panel-title-header-renderer button[aria-label*='Close' i], c3-icon-button[aria-label*='Close' i]"
+      );
+      if (closeBtn) {
+        try { closeBtn.click(); } catch (_) {}
+      }
+    }
+    try { window.scrollTo(0, prevScrollY); } catch (_) {}
+
+    return {
+      title: resolvedTitle || (document.title || "").replace(/\s*-\s*YouTube$/, "").trim(),
+      channel,
+      viewCount,
+      description: String(description || "").slice(0, 12000),
+      commentsCount: comments.length,
+      commentsText: comments.map((c, idx) => `${idx + 1}. ${c}`).join("\n")
+    };
+  }
+
+  async function extractYouTubeFullPage(options = {}) {
+    const includeTimestamps = options.includeTimestamps !== false;
+    const tr = await extractYouTubeTranscript({ includeTimestamps });
+    const meta = await collectYouTubeCommentsAndMeta();
+
+    const title = (tr && tr.title) || meta.title || "YouTube видео";
+    const videoId = (tr && tr.videoId) || resolveCurrentVideoId();
+    const transcriptText = tr && tr.ok ? tr.text || "" : "";
+
+    if (!transcriptText && !meta.description && meta.commentsCount === 0) {
+      return tr && tr.error ? tr : { ok: false, error: "Не удалось извлечь данные со страницы ролика." };
+    }
+
+    const parts = [];
+    parts.push(`Видео: ${title}`);
+    if (meta.channel) parts.push(`Канал: ${meta.channel}`);
+    if (meta.viewCount) parts.push(`Просмотров: ${meta.viewCount}`);
+    parts.push(`URL: ${window.location.href}`);
+    if (meta.description) {
+      parts.push("\n=== ОПИСАНИЕ ПОД ВИДЕО ===\n" + meta.description);
+    }
+    if (transcriptText) {
+      parts.push("\n=== ТРАНСКРИПТ ВИДЕО ===\n" + transcriptText);
+    } else {
+      parts.push("\n=== ТРАНСКРИПТ ВИДЕО ===\n[Субтитры у этого ролика не найдены]");
+    }
+    if (meta.commentsText) {
+      parts.push(`\n=== КОММЕНТАРИИ ЗРИТЕЛЕЙ (${meta.commentsCount}) ===\n` + meta.commentsText);
+    } else {
+      parts.push("\n=== КОММЕНТАРИИ ЗРИТЕЛЕЙ ===\n[Комментарии не загружены или отключены]");
+    }
+
+    return {
+      ok: true,
+      hasFullPage: true,
+      url: window.location.href,
+      title,
+      videoId,
+      source: tr && tr.ok ? `${tr.source}+page` : "page_comments",
+      language: (tr && tr.language) || document.documentElement.lang || "",
+      commentsCount: meta.commentsCount,
+      hasDescription: Boolean(meta.description),
+      transcriptChars: transcriptText.length,
+      text: parts.join("\n")
+    };
+  }
+
   window.__tubePilotExtractor = {
     runYouTubeTranscript(requestId, includeTimestamps) {
       extractYouTubeTranscript({ includeTimestamps })
+        .then((res) => {
+          if (window.TubePilotNative) {
+            window.TubePilotNative.onTranscriptResult(requestId, JSON.stringify(res));
+          }
+        })
+        .catch((err) => {
+          if (window.TubePilotNative) {
+            window.TubePilotNative.onTranscriptResult(
+              requestId,
+              JSON.stringify({ ok: false, error: String(err && err.message ? err.message : err) })
+            );
+          }
+        });
+    },
+    runYouTubeFullPage(requestId, includeTimestamps) {
+      extractYouTubeFullPage({ includeTimestamps })
         .then((res) => {
           if (window.TubePilotNative) {
             window.TubePilotNative.onTranscriptResult(requestId, JSON.stringify(res));

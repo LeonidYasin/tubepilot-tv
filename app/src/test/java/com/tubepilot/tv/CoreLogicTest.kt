@@ -115,10 +115,12 @@ class CoreLogicTest {
     }
 
     @Test
-    fun summaryPresetsEnforceConciseThreePointOpening() {
-        assertTrue(PromptBuilder.DEFAULT_SUMMARY_TASK.contains("Главное в 3 пунктах"))
-        assertTrue(PromptBuilder.FAST_TLDR_TASK.contains("Главное в 3 пунктах"))
+    fun summaryPresetsSupportClassicDetailedChaptersAndComments() {
+        assertTrue(PromptBuilder.DEFAULT_SUMMARY_TASK.contains("3–5"))
+        assertTrue(PromptBuilder.DEFAULT_SUMMARY_TASK.contains("без таймкодов"))
+        assertTrue(PromptBuilder.DETAILED_SUMMARY_TASK.contains("подробное"))
         assertTrue(PromptBuilder.CHAPTERS_TASK.contains("[MM:SS]"))
+        assertTrue(PromptBuilder.PAGE_AND_COMMENTS_TASK.contains("комментариев"))
     }
 
     @Test
