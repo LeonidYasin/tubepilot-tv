@@ -99,8 +99,33 @@
     return valid[0]?.btn || null;
   }
 
+  function triggerReactClick(el) {
+    let curr = el;
+    for (let depth = 0; depth < 4 && curr; depth++) {
+      try {
+        for (const key of Object.keys(curr)) {
+          if (key.startsWith("__reactProps$") || key.startsWith("__reactEventHandlers$")) {
+            const props = curr[key];
+            if (props && typeof props.onClick === "function") {
+              props.onClick({
+                preventDefault() {},
+                stopPropagation() {},
+                bubbles: true,
+                nativeEvent: { isTrusted: true }
+              });
+              return true;
+            }
+          }
+        }
+      } catch (_) {}
+      curr = curr.parentElement;
+    }
+    return false;
+  }
+
   function clickReliable(btn) {
     if (!btn) return;
+    if (triggerReactClick(btn)) return;
     try {
       btn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
       btn.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
@@ -325,11 +350,13 @@
       const attRes = await attachTextFile(input, attachmentName, attachmentText);
       if (attRes.ok) {
         attached = true;
-        // Wait for WebAI to upload & parse the attached .txt file (send button enables when ready)
-        await sleep(1200);
-        for (let i = 0; i < 16; i++) {
+        // Wait for WebAI to upload & parse the attached .txt file
+        await sleep(1600);
+        for (let i = 0; i < 18; i++) {
+          const compText = (findComposerContainer(input)?.innerText || "").toLowerCase();
+          const stillUploading = /uploading|загрузк|обработ|parsing/.test(compText);
           const readyBtn = findSendButton(provider, input, false);
-          if (readyBtn) break;
+          if (readyBtn && !stillUploading) break;
           await sleep(500);
         }
       }
@@ -343,16 +370,17 @@
       input.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true }));
     }
 
-    await sleep(450);
-    // Retry click/Enter if prompt is still sitting in input
-    if (getInputLength(input) > 0) {
-      const retryBtn = findSendButton(provider, input, false);
-      if (retryBtn) {
-        clickReliable(retryBtn);
-      } else {
-        input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+    for (let w = 0; w < 8; w++) {
+      await sleep(300);
+      if (getInputLength(input) === 0) break;
+      if (w === 2) {
+        const retryBtn = findSendButton(provider, input, false);
+        if (retryBtn) {
+          clickReliable(retryBtn);
+        } else {
+          input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+        }
       }
-      await sleep(350);
     }
 
     const cleared = getInputLength(input) === 0;
