@@ -504,7 +504,17 @@
 
     let hitTopEdge = false;
     let hitBottomEdge = false;
-    if (!currentEl || !currentEl.isConnected || !isSingleElInteractive(currentEl)) {
+    const openPopup = findOpenPopupMenu();
+    if (openPopup) {
+      const idx = items.findIndex((it) => it.el === currentEl);
+      if (idx === -1) {
+        currentEl = items[0].el;
+      } else if (dir === "down" || dir === "right") {
+        currentEl = items[Math.min(items.length - 1, idx + 1)].el;
+      } else if (dir === "up" || dir === "left") {
+        currentEl = items[Math.max(0, idx - 1)].el;
+      }
+    } else if (!currentEl || !currentEl.isConnected || !isSingleElInteractive(currentEl)) {
       currentEl = pickInitial(items);
     } else {
       const curRect = currentEl.getBoundingClientRect();
@@ -680,7 +690,7 @@
       } catch (_) {}
     }
     drawRingFor(currentEl);
-    setTimeout(() => {
+    const syncPopupFocus = () => {
       if (isYoutubeTvPage()) return;
       const popup = findOpenPopupMenu();
       if (popup) {
@@ -689,11 +699,14 @@
           const curItem = items.find((it) => it.el === currentEl);
           if (!curItem) {
             currentEl = items[0].el;
+            try { currentEl.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" }); } catch (_) {}
           }
           drawRingFor(currentEl);
         }
       }
-    }, 160);
+    };
+    setTimeout(syncPopupFocus, 160);
+    setTimeout(syncPopupFocus, 420);
     return JSON.stringify({ ok: true, tag, isInput });
   }
 
@@ -866,7 +879,7 @@
   }, 300);
 
   window.__tubePilotNav = {
-    version: 12,
+    version: 13,
     move,
     activate,
     focusCurrentOrPickDown,
