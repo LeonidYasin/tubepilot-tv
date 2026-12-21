@@ -59,6 +59,20 @@ object SystemDocs {
             appendLine("• ОЗУ: доступно $availMb МБ из $totalMb МБ")
             appendLine("• WebView: $webViewPkg")
             appendLine("• $webAiPoolSummary")
+            appendLine()
+            appendLine("Журнал действий и ошибок (последние 35 событий, также доступен по :${prefs.debugServerPort}/api/v1/logs):")
+            val lastErr = TelemetryLogBuffer.lastError
+            appendLine("• Последняя ошибка: ${if (lastErr.isNotBlank()) lastErr else "нет"}")
+            val recent = TelemetryLogBuffer.recent(35)
+            if (recent.length() == 0) {
+                appendLine("• Журнал пуст")
+            } else {
+                for (i in recent.length() - 1 downTo 0) {
+                    val item = recent.optJSONObject(i) ?: continue
+                    val mark = if (item.optBoolean("err")) "ERR" else "OK "
+                    appendLine("• [${item.optString("time")}] [$mark] [${item.optString("cat")}] ${item.optString("msg")}")
+                }
+            }
         }
     }
 

@@ -151,6 +151,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var summaryCache: SummaryCacheStore
     private lateinit var credentialVault: CredentialVault
     private var lastAutoFilledLoginStage: String = ""
+    private var pendingRemoteAutoSubmitUntilMs: Long = 0L
 
     private val directApiClient = DirectApiClient()
     private val tunXboxClient = TunXboxClient()
@@ -1071,12 +1072,19 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 schedulePrefetchIfVideo(current)
                 if (current.contains("accounts.google.com") || current.contains("/signin")) {
                     checkGoogleLoginBlock(view, current)
-                    if (!current.contains("/signin/rejected") && credentialVault.hasCredentials()) {
-                        mainHandler.postDelayed({ tryAutoFillGoogleSignIn(current, forceSubmit = false) }, 350L)
+                    if (current.contains("/signin/rejected")) {
+                        pendingRemoteAutoSubmitUntilMs = 0L
+                    } else if (credentialVault.hasCredentials()) {
+                        val shouldAutoSubmit = System.currentTimeMillis() < pendingRemoteAutoSubmitUntilMs
+                        if (current.contains("/challenge/pwd")) {
+                            pendingRemoteAutoSubmitUntilMs = 0L
+                        }
+                        mainHandler.postDelayed({ tryAutoFillGoogleSignIn(current, forceSubmit = shouldAutoSubmit) }, 350L)
                     }
                 } else {
                     googleBlockDialogShownForUrl = ""
                     lastAutoFilledLoginStage = ""
+                    pendingRemoteAutoSubmitUntilMs = 0L
                 }
             }
 
@@ -1088,13 +1096,20 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 if (current.contains("accounts.google.com") || current.contains("/signin")) {
                     mainHandler.postDelayed({
                         checkGoogleLoginBlock(view, current)
-                        if (!current.contains("/signin/rejected") && credentialVault.hasCredentials()) {
-                            tryAutoFillGoogleSignIn(current, forceSubmit = false)
+                        if (current.contains("/signin/rejected")) {
+                            pendingRemoteAutoSubmitUntilMs = 0L
+                        } else if (credentialVault.hasCredentials()) {
+                            val shouldAutoSubmit = System.currentTimeMillis() < pendingRemoteAutoSubmitUntilMs
+                            if (current.contains("/challenge/pwd")) {
+                                pendingRemoteAutoSubmitUntilMs = 0L
+                            }
+                            tryAutoFillGoogleSignIn(current, forceSubmit = shouldAutoSubmit)
                         }
                     }, 350L)
                 } else {
                     googleBlockDialogShownForUrl = ""
                     lastAutoFilledLoginStage = ""
+                    pendingRemoteAutoSubmitUntilMs = 0L
                 }
             }
 
@@ -1652,7 +1667,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val quotedPass = JSONObject.quote(creds.password)
         val submitJs = if (forceSubmit) "true" else "false"
         val stageUrlKey = currentUrl.substringBefore('?')
-        val skipDup = if (forceSubmit || overrideCreds != null) "false" else "true"
+        val skipDup = if (overrideCreds != null) "false" else "true"
         val lastStageJs = JSONObject.quote(lastAutoFilledLoginStage)
 
         val js = """
@@ -4447,12 +4462,12 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                       try { el.dispatchEvent(new KeyboardEvent('keyup', {key:'Unidentified', bubbles:true})); } catch(_) {}
                       if (submit) {
                         setTimeout(function(){
-                          var btns = Array.from(document.querySelectorAll("#identifierNext button, #passwordNext button, button[type='submit'], button, [role='button']"))
+                          var btns = Array.from(document.querySelectorAll("#identifierNext button, #passwordNext button, button.ytSearchboxComponentSearchButton, #search-icon-legacy, button[type='submit'], button, [role='button']"))
                             .filter(function(b){ return b.offsetWidth > 0 && b.offsetHeight > 0; });
                           var nextBtn = btns.find(function(b){
-                            if (b.closest && b.closest('#identifierNext, #passwordNext')) return true;
+                            if (b.closest && b.closest('#identifierNext, #passwordNext, button.ytSearchboxComponentSearchButton, #search-icon-legacy')) return true;
                             var t = (b.innerText || b.getAttribute('aria-label') || '').trim();
-                            return /^(Далее|Next|Войти|Sign in)$/i.test(t);
+                            return /^(Далее|Next|Войти|Sign in|Поиск|Search)$/i.test(t);
                           }) || btns.find(function(b){ return (b.type||'').toLowerCase() === 'submit'; });
                           if (nextBtn) {
                             nextBtn.click();
@@ -4513,6 +4528,29 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     email = cleanEmail.ifBlank { existing?.email.orEmpty() },
                     password = password.ifEmpty { existing?.password.orEmpty() }
                 )
+                pendingRemoteAutoSubmitUntilMs = if (submit) System.currentTimeMillis() + 90_000L else 0L
+
+                if (!HistoryBackResolver.isTransientAuthUrl(curUrl)) {
+                    val signInUrl = "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F"
+                    TelemetryLogBuffer.record("AUTH", "Auto-opening Google Sign-In after /remote credential transfer")
+                    youtubeWebView.loadUrl(signInUrl)
+                    val statusMsg = if (saveToVault) {
+                        "Сохранено! Открываю экран входа Google — логин и пароль подставятся автоматически."
+                    } else {
+                        "Открываю экран входа Google — данные подставятся автоматически."
+                    }
+                    toast(statusMsg)
+                    done.complete(
+                        JSONObject()
+                            .put("ok", true)
+                            .put("filled", false)
+                            .put("saved", saveToVault)
+                            .put("navigating", true)
+                            .put("message", statusMsg)
+                    )
+                    return@post
+                }
+
                 tryAutoFillGoogleSignIn(
                     currentUrl = curUrl,
                     forceSubmit = submit,
