@@ -26,6 +26,7 @@ import android.speech.tts.TextToSpeech
 import android.text.method.LinkMovementMethod
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.PixelCopy
 import android.view.View
 import android.view.ViewGroup
@@ -1145,10 +1146,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                           if (window.__tpTvPerfPatched) return;
                           window.__tpTvPerfPatched = true;
                           try {
-                            if (window.MediaSource && MediaSource.isTypeSupported) {
+                            if (window.MediaSource && MediaSource.isTypeSupported &&
+                                MediaSource.isTypeSupported('video/mp4; codecs="avc1.4d401f"')) {
                               var origMs = MediaSource.isTypeSupported.bind(MediaSource);
                               MediaSource.isTypeSupported = function(t){
-                                if (/av01|av1/i.test(t)) return false;
+                                if (/vp9|vp09|vp8|av01|av1/i.test(t)) return false;
                                 return origMs(t);
                               };
                             }
@@ -1156,13 +1158,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                               var origMc = navigator.mediaCapabilities.decodingInfo.bind(navigator.mediaCapabilities);
                               navigator.mediaCapabilities.decodingInfo = function(cfg){
                                 var ct = (cfg && cfg.video && cfg.video.contentType) || '';
-                                if (/av01|av1/i.test(ct)) return Promise.resolve({supported:false, smooth:false, powerEfficient:false});
+                                if (/vp9|vp09|vp8|av01|av1/i.test(ct)) return Promise.resolve({supported:false, smooth:false, powerEfficient:false});
                                 return origMc(cfg);
                               };
                             }
                             var st = document.createElement('style');
                             st.id = '__tp_tv_perf_css';
-                            st.textContent = '#cinematics, #cinematics-container, ytd-watch-flexy #cinematics canvas { display: none !important; }';
+                            st.textContent = '#cinematics, #cinematics-container, ytd-watch-flexy #cinematics canvas { display: none !important; } *:focus, *:focus-visible { outline: none !important; }';
                             (document.head || document.documentElement).appendChild(st);
                           } catch(_) {}
                         })()
@@ -1533,6 +1535,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun applyNavModeUi() {
         val mode = prefs.navMode
+        cursorOverlay.visibility = if (mode == NavMode.CURSOR) View.VISIBLE else View.GONE
         cursorOverlay.cursorEnabled = (mode == NavMode.CURSOR &&
             tvMenuOverlay.visibility != View.VISIBLE &&
             tabsOverlay.visibility != View.VISIBLE &&
@@ -5009,6 +5012,25 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         fun startVoiceSearch() {
             mainHandler.post {
                 launchVoiceSearch(null)
+            }
+        }
+
+        @JavascriptInterface
+        fun tapNormalizedPoint(normX: Float, normY: Float) {
+            mainHandler.post {
+                val wv = activeWebView()
+                val w = wv.width
+                val h = wv.height
+                if (w <= 0 || h <= 0) return@post
+                val x = (normX.coerceIn(0.01f, 0.99f)) * w
+                val y = (normY.coerceIn(0.01f, 0.99f)) * h
+                val now = SystemClock.uptimeMillis()
+                val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0)
+                val up = MotionEvent.obtain(now, now + 35L, MotionEvent.ACTION_UP, x, y, 0)
+                wv.dispatchTouchEvent(down)
+                wv.dispatchTouchEvent(up)
+                down.recycle()
+                up.recycle()
             }
         }
     }

@@ -1,6 +1,15 @@
 (function () {
   "use strict";
-  if (window.__tubePilotNav && window.__tubePilotNav.version >= 15) return;
+  if (window.__tubePilotNav && window.__tubePilotNav.version >= 16) return;
+
+  if (!document.getElementById("__tp_tv_focus_reset")) {
+    try {
+      const fs = document.createElement("style");
+      fs.id = "__tp_tv_focus_reset";
+      fs.textContent = "*:focus, *:focus-visible { outline: none !important; }";
+      (document.head || document.documentElement).appendChild(fs);
+    } catch (_) {}
+  }
 
   const RING_ID = "__tubepilot_focus_ring";
   let currentEl = null;
@@ -706,6 +715,10 @@
     if (tag === "video") {
       if (currentEl.paused) currentEl.play().catch(() => {});
       else currentEl.pause();
+    } else if (currentEl.classList && currentEl.classList.contains("ytp-fullscreen-button") &&
+      window.TubePilotNative && typeof window.TubePilotNative.tapNormalizedPoint === "function") {
+      const r = currentEl.getBoundingClientRect();
+      window.TubePilotNative.tapNormalizedPoint((r.left + r.width / 2) / window.innerWidth, (r.top + r.height / 2) / window.innerHeight);
     } else {
       try {
         if (location.pathname.indexOf("/watch") === 0) wakeUpYouTubePlayerControls();
@@ -847,6 +860,14 @@
         break;
       case "toggleFullscreen": {
         const fsBtn = document.querySelector(".ytp-fullscreen-button, button[aria-label*='Fullscreen' i], button[aria-label*='Весь экран' i]");
+        if (fsBtn && window.TubePilotNative && typeof window.TubePilotNative.tapNormalizedPoint === "function") {
+          wakeUpYouTubePlayerControls();
+          const r = fsBtn.getBoundingClientRect();
+          if (r.width > 4 && r.height > 4) {
+            window.TubePilotNative.tapNormalizedPoint((r.left + r.width / 2) / window.innerWidth, (r.top + r.height / 2) / window.innerHeight);
+            break;
+          }
+        }
         if (fsBtn) fsBtn.click();
         else if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
         else if (video.requestFullscreen) video.requestFullscreen().catch(() => {});
@@ -920,7 +941,7 @@
   }, 700);
 
   window.__tubePilotNav = {
-    version: 15,
+    version: 16,
     move,
     activate,
     focusCurrentOrPickDown,
