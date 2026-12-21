@@ -164,6 +164,8 @@ class CoreLogicTest {
     fun qrCodeHelperBuildsUrlAndEncodesBinaryMatrix() {
         val url = QrCodeHelper.buildCookiesCompanionUrl("192.168.0.100", 8778, "tv pass")
         assertEquals("http://192.168.0.100:8778/cookies?token=tv+pass", url)
+        val remoteUrl = QrCodeHelper.buildRemoteCompanionUrl("192.168.0.101", 8778, "2")
+        assertEquals("http://192.168.0.101:8778/remote?token=2", remoteUrl)
         val matrix = QrCodeHelper.encodeBinaryMatrix(url, 64)
         assertEquals(64 * 64, matrix.size)
         assertTrue(matrix.any { it })

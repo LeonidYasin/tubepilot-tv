@@ -145,6 +145,14 @@ class AppPrefs(context: Context) {
         get() = ensureDebugToken()
         set(value) = prefs.edit().putString("debug_token", normalizeBearerToken(value)).apply()
 
+    var lastTvPeerUrl: String
+        get() = prefs.getString("last_tv_peer_url", "") ?: ""
+        set(value) = prefs.edit().putString("last_tv_peer_url", value.trim().trimEnd('/')).apply()
+
+    var lastTvPeerToken: String
+        get() = normalizeBearerToken(prefs.getString("last_tv_peer_token", "") ?: "")
+        set(value) = prefs.edit().putString("last_tv_peer_token", normalizeBearerToken(value)).apply()
+
     fun ensureDebugToken(): String {
         val existing = normalizeBearerToken(prefs.getString("debug_token", "") ?: "")
         if (existing.isNotBlank()) return existing

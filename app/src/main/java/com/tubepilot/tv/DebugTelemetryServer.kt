@@ -26,6 +26,7 @@ class DebugTelemetryServer(
         fun getUiAuditJson(): JSONObject
         fun evalJs(js: String, tabId: String? = null): JSONObject
         fun dispatchRemoteKey(keyCode: Int): JSONObject
+        fun typeTextInActive(text: String, submit: Boolean): JSONObject
         fun performAction(req: JSONObject): JSONObject
         fun importCookies(url: String, cookies: List<String>): JSONObject
         fun captureScreenshotPng(): ByteArray?
@@ -50,7 +51,8 @@ class DebugTelemetryServer(
 
         val token = expectedTokenProvider().trim()
         val queryToken = session.parameters["token"]?.firstOrNull()?.trim().orEmpty()
-        val allowsQueryToken = uri == "/cookies" || uri == "/api/v1/cookies"
+        val allowsQueryToken = uri == "/cookies" || uri == "/api/v1/cookies" ||
+            uri == "/remote" || uri == "/api/v1/type" || uri == "/api/v1/key"
         if (!isLocal && token.isNotEmpty()) {
             val auth = session.headers["authorization"].orEmpty()
             val bearerOk = auth == "Bearer $token"
@@ -136,10 +138,21 @@ class DebugTelemetryServer(
                         ?: return jsonError(Response.Status.BAD_REQUEST, "Unknown key or missing keyCode")
                     jsonOk(backend.dispatchRemoteKey(keyCode))
                 }
+                uri == "/api/v1/type" && method == "POST" -> {
+                    val req = parseJsonOrEmpty(body)
+                    val text = req.optString("text", "")
+                    val submit = req.optBoolean("submit", false)
+                    jsonOk(backend.typeTextInActive(text, submit))
+                }
                 uri == "/api/v1/action" && method == "POST" -> {
                     val req = parseJsonOrEmpty(body)
                     jsonOk(backend.performAction(req))
                 }
+                uri == "/remote" && method == "GET" -> newFixedLengthResponse(
+                    Response.Status.OK,
+                    "text/html; charset=utf-8",
+                    buildMobileRemoteHtml(token)
+                )
                 uri == "/cookies" && method == "GET" -> newFixedLengthResponse(
                     Response.Status.OK,
                     "text/html; charset=utf-8",
@@ -185,6 +198,115 @@ class DebugTelemetryServer(
 
     private fun parseJsonOrEmpty(raw: String): JSONObject {
         return runCatching { JSONObject(raw) }.getOrDefault(JSONObject())
+    }
+
+    private fun buildMobileRemoteHtml(expectedToken: String): String {
+        val safeTokenJson = JSONObject.quote(expectedToken)
+        return """
+            <!doctype html>
+            <html lang="ru">
+            <head>
+              <meta charset="utf-8" />
+              <meta name="viewport" content="width=device-width,initial-scale=1" />
+              <title>TubePilot TV — Ввод с телефона</title>
+              <style>
+                body { font-family: system-ui, sans-serif; background: #0d1117; color: #f8fafc; margin: 0; padding: 14px; }
+                .card { max-width: 520px; margin: 0 auto; background: #161b22; border: 1px solid #30363d; border-radius: 14px; padding: 16px; }
+                h2 { margin: 0 0 8px 0; font-size: 18px; color: #facc15; }
+                p, label { color: #94a3b8; font-size: 13px; line-height: 1.4; display: block; margin: 6px 0; }
+                input, textarea { width: 100%; box-sizing: border-box; background: #0d1117; color: #f8fafc; border: 1px solid #475569; border-radius: 10px; padding: 11px; font-size: 15px; margin: 6px 0 8px; }
+                .row { display: flex; gap: 8px; margin-bottom: 10px; }
+                button { flex: 1; background: #2563eb; color: #fff; border: 0; border-radius: 10px; padding: 12px 10px; font-size: 14px; font-weight: 600; cursor: pointer; }
+                button.sec { background: #334155; }
+                button.ok { background: #059669; }
+                .dpad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 12px 0; }
+                .msg { margin-top: 8px; font-size: 13.5px; min-height: 20px; }
+                details { margin-top: 14px; border-top: 1px solid #30363d; padding-top: 10px; }
+                summary { color: #94a3b8; font-size: 13px; cursor: pointer; }
+              </style>
+            </head>
+            <body>
+              <div class="card">
+                <h2>⌨️ Ввод с телефона на ТВ</h2>
+                <p>Откройте на приставке поле логина, пароля или поиска — введите текст здесь клавиатурой телефона (поддерживается автоподстановка менеджера паролей).</p>
+
+                <label for="loginTxt">Логин / Email / Поиск или любой текст:</label>
+                <input id="loginTxt" type="text" autocomplete="username" placeholder="example@gmail.com или текст..." />
+                <div class="row">
+                  <button class="sec" onclick="sendType('loginTxt', false)">Вставить</button>
+                  <button onclick="sendType('loginTxt', true)">Вставить и Далее ▶</button>
+                </div>
+
+                <label for="pwdTxt">Пароль или код 2FA:</label>
+                <input id="pwdTxt" type="password" autocomplete="current-password" placeholder="Пароль или код..." />
+                <div class="row">
+                  <button class="sec" onclick="togglePwd()">👁 Показать</button>
+                  <button class="sec" onclick="sendType('pwdTxt', false)">Ввести</button>
+                  <button onclick="sendType('pwdTxt', true)">Ввести и Далее ▶</button>
+                </div>
+
+                <div class="dpad">
+                  <button class="sec" onclick="sendKey('BACK')">◀ Назад</button>
+                  <button class="sec" onclick="sendKey('UP')">▲</button>
+                  <button class="sec" onclick="sendKey('ENTER')">Enter ↵</button>
+                  <button class="sec" onclick="sendKey('LEFT')">◀</button>
+                  <button class="ok" onclick="sendKey('CENTER')">OK</button>
+                  <button class="sec" onclick="sendKey('RIGHT')">▶</button>
+                  <div></div>
+                  <button class="sec" onclick="sendKey('DOWN')">▼</button>
+                  <div></div>
+                </div>
+                <div class="msg" id="msg"></div>
+
+                <details>
+                  <summary>Альтернатива: вставить cookies (.youtube.com / JSON)</summary>
+                  <textarea id="ck" rows="4" placeholder="Cookie-Editor JSON, cookies.txt или SID=..."></textarea>
+                  <button onclick="sendCookies()">Отправить cookies на ТВ</button>
+                </details>
+              </div>
+              <script>
+                const tok = $safeTokenJson;
+                function apiUrl(p) { return p + (tok ? '?token=' + encodeURIComponent(tok) : ''); }
+                function hdrs() { return { 'Content-Type': 'application/json', ...(tok ? {'Authorization': 'Bearer ' + tok} : {}) }; }
+                function togglePwd() {
+                  const el = document.getElementById('pwdTxt');
+                  el.type = el.type === 'password' ? 'text' : 'password';
+                }
+                async function sendType(id, submit) {
+                  const val = document.getElementById(id).value;
+                  const msg = document.getElementById('msg');
+                  if (!val) { msg.style.color = '#facc15'; msg.textContent = 'Поле пустое.'; return; }
+                  msg.style.color = '#94a3b8'; msg.textContent = 'Отправляю на ТВ...';
+                  try {
+                    const r = await fetch(apiUrl('/api/v1/type'), { method: 'POST', headers: hdrs(), body: JSON.stringify({ text: val, submit }) });
+                    const d = await r.json();
+                    msg.style.color = d.ok ? '#22c55e' : '#ef4444';
+                    msg.textContent = d.ok ? (submit ? 'Введено и нажато «Далее» на ТВ.' : 'Текст вставлен в поле на ТВ.') : ('Ошибка: ' + (d.error || r.status));
+                  } catch (e) { msg.style.color = '#ef4444'; msg.textContent = 'Ошибка сети: ' + e; }
+                }
+                async function sendKey(k) {
+                  const msg = document.getElementById('msg');
+                  try {
+                    const r = await fetch(apiUrl('/api/v1/key'), { method: 'POST', headers: hdrs(), body: JSON.stringify({ key: k }) });
+                    const d = await r.json();
+                    if (d.ok) { msg.style.color = '#22c55e'; msg.textContent = 'Кнопка: ' + k; }
+                  } catch (e) { msg.style.color = '#ef4444'; msg.textContent = 'Ошибка сети: ' + e; }
+                }
+                async function sendCookies() {
+                  const raw = document.getElementById('ck').value.trim();
+                  const msg = document.getElementById('msg');
+                  if (!raw) return;
+                  try {
+                    const r = await fetch(apiUrl('/api/v1/cookies'), { method: 'POST', headers: hdrs(), body: JSON.stringify({ url: 'https://www.youtube.com', rawCookies: raw }) });
+                    const d = await r.json();
+                    msg.style.color = d.ok ? '#22c55e' : '#ef4444';
+                    msg.textContent = d.ok ? ('Cookies приняты: ' + d.count) : ('Ошибка: ' + (d.error || r.status));
+                  } catch (e) { msg.style.color = '#ef4444'; msg.textContent = 'Ошибка сети: ' + e; }
+                }
+              </script>
+            </body>
+            </html>
+        """.trimIndent()
     }
 
     private fun buildMobileCookiesHtml(expectedToken: String): String {

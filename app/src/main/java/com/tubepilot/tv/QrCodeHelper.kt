@@ -11,14 +11,20 @@ import java.net.URLEncoder
  */
 object QrCodeHelper {
 
-    fun buildCookiesCompanionUrl(hostIp: String, port: Int, token: String): String {
+    fun buildCookiesCompanionUrl(hostIp: String, port: Int, token: String): String =
+        buildCompanionUrl(hostIp, port, "/cookies", token)
+
+    fun buildRemoteCompanionUrl(hostIp: String, port: Int, token: String): String =
+        buildCompanionUrl(hostIp, port, "/remote", token)
+
+    private fun buildCompanionUrl(hostIp: String, port: Int, path: String, token: String): String {
         val cleanIp = hostIp.trim().ifBlank { "127.0.0.1" }
         val cleanTok = token.trim()
         val encodedTok = if (cleanTok.isNotEmpty()) URLEncoder.encode(cleanTok, "UTF-8") else ""
         return if (encodedTok.isNotEmpty()) {
-            "http://$cleanIp:$port/cookies?token=$encodedTok"
+            "http://$cleanIp:$port$path?token=$encodedTok"
         } else {
-            "http://$cleanIp:$port/cookies"
+            "http://$cleanIp:$port$path"
         }
     }
 

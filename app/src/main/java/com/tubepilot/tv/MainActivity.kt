@@ -56,11 +56,18 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.widget.CompoundButtonCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.util.Locale
@@ -421,7 +428,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         tbTvCode = findViewById(R.id.tbTvCode)
         tbExitTvMode = findViewById(R.id.tbExitTvMode)
-        tbTvCode.setOnClickListener { extractTvActivationCode() }
+        tbTvCode.setOnClickListener {
+            val cur = youtubeWebView.url.orEmpty()
+            if (cur.contains("youtube.com/tv")) {
+                extractTvActivationCode()
+            } else {
+                showRemotePhoneInputModal()
+            }
+        }
         tbExitTvMode.setOnClickListener {
             if (youtubeWebView.url.orEmpty().contains("youtube.com/tv")) {
                 returnToYouTubeHome()
@@ -1039,12 +1053,20 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         if (isTvPage) {
             tbExitTvMode.text = "◀ Обычный YT"
             tbExitTvMode.contentDescription = "Вернуться на обычный YouTube"
+            tbTvCode.text = "🔑 Код"
+            tbTvCode.contentDescription = "Код ТВ-входа"
             refreshTvCodeButtonVisibility()
             mainHandler.postDelayed({ refreshTvCodeButtonVisibility() }, 1_100L)
         } else {
             tbExitTvMode.text = "📺 ТВ"
             tbExitTvMode.contentDescription = "Открыть ТВ-режим (youtube.com/tv)"
-            tbTvCode.visibility = View.GONE
+            if (HistoryBackResolver.isTransientAuthUrl(url)) {
+                tbTvCode.text = "⌨️ С телефона"
+                tbTvCode.contentDescription = "Ввод логина/пароля с телефона по QR"
+                tbTvCode.visibility = View.VISIBLE
+            } else {
+                tbTvCode.visibility = View.GONE
+            }
         }
     }
 
@@ -1352,30 +1374,225 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private fun showYouTubeSignInDialog() {
         showTvChoiceModal(
             title = "Вход в YouTube аккаунт",
-            subtitle = "Google не позволяет браузеру телефона автоматически отдать свои cookies локальной странице, а пароль в WebView блокирует.\nДля ТВ удобнее ТВ-режим (кнопка «📺 ТВ» — вход по yt.be/activate). Для обычного www.youtube.com можно разово передать cookies (Cookie-Editor JSON / cookies.txt) с ПК по QR:",
+            subtitle = "Выберите удобный способ входа без набора длинных паролей с пульта:",
             options = listOf(
-                "1. Войти в ТВ-режим по QR (youtube.com/tv → yt.be/activate)" to {
+                "1. ⌨️ Ввод логина и пароля с телефона по QR (Wi-Fi клавиатура)" to {
+                    showRemotePhoneInputModal()
+                },
+                "2. 📲 Передать вход с телефона (если уже вошли в TubePilot на телефоне)" to {
+                    showSendSessionToTvDialog()
+                },
+                "3. 📺 Войти в ТВ-режим по QR (youtube.com/tv → yt.be/activate)" to {
                     closeTvModal()
                     openTvMode()
                     closeTvMenu()
                 },
-                "2. 📱 Войти в обычный YouTube по QR (со смартфона/ПК по Wi-Fi)" to {
+                "4. 💻 Импорт cookies по QR / вручную (Cookie-Editor JSON)" to {
                     showQrCookieLoginModal()
                 },
-                "3. Вернуться на обычный YouTube" to {
+                "5. 🔑 Открыть страницу входа Google прямо здесь" to {
                     closeTvModal()
-                    returnToYouTubeHome()
                     closeTvMenu()
-                },
-                "4. Импортировать cookies (.youtube.com) вручную" to {
-                    showImportCookiesDialog()
-                },
-                "5. Открыть accounts.google.com в системном браузере" to {
-                    closeTvModal()
-                    runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://accounts.google.com/"))) }
+                    webAiPool.hideAllTabsToBackground()
+                    browserTabs.hideAllTabs()
+                    youtubeWebView.visibility = View.VISIBLE
+                    if (prefs.uaProfile == UaProfile.SMART_TV) {
+                        prefs.uaProfile = UaProfile.AUTO
+                        applyYouTubeWebSettingsUa()
+                    }
+                    youtubeWebView.loadUrl("https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F")
                 }
             )
         )
+    }
+
+    private fun showRemotePhoneInputModal() {
+        if (!prefs.debugAllowLan) {
+            prefs.debugAllowLan = true
+            TelemetryKeepAliveService.restartServer(this, prefs)
+        }
+        val dp = resources.displayMetrics.density
+        val lanIp = LanDiscoveryBeacon.findPhysicalLanIps().firstOrNull() ?: "127.0.0.1"
+        val remoteUrl = QrCodeHelper.buildRemoteCompanionUrl(lanIp, prefs.debugServerPort, prefs.ensureDebugToken())
+        val qrBitmap = runCatching { QrCodeHelper.renderQrBitmap(remoteUrl, (240 * dp).toInt().coerceIn(240, 420)) }.getOrNull()
+
+        val bodyViews = mutableListOf<View>()
+        bodyViews += TextView(this).apply {
+            text = "Отсканируйте QR камерой смартфона (в той же Wi-Fi сети): на телефоне откроется удобный ввод логина, пароля и кнопок пульта с автозаполнением."
+            textSize = 13f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tv_text_secondary))
+            setPadding(0, 0, 0, (10 * dp).toInt())
+        }
+        if (qrBitmap != null) {
+            bodyViews += ImageView(this).apply {
+                setImageBitmap(qrBitmap)
+                adjustViewBounds = true
+                setPadding((10 * dp).toInt(), (10 * dp).toInt(), (10 * dp).toInt(), (10 * dp).toInt())
+                setBackgroundColor(0xFFFFFFFF.toInt())
+                layoutParams = LinearLayout.LayoutParams((220 * dp).toInt(), (220 * dp).toInt()).apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    bottomMargin = (10 * dp).toInt()
+                }
+            }
+        }
+        bodyViews += TextView(this).apply {
+            text = "Адрес: $remoteUrl"
+            textSize = 12.5f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tv_focus))
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+
+        val btnOpenLogin = createModalButton("🔑 Экран входа Google") {
+            closeTvModal()
+            closeTvMenu()
+            webAiPool.hideAllTabsToBackground()
+            browserTabs.hideAllTabs()
+            youtubeWebView.visibility = View.VISIBLE
+            youtubeWebView.loadUrl("https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F")
+        }
+        val btnClose = createModalButton("Закрыть") { closeTvModal() }
+        openTvModal(
+            title = "⌨️ Ввод логина / пароля с телефона (QR)",
+            bodyViews = bodyViews,
+            focusChain = emptyList(),
+            footerButtons = listOf(btnOpenLogin, btnClose),
+            initialFocus = btnClose
+        )
+    }
+
+    private fun collectLocalYouTubeAuthCookies(): List<String> {
+        val cm = CookieManager.getInstance()
+        val collected = linkedMapOf<String, String>()
+        listOf(
+            "https://www.youtube.com" to ".youtube.com",
+            "https://accounts.google.com" to ".google.com"
+        ).forEach { (url, domain) ->
+            val raw = cm.getCookie(url).orEmpty()
+            raw.split(";").map { it.trim() }.forEach { pair ->
+                val eq = pair.indexOf('=')
+                if (eq > 0) {
+                    val name = pair.substring(0, eq).trim()
+                    if (name.isNotEmpty()) {
+                        collected["$domain|$name"] = "$pair; Domain=$domain; Path=/; Secure"
+                    }
+                }
+            }
+        }
+        return collected.values.toList()
+    }
+
+    private fun showSendSessionToTvDialog() {
+        val cookies = collectLocalYouTubeAuthCookies()
+        val hasAccount = cookies.any {
+            it.startsWith("SID=") || it.startsWith("SAPISID=") || it.startsWith("LOGIN_INFO=")
+        }
+        if (!hasAccount) {
+            toast("На этом устройстве пока нет входа в YouTube. Войдите здесь в аккаунт или используйте «⌨️ С телефона по QR» на ТВ.")
+            return
+        }
+        val dp = resources.displayMetrics.density
+        val statusTxt = TextView(this).apply {
+            text = "Ищу приставку TubePilot TV в локальной сети (UDP :${LanDiscoveryBeacon.DISCOVERY_PORT})..."
+            textSize = 13f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tv_focus))
+            setPadding(0, 0, 0, (8 * dp).toInt())
+        }
+        val etHost = EditText(this).apply {
+            id = View.generateViewId()
+            val saved = prefs.lastTvPeerUrl
+            setText(saved.ifBlank { "http://192.168.0.101:8778" })
+            hint = "http://192.168.0.101:8778"
+            setSingleLine(true)
+            textSize = 14f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tv_text_primary))
+            setHintTextColor(0xFF64748B.toInt())
+            setBackgroundResource(R.drawable.tv_input_bg)
+            setPadding((14 * dp).toInt(), (11 * dp).toInt(), (14 * dp).toInt(), (11 * dp).toInt())
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (8 * dp).toInt() }
+        }
+        val etTok = EditText(this).apply {
+            id = View.generateViewId()
+            setText(prefs.lastTvPeerToken)
+            hint = "OTA-токен приставки (из Меню → Настройки на ТВ)"
+            setSingleLine(true)
+            textSize = 14f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tv_text_primary))
+            setHintTextColor(0xFF64748B.toInt())
+            setBackgroundResource(R.drawable.tv_input_bg)
+            setPadding((14 * dp).toInt(), (11 * dp).toInt(), (14 * dp).toInt(), (11 * dp).toInt())
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (8 * dp).toInt() }
+        }
+        val btnSend = createModalButton("🚀 Передать аккаунт на ТВ") {
+            val base = etHost.text.toString().trim().trimEnd('/').let {
+                if (it.startsWith("http://") || it.startsWith("https://")) it else "http://$it"
+            }
+            val tok = AppPrefs.normalizeBearerToken(etTok.text.toString())
+            prefs.lastTvPeerUrl = base
+            prefs.lastTvPeerToken = tok
+            statusTxt.text = "Отправляю сессию (${cookies.size} cookies) на $base..."
+            lifecycleScope.launch(Dispatchers.IO) {
+                val client = OkHttpClient.Builder().connectTimeout(6, TimeUnit.SECONDS).build()
+                val payload = JSONObject()
+                    .put("url", YOUTUBE_HOME)
+                    .put("cookies", org.json.JSONArray(cookies))
+                    .toString()
+                val reqBuilder = Request.Builder()
+                    .url("$base/api/v1/cookies")
+                    .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                if (tok.isNotEmpty()) {
+                    reqBuilder.header("Authorization", "Bearer $tok")
+                }
+                val result = runCatching {
+                    client.newCall(reqBuilder.build()).execute().use { resp ->
+                        val body = resp.body?.string().orEmpty()
+                        resp.isSuccessful to body
+                    }
+                }
+                withContext(Dispatchers.Main) {
+                    result.fold(
+                        onSuccess = { (ok, body) ->
+                            if (ok) {
+                                TelemetryLogBuffer.record("AUTH", "Transferred ${cookies.size} cookies to TV peer")
+                                closeTvModal()
+                                toast("Вход успешно передан на ТВ!")
+                            } else {
+                                statusTxt.text = "Ошибка ТВ: $body"
+                            }
+                        },
+                        onFailure = { err ->
+                            statusTxt.text = "Нет связи с ТВ: ${err.message}"
+                        }
+                    )
+                }
+            }
+        }
+        val btnCancel = createModalButton("Отмена") { closeTvModal() }
+        openTvModal(
+            title = "📲 Передача входа YouTube на ТВ",
+            bodyViews = listOf(statusTxt, etHost, etTok),
+            focusChain = listOf(etHost, etTok),
+            footerButtons = listOf(btnSend, btnCancel),
+            initialFocus = btnSend
+        )
+        lifecycleScope.launch(Dispatchers.IO) {
+            val peers = LanDiscoveryBeacon.discoverLanPeers(this@MainActivity, 1_300)
+            withContext(Dispatchers.Main) {
+                if (tvModalOverlay.visibility != View.VISIBLE) return@withContext
+                val first = peers.firstOrNull()
+                if (first != null) {
+                    etHost.setText("http://${first.ip}:${first.port}")
+                    statusTxt.text = "Найдена приставка: ${first.device} (${first.ip}:${first.port}). Введите её OTA-токен и нажмите «Передать»."
+                } else {
+                    statusTxt.text = "Автопоиск UDP не ответил — проверьте IP приставки (или включите LAN в Настройках на ТВ)."
+                }
+            }
+        }
     }
 
     private fun showQrCookieLoginModal() {
@@ -3794,6 +4011,84 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 dispatchKeyEvent(KeyEvent(now, now + 20L, KeyEvent.ACTION_UP, keyCode, 0))
             }
             return JSONObject().put("ok", true).put("keyCode", keyCode)
+        }
+
+        override fun typeTextInActive(text: String, submit: Boolean): JSONObject {
+            val done = CompletableDeferred<JSONObject>()
+            mainHandler.post {
+                if (tvModalOverlay.visibility == View.VISIBLE) {
+                    val focusedEt = (window?.decorView?.findFocus() as? EditText)
+                        ?: (0 until modalBody.childCount).map { modalBody.getChildAt(it) }.filterIsInstance<EditText>().firstOrNull()
+                    if (focusedEt != null) {
+                        focusedEt.setText(text)
+                        focusedEt.setSelection(text.length)
+                        if (submit && modalFooter.childCount > 0) {
+                            modalFooter.getChildAt(0)?.performClick()
+                        }
+                        done.complete(JSONObject().put("ok", true).put("target", "modal_edittext"))
+                        return@post
+                    }
+                }
+                val wv = activeWebView()
+                wv.requestFocus()
+                val quotedText = JSONObject.quote(text)
+                val submitFlag = if (submit) "true" else "false"
+                val js = """
+                    (function(){
+                      var txt = $quotedText;
+                      var submit = $submitFlag;
+                      var isEditable = function(e){
+                        if (!e) return false;
+                        var t = (e.tagName || '').toLowerCase();
+                        return t === 'input' || t === 'textarea' || e.isContentEditable;
+                      };
+                      var el = isEditable(document.activeElement) ? document.activeElement : null;
+                      if (!el) {
+                        el = document.querySelector("input[type='password']:not([disabled]), input[type='email']:not([disabled]), input[name='identifier']:not([disabled]), input[autocomplete='username']:not([disabled]), input[autocomplete='current-password']:not([disabled]), input:not([type='hidden']):not([disabled]), textarea:not([disabled]), [contenteditable='true']");
+                      }
+                      if (!el) return JSON.stringify({ok:false, error:'Активное поле ввода не найдено'});
+                      try { el.focus(); } catch(_) {}
+                      try {
+                        var proto = el.tagName && el.tagName.toLowerCase() === 'textarea' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+                        var desc = Object.getOwnPropertyDescriptor(proto, 'value');
+                        if (desc && desc.set) desc.set.call(el, txt);
+                        else if (el.isContentEditable) el.textContent = txt;
+                        else el.value = txt;
+                      } catch(_) {
+                        el.value = txt;
+                      }
+                      ['input','change'].forEach(function(ev){
+                        try { el.dispatchEvent(new Event(ev, {bubbles:true, cancelable:true})); } catch(_) {}
+                      });
+                      try { el.dispatchEvent(new KeyboardEvent('keyup', {key:'Unidentified', bubbles:true})); } catch(_) {}
+                      if (submit) {
+                        setTimeout(function(){
+                          var nextBtn = document.querySelector("#identifierNext button, #passwordNext button, button[type='submit'], button[jsname='LgbsSe']");
+                          if (nextBtn) {
+                            nextBtn.click();
+                          } else {
+                            var form = el.closest && el.closest('form');
+                            if (form && form.requestSubmit) { try { form.requestSubmit(); return; } catch(_) {} }
+                            ['keydown','keyup'].forEach(function(ev){
+                              el.dispatchEvent(new KeyboardEvent(ev, {key:'Enter', code:'Enter', keyCode:13, which:13, bubbles:true, cancelable:true}));
+                            });
+                          }
+                        }, 120);
+                      }
+                      return JSON.stringify({ok:true, tag:el.tagName||'', type:el.type||''});
+                    })()
+                """.trimIndent()
+                wv.evaluateJavascript(js) { raw ->
+                    val unwrapped = runCatching {
+                        if (raw != null && raw.startsWith("\"")) JSONObject("{\"v\":$raw}").getString("v") else raw.orEmpty()
+                    }.getOrDefault("")
+                    val parsed = runCatching { JSONObject(unwrapped) }.getOrNull()
+                        ?: JSONObject().put("ok", false).put("error", "Eval failed")
+                    done.complete(parsed)
+                }
+            }
+            return runCatching { runBlocking { withTimeout(5_000L) { done.await() } } }
+                .getOrDefault(JSONObject().put("ok", false).put("error", "Timeout"))
         }
 
         override fun performAction(req: JSONObject): JSONObject {

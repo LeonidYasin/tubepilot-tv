@@ -95,6 +95,68 @@ class LanDiscoveryBeacon(
                 .put("urls", urlArr)
                 .put("healthPath", "/api/v1/health")
         }
+
+        data class DiscoveredPeer(
+            val ip: String,
+            val port: Int,
+            val device: String,
+            val version: String
+        )
+
+        fun discoverLanPeers(context: Context, timeoutMs: Int = 1_300): List<DiscoveredPeer> {
+            val ownIps = findPhysicalLanIps().toSet()
+            val results = linkedMapOf<String, DiscoveredPeer>()
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            val physNet: Network? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && cm != null) {
+                cm.allNetworks.firstOrNull { net ->
+                    val caps = cm.getNetworkCapabilities(net) ?: return@firstOrNull false
+                    !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                        (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
+                }
+            } else null
+
+            runCatching {
+                DatagramSocket().use { sock ->
+                    sock.broadcast = true
+                    sock.soTimeout = 350
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1 && physNet != null) {
+                        runCatching { physNet.bindSocket(sock) }
+                    }
+                    val probe = DISCOVER_PROBE.toByteArray(Charsets.UTF_8)
+                    for (target in collectBroadcastTargets()) {
+                        runCatching {
+                            val addr = InetAddress.getByName(target)
+                            sock.send(DatagramPacket(probe, probe.size, addr, DISCOVERY_PORT))
+                        }
+                    }
+                    val deadline = System.currentTimeMillis() + timeoutMs.coerceIn(400, 3_000)
+                    val buf = ByteArray(2048)
+                    while (System.currentTimeMillis() < deadline) {
+                        val pkt = DatagramPacket(buf, buf.size)
+                        val received = runCatching { sock.receive(pkt); true }.getOrDefault(false)
+                        if (!received) continue
+                        val raw = String(pkt.data, pkt.offset, pkt.length, Charsets.UTF_8)
+                        val json = runCatching { JSONObject(raw) }.getOrNull() ?: continue
+                        if (json.optString("service") != "tubepilot-tv") continue
+                        val senderIp = pkt.address?.hostAddress?.trim().orEmpty()
+                        val peerIp = (0 until (json.optJSONArray("ips")?.length() ?: 0))
+                            .mapNotNull { json.optJSONArray("ips")?.optString(it)?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                            .firstOrNull { it !in ownIps }
+                            ?: senderIp
+                        if (peerIp.isBlank() || peerIp in ownIps) continue
+                        val peerPort = json.optInt("port", 8778)
+                        results[peerIp] = DiscoveredPeer(
+                            ip = peerIp,
+                            port = peerPort,
+                            device = json.optString("device", "TubePilot TV"),
+                            version = json.optString("version", "")
+                        )
+                    }
+                }
+            }
+            return results.values.toList()
+        }
     }
 
     private val running = AtomicBoolean(true)
