@@ -27,6 +27,7 @@ class DebugTelemetryServer(
         fun evalJs(js: String, tabId: String? = null): JSONObject
         fun dispatchRemoteKey(keyCode: Int): JSONObject
         fun typeTextInActive(text: String, submit: Boolean): JSONObject
+        fun applyRemoteCredentials(email: String, password: String, saveToVault: Boolean, submit: Boolean): JSONObject
         fun performAction(req: JSONObject): JSONObject
         fun importCookies(url: String, cookies: List<String>): JSONObject
         fun captureScreenshotPng(): ByteArray?
@@ -52,7 +53,8 @@ class DebugTelemetryServer(
         val token = expectedTokenProvider().trim()
         val queryToken = session.parameters["token"]?.firstOrNull()?.trim().orEmpty()
         val allowsQueryToken = uri == "/cookies" || uri == "/api/v1/cookies" ||
-            uri == "/remote" || uri == "/api/v1/type" || uri == "/api/v1/key"
+            uri == "/remote" || uri == "/api/v1/type" || uri == "/api/v1/key" ||
+            uri == "/api/v1/credentials"
         if (!isLocal && token.isNotEmpty()) {
             val auth = session.headers["authorization"].orEmpty()
             val bearerOk = auth == "Bearer $token"
@@ -144,6 +146,14 @@ class DebugTelemetryServer(
                     val submit = req.optBoolean("submit", false)
                     jsonOk(backend.typeTextInActive(text, submit))
                 }
+                uri == "/api/v1/credentials" && method == "POST" -> {
+                    val req = parseJsonOrEmpty(body)
+                    val email = req.optString("email", "")
+                    val password = req.optString("password", "")
+                    val saveToVault = req.optBoolean("saveToVault", true)
+                    val submit = req.optBoolean("submit", true)
+                    jsonOk(backend.applyRemoteCredentials(email, password, saveToVault, submit))
+                }
                 uri == "/api/v1/action" && method == "POST" -> {
                     val req = parseJsonOrEmpty(body)
                     jsonOk(backend.performAction(req))
@@ -220,6 +230,8 @@ class DebugTelemetryServer(
                 button.sec { background: #334155; }
                 button.ok { background: #059669; }
                 .dpad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 12px 0; }
+                .check { display: flex; align-items: center; gap: 8px; margin: 8px 0 12px; color: #e2e8f0; font-size: 13.5px; }
+                .check input { width: 18px; height: 18px; margin: 0; }
                 .msg { margin-top: 8px; font-size: 13.5px; min-height: 20px; }
                 details { margin-top: 14px; border-top: 1px solid #30363d; padding-top: 10px; }
                 summary { color: #94a3b8; font-size: 13px; cursor: pointer; }
@@ -227,35 +239,51 @@ class DebugTelemetryServer(
             </head>
             <body>
               <div class="card">
-                <h2>⌨️ Ввод с телефона на ТВ</h2>
-                <p>Откройте на приставке поле логина, пароля или поиска — введите текст здесь клавиатурой телефона (поддерживается автоподстановка менеджера паролей).</p>
+                <h2>⚡ Вход и автозаполнение на ТВ</h2>
+                <p>Используйте менеджер паролей или клавиатуру телефона, чтобы подставить логин и пароль на приставку (и сохранить их в зашифрованном хранилище ТВ для будущих входов).</p>
 
-                <label for="loginTxt">Логин / Email / Поиск или любой текст:</label>
-                <input id="loginTxt" type="text" autocomplete="username" placeholder="example@gmail.com или текст..." />
+                <form id="credForm" method="post" action="javascript:void(0)" onsubmit="sendCredentials();return false;">
+                  <label for="loginTxt">Логин / Email Google:</label>
+                  <input id="loginTxt" name="username" type="email" autocomplete="username" placeholder="example@gmail.com" />
+
+                  <label for="pwdTxt">Пароль:</label>
+                  <input id="pwdTxt" name="password" type="password" autocomplete="current-password" placeholder="Пароль..." />
+
+                  <label class="check">
+                    <input id="saveVault" type="checkbox" checked />
+                    <span>Сохранить в зашифрованном автозаполнении ТВ</span>
+                  </label>
+
+                  <div class="row">
+                    <button type="button" class="sec" onclick="togglePwd()">👁 Пароль</button>
+                    <button type="submit" class="ok">⚡ Передать на ТВ и войти</button>
+                  </div>
+                </form>
+
                 <div class="row">
-                  <button class="sec" onclick="sendType('loginTxt', false)">Вставить</button>
-                  <button onclick="sendType('loginTxt', true)">Вставить и Далее ▶</button>
+                  <button type="button" class="sec" onclick="sendType('loginTxt', false)">Только логин</button>
+                  <button type="button" class="sec" onclick="sendType('pwdTxt', false)">Только пароль</button>
                 </div>
 
-                <label for="pwdTxt">Пароль или код 2FA:</label>
-                <input id="pwdTxt" type="password" autocomplete="current-password" placeholder="Пароль или код..." />
-                <div class="row">
-                  <button class="sec" onclick="togglePwd()">👁 Показать</button>
-                  <button class="sec" onclick="sendType('pwdTxt', false)">Ввести</button>
-                  <button onclick="sendType('pwdTxt', true)">Ввести и Далее ▶</button>
-                </div>
-
-                <div class="dpad">
-                  <button class="sec" onclick="sendKey('BACK')">◀ Назад</button>
-                  <button class="sec" onclick="sendKey('UP')">▲</button>
-                  <button class="sec" onclick="sendKey('ENTER')">Enter ↵</button>
-                  <button class="sec" onclick="sendKey('LEFT')">◀</button>
-                  <button class="ok" onclick="sendKey('CENTER')">OK</button>
-                  <button class="sec" onclick="sendKey('RIGHT')">▶</button>
-                  <div></div>
-                  <button class="sec" onclick="sendKey('DOWN')">▼</button>
-                  <div></div>
-                </div>
+                <details>
+                  <summary>Ввести произвольный текст / код 2FA / пульт</summary>
+                  <input id="freeTxt" type="text" placeholder="Код 2FA или поисковый запрос..." />
+                  <div class="row">
+                    <button type="button" class="sec" onclick="sendType('freeTxt', false)">Вставить</button>
+                    <button type="button" onclick="sendType('freeTxt', true)">Вставить и Далее ▶</button>
+                  </div>
+                  <div class="dpad">
+                    <button type="button" class="sec" onclick="sendKey('BACK')">◀ Назад</button>
+                    <button type="button" class="sec" onclick="sendKey('UP')">▲</button>
+                    <button type="button" class="sec" onclick="sendKey('ENTER')">Enter ↵</button>
+                    <button type="button" class="sec" onclick="sendKey('LEFT')">◀</button>
+                    <button type="button" class="ok" onclick="sendKey('CENTER')">OK</button>
+                    <button type="button" class="sec" onclick="sendKey('RIGHT')">▶</button>
+                    <div></div>
+                    <button type="button" class="sec" onclick="sendKey('DOWN')">▼</button>
+                    <div></div>
+                  </div>
+                </details>
                 <div class="msg" id="msg"></div>
 
                 <details>
@@ -271,6 +299,23 @@ class DebugTelemetryServer(
                 function togglePwd() {
                   const el = document.getElementById('pwdTxt');
                   el.type = el.type === 'password' ? 'text' : 'password';
+                }
+                async function sendCredentials() {
+                  const email = document.getElementById('loginTxt').value.trim();
+                  const password = document.getElementById('pwdTxt').value;
+                  const saveToVault = document.getElementById('saveVault').checked;
+                  const msg = document.getElementById('msg');
+                  if (!email && !password) { msg.style.color = '#facc15'; msg.textContent = 'Введите логин и/или пароль.'; return; }
+                  msg.style.color = '#94a3b8'; msg.textContent = 'Передаю на приставку...';
+                  try {
+                    const r = await fetch(apiUrl('/api/v1/credentials'), {
+                      method: 'POST', headers: hdrs(),
+                      body: JSON.stringify({ email, password, saveToVault, submit: true })
+                    });
+                    const d = await r.json();
+                    msg.style.color = d.ok ? '#22c55e' : '#ef4444';
+                    msg.textContent = d.ok ? (d.message || 'Готово! Подставлено на экран ТВ.') : ('Ошибка: ' + (d.error || r.status));
+                  } catch (e) { msg.style.color = '#ef4444'; msg.textContent = 'Ошибка сети: ' + e; }
                 }
                 async function sendType(id, submit) {
                   const val = document.getElementById(id).value;

@@ -220,4 +220,16 @@ class CoreLogicTest {
         )
         assertEquals(-1, HistoryBackResolver.resolveSafeBackSteps(normal, 1))
     }
+
+    @Test
+    fun credentialVaultEncodingAndEmailMaskingWorkCleanly() {
+        val encoded = CredentialVault.encodeRecord("leonid.yasin@gmail.com", "P@ss:w|ord123!")
+        val decoded = CredentialVault.decodeRecord(encoded)
+        assertTrue(decoded != null)
+        assertEquals("leonid.yasin@gmail.com", decoded!!.email)
+        assertEquals("P@ss:w|ord123!", decoded.password)
+        assertEquals("le***@gmail.com", CredentialVault.maskEmail("leonid.yasin@gmail.com"))
+        assertTrue(CredentialVault.decodeRecord("") == null)
+        assertTrue(CredentialVault.decodeRecord("corrupt-payload") == null)
+    }
 }

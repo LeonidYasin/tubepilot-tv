@@ -145,6 +145,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var webAiPool: WebAiPoolManager
     private lateinit var browserTabs: BrowserTabManager
     private lateinit var summaryCache: SummaryCacheStore
+    private lateinit var credentialVault: CredentialVault
+    private var lastAutoFilledLoginStage: String = ""
 
     private val directApiClient = DirectApiClient()
     private val tunXboxClient = TunXboxClient()
@@ -206,6 +208,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         prefs = AppPrefs(this)
         summaryCache = SummaryCacheStore(this)
+        credentialVault = CredentialVault(this)
         TelemetryLogBuffer.record("APP", "TubePilot TV v${BuildConfig.VERSION_NAME} started (isTv=${isTvDevice()})")
         bindViews()
         setupWindowInsets()
@@ -432,6 +435,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             val cur = youtubeWebView.url.orEmpty()
             if (cur.contains("youtube.com/tv")) {
                 extractTvActivationCode()
+            } else if (credentialVault.hasCredentials()) {
+                showVaultAutofillQuickMenu()
             } else {
                 showRemotePhoneInputModal()
             }
@@ -945,6 +950,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             builtInZoomControls = true
             displayZoomControls = false
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            youtubeWebView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
+        }
         applyYouTubeWebSettingsUa()
         CookieManager.getInstance().apply {
             setAcceptCookie(true)
@@ -970,8 +978,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 view?.evaluateJavascript(navJs, null)
                 view?.evaluateJavascript(extractorJs, null)
                 schedulePrefetchIfVideo(current)
-                if (current.contains("accounts.google.com")) {
+                if (current.contains("accounts.google.com") || current.contains("/signin")) {
                     checkGoogleLoginBlock(view, current)
+                    if (!current.contains("/signin/rejected") && credentialVault.hasCredentials()) {
+                        mainHandler.postDelayed({ tryAutoFillGoogleSignIn(current, forceSubmit = false) }, 350L)
+                    }
+                } else {
+                    googleBlockDialogShownForUrl = ""
+                    lastAutoFilledLoginStage = ""
                 }
             }
 
@@ -980,8 +994,16 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 val current = url.orEmpty()
                 updateTvModeBarForUrl(current)
                 schedulePrefetchIfVideo(current)
-                if (current.contains("accounts.google.com")) {
-                    mainHandler.postDelayed({ checkGoogleLoginBlock(view, current) }, 350L)
+                if (current.contains("accounts.google.com") || current.contains("/signin")) {
+                    mainHandler.postDelayed({
+                        checkGoogleLoginBlock(view, current)
+                        if (!current.contains("/signin/rejected") && credentialVault.hasCredentials()) {
+                            tryAutoFillGoogleSignIn(current, forceSubmit = false)
+                        }
+                    }, 350L)
+                } else {
+                    googleBlockDialogShownForUrl = ""
+                    lastAutoFilledLoginStage = ""
                 }
             }
 
@@ -1061,8 +1083,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             tbExitTvMode.text = "📺 ТВ"
             tbExitTvMode.contentDescription = "Открыть ТВ-режим (youtube.com/tv)"
             if (HistoryBackResolver.isTransientAuthUrl(url)) {
-                tbTvCode.text = "⌨️ С телефона"
-                tbTvCode.contentDescription = "Ввод логина/пароля с телефона по QR"
+                tbTvCode.text = if (credentialVault.hasCredentials()) "⚡ Автозаполнение" else "⌨️ С телефона"
+                tbTvCode.contentDescription = "Автозаполнение / ввод логина с телефона по QR"
                 tbTvCode.visibility = View.VISIBLE
             } else {
                 tbTvCode.visibility = View.GONE
@@ -1376,21 +1398,24 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             title = "Вход в YouTube аккаунт",
             subtitle = "Выберите удобный способ входа без набора длинных паролей с пульта:",
             options = listOf(
-                "1. ⌨️ Ввод логина и пароля с телефона по QR (Wi-Fi клавиатура)" to {
+                "1. ⚡ Автозаполнение (сохранённый вход / настройка)" to {
+                    showVaultCredentialsDialog()
+                },
+                "2. ⌨️ Передать логин и пароль с телефона по QR" to {
                     showRemotePhoneInputModal()
                 },
-                "2. 📲 Передать вход с телефона (если уже вошли в TubePilot на телефоне)" to {
+                "3. 📲 Передать вход с телефона (если уже вошли в TubePilot на телефоне)" to {
                     showSendSessionToTvDialog()
                 },
-                "3. 📺 Войти в ТВ-режим по QR (youtube.com/tv → yt.be/activate)" to {
+                "4. 📺 Войти в ТВ-режим по QR (youtube.com/tv → yt.be/activate)" to {
                     closeTvModal()
                     openTvMode()
                     closeTvMenu()
                 },
-                "4. 💻 Импорт cookies по QR / вручную (Cookie-Editor JSON)" to {
+                "5. 💻 Импорт cookies по QR / вручную (Cookie-Editor JSON)" to {
                     showQrCookieLoginModal()
                 },
-                "5. 🔑 Открыть страницу входа Google прямо здесь" to {
+                "6. 🔑 Открыть страницу входа Google прямо здесь" to {
                     closeTvModal()
                     closeTvMenu()
                     webAiPool.hideAllTabsToBackground()
@@ -1404,6 +1429,221 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 }
             )
         )
+    }
+
+    private fun showVaultAutofillQuickMenu() {
+        val masked = CredentialVault.maskEmail(credentialVault.load()?.email.orEmpty())
+        showTvChoiceModal(
+            title = "⚡ Автозаполнение Google",
+            subtitle = if (masked.isNotBlank()) "Сохранён аккаунт: $masked (зашифровано в Android Keystore)" else "Локальное автозаполнение",
+            options = listOf(
+                "⚡ Подставить данные в форму сейчас и нажать «Далее»" to {
+                    closeTvModal()
+                    tryAutoFillGoogleSignIn(youtubeWebView.url.orEmpty(), forceSubmit = true)
+                },
+                "⌨️ Передать другой логин/пароль по QR с телефона" to {
+                    showRemotePhoneInputModal()
+                },
+                "✏️ Изменить или очистить сохранённый вход" to {
+                    showVaultCredentialsDialog()
+                }
+            )
+        )
+    }
+
+    private fun showVaultCredentialsDialog() {
+        val existing = credentialVault.load()
+        val dp = resources.displayMetrics.density
+        val info = TextView(this).apply {
+            text = if (existing != null) {
+                "Активен зашифрованный вход для ${CredentialVault.maskEmail(existing.email)} (Android Keystore AES-256-GCM).\nНа экране входа Google данные подставятся автоматически."
+            } else {
+                "Сохраните логин/пароль локально в зашифрованном виде (Android Keystore), или передайте их напрямую с менеджера паролей смартфона через QR."
+            }
+            textSize = 13f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tv_text_secondary))
+            setPadding(0, 0, 0, (10 * dp).toInt())
+        }
+        val etEmail = EditText(this).apply {
+            id = View.generateViewId()
+            setText(existing?.email.orEmpty())
+            hint = "Email или телефон Google"
+            setSingleLine(true)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+            textSize = 14f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tv_text_primary))
+            setHintTextColor(0xFF64748B.toInt())
+            setBackgroundResource(R.drawable.tv_input_bg)
+            setPadding((14 * dp).toInt(), (11 * dp).toInt(), (14 * dp).toInt(), (11 * dp).toInt())
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (8 * dp).toInt() }
+        }
+        val etPass = EditText(this).apply {
+            id = View.generateViewId()
+            setText("")
+            hint = if (existing?.password?.isNotEmpty() == true) "Пароль сохранён (введите новый для замены)" else "Пароль Google"
+            setSingleLine(true)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            textSize = 14f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tv_text_primary))
+            setHintTextColor(0xFF64748B.toInt())
+            setBackgroundResource(R.drawable.tv_input_bg)
+            setPadding((14 * dp).toInt(), (11 * dp).toInt(), (14 * dp).toInt(), (11 * dp).toInt())
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (8 * dp).toInt() }
+        }
+        val btnSave = createModalButton("💾 Сохранить") {
+            val em = etEmail.text.toString().trim()
+            val pw = etPass.text.toString()
+            if (credentialVault.save(em, pw)) {
+                lastAutoFilledLoginStage = ""
+                TelemetryLogBuffer.record("AUTH", "Vault saved encrypted credentials")
+                updateTvModeBarForUrl(youtubeWebView.url.orEmpty())
+                closeTvModal()
+                if (HistoryBackResolver.isTransientAuthUrl(youtubeWebView.url.orEmpty())) {
+                    tryAutoFillGoogleSignIn(youtubeWebView.url.orEmpty(), forceSubmit = false)
+                }
+                toast("Зашифрованный вход сохранён")
+            } else {
+                toast("Введите логин и пароль")
+            }
+        }
+        val btnQr = createModalButton("📱 С телефона по QR") { showRemotePhoneInputModal() }
+        val btnClear = createModalButton("🗑 Удалить") {
+            credentialVault.clear()
+            lastAutoFilledLoginStage = ""
+            updateTvModeBarForUrl(youtubeWebView.url.orEmpty())
+            closeTvModal()
+            toast("Сохранённый вход удалён")
+        }
+        val btnCancel = createModalButton("Отмена") { closeTvModal() }
+        val footer = if (existing != null) listOf(btnSave, btnQr, btnClear, btnCancel) else listOf(btnSave, btnQr, btnCancel)
+        openTvModal(
+            title = "⚡ Локальное автозаполнение Google",
+            bodyViews = listOf(info, etEmail, etPass),
+            focusChain = listOf(etEmail, etPass),
+            footerButtons = footer,
+            initialFocus = etEmail
+        )
+    }
+
+    private fun tryAutoFillGoogleSignIn(
+        currentUrl: String,
+        forceSubmit: Boolean,
+        overrideCreds: CredentialVault.SavedCredentials? = null,
+        onDone: ((Boolean, String) -> Unit)? = null
+    ) {
+        val creds = overrideCreds ?: credentialVault.load()
+        if (creds == null) {
+            onDone?.invoke(false, "Нет сохранённого логина и пароля")
+            return
+        }
+        val quotedEmail = JSONObject.quote(creds.email)
+        val quotedPass = JSONObject.quote(creds.password)
+        val submitJs = if (forceSubmit) "true" else "false"
+        val stageUrlKey = currentUrl.substringBefore('?')
+        val skipDup = if (forceSubmit || overrideCreds != null) "false" else "true"
+        val lastStageJs = JSONObject.quote(lastAutoFilledLoginStage)
+
+        val js = """
+            (function(){
+              var email = $quotedEmail;
+              var pass = $quotedPass;
+              var doSubmit = $submitJs;
+              var skipDup = $skipDup;
+              var lastStage = $lastStageJs;
+              var isVis = function(el){
+                if (!el || el.disabled) return false;
+                var t = (el.type || '').toLowerCase();
+                if (t === 'hidden' || el.name === 'hiddenPassword') return false;
+                var st = window.getComputedStyle(el);
+                if (st.display === 'none' || st.visibility === 'hidden') return false;
+                var r = el.getBoundingClientRect();
+                return r.width > 10 && r.height > 10;
+              };
+              var allInputs = Array.from(document.querySelectorAll('input')).filter(isVis);
+              var pwdEl = allInputs.find(function(i){ return (i.type||'').toLowerCase() === 'password'; });
+              var emailEl = allInputs.find(function(i){
+                var ac = (i.getAttribute('autocomplete')||'').toLowerCase();
+                return i.id === 'identifierId' || i.name === 'identifier' || (i.type||'').toLowerCase() === 'email' || ac.indexOf('username') !== -1;
+              }) || allInputs[0];
+
+              var target = null;
+              var valueToSet = '';
+              var stage = '';
+              if (pwdEl && pass) {
+                target = pwdEl;
+                valueToSet = pass;
+                stage = 'pwd:' + ${JSONObject.quote(stageUrlKey)};
+              } else if (emailEl && email) {
+                target = emailEl;
+                valueToSet = email;
+                stage = 'email:' + ${JSONObject.quote(stageUrlKey)};
+              }
+              if (!target) return JSON.stringify({ok:false, stage:'', message:'Подходящее поле (логин/пароль) не найдено'});
+              if (skipDup && lastStage === stage && target.value === valueToSet) {
+                return JSON.stringify({ok:false, skipped:true, stage:stage, message:'Уже заполнено'});
+              }
+              try { target.focus(); } catch(_) {}
+              try {
+                var desc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+                if (desc && desc.set) desc.set.call(target, valueToSet);
+                else target.value = valueToSet;
+              } catch(_) { target.value = valueToSet; }
+              ['input','change'].forEach(function(ev){
+                try { target.dispatchEvent(new Event(ev, {bubbles:true, cancelable:true})); } catch(_) {}
+              });
+              try { target.dispatchEvent(new KeyboardEvent('keyup', {key:'Unidentified', bubbles:true})); } catch(_) {}
+
+              if (doSubmit) {
+                setTimeout(function(){
+                  var btns = Array.from(document.querySelectorAll("#identifierNext button, #passwordNext button, button[type='submit'], button, [role='button']"))
+                    .filter(function(b){ return b.offsetWidth > 0 && b.offsetHeight > 0; });
+                  var nextBtn = btns.find(function(b){
+                    if (b.closest && b.closest('#identifierNext, #passwordNext')) return true;
+                    var t = (b.innerText || b.getAttribute('aria-label') || '').trim();
+                    return /^(Далее|Next|Войти|Sign in)$/i.test(t);
+                  }) || btns.find(function(b){ return (b.type||'').toLowerCase() === 'submit'; });
+                  if (nextBtn) {
+                    nextBtn.click();
+                  } else {
+                    ['keydown','keyup'].forEach(function(ev){
+                      target.dispatchEvent(new KeyboardEvent(ev, {key:'Enter', code:'Enter', keyCode:13, which:13, bubbles:true, cancelable:true}));
+                    });
+                  }
+                }, 140);
+              }
+              return JSON.stringify({ok:true, stage:stage, field:(stage.indexOf('pwd')===0?'password':'email')});
+            })()
+        """.trimIndent()
+
+        youtubeWebView.evaluateJavascript(js) { raw ->
+            val unwrapped = runCatching {
+                if (raw != null && raw.startsWith("\"")) JSONObject("{\"v\":$raw}").getString("v") else raw.orEmpty()
+            }.getOrDefault("")
+            val obj = runCatching { JSONObject(unwrapped) }.getOrNull()
+            val ok = obj?.optBoolean("ok", false) == true
+            val stage = obj?.optString("stage", "").orEmpty()
+            val field = obj?.optString("field", "").orEmpty()
+            if (ok && stage.isNotEmpty()) {
+                lastAutoFilledLoginStage = stage
+                TelemetryLogBuffer.record("AUTH", "Vault autofill applied ($field)")
+                if (!forceSubmit && overrideCreds == null) {
+                    val label = if (field == "password") "пароль подставлен" else "логин подставлен"
+                    toast("⚡ Автозаполнение: $label — нажмите «Далее»")
+                }
+            }
+            val msg = if (ok) {
+                if (field == "password") "Пароль подставлен на ТВ" else "Логин подставлен на ТВ"
+            } else {
+                obj?.optString("message", "Не удалось заполнить поле").orEmpty()
+            }
+            onDone?.invoke(ok, msg)
+        }
     }
 
     private fun showRemotePhoneInputModal() {
@@ -4038,13 +4278,19 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                       var txt = $quotedText;
                       var submit = $submitFlag;
                       var isEditable = function(e){
-                        if (!e) return false;
+                        if (!e || e.disabled) return false;
                         var t = (e.tagName || '').toLowerCase();
+                        var it = (e.type || '').toLowerCase();
+                        if (it === 'hidden' || e.name === 'hiddenPassword') return false;
+                        var st = window.getComputedStyle(e);
+                        if (st.display === 'none' || st.visibility === 'hidden') return false;
+                        var r = e.getBoundingClientRect();
+                        if (r.width < 10 || r.height < 10) return false;
                         return t === 'input' || t === 'textarea' || e.isContentEditable;
                       };
                       var el = isEditable(document.activeElement) ? document.activeElement : null;
                       if (!el) {
-                        el = document.querySelector("input[type='password']:not([disabled]), input[type='email']:not([disabled]), input[name='identifier']:not([disabled]), input[autocomplete='username']:not([disabled]), input[autocomplete='current-password']:not([disabled]), input:not([type='hidden']):not([disabled]), textarea:not([disabled]), [contenteditable='true']");
+                        el = Array.from(document.querySelectorAll("input, textarea, [contenteditable='true']")).find(isEditable);
                       }
                       if (!el) return JSON.stringify({ok:false, error:'Активное поле ввода не найдено'});
                       try { el.focus(); } catch(_) {}
@@ -4063,7 +4309,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                       try { el.dispatchEvent(new KeyboardEvent('keyup', {key:'Unidentified', bubbles:true})); } catch(_) {}
                       if (submit) {
                         setTimeout(function(){
-                          var nextBtn = document.querySelector("#identifierNext button, #passwordNext button, button[type='submit'], button[jsname='LgbsSe']");
+                          var btns = Array.from(document.querySelectorAll("#identifierNext button, #passwordNext button, button[type='submit'], button, [role='button']"))
+                            .filter(function(b){ return b.offsetWidth > 0 && b.offsetHeight > 0; });
+                          var nextBtn = btns.find(function(b){
+                            if (b.closest && b.closest('#identifierNext, #passwordNext')) return true;
+                            var t = (b.innerText || b.getAttribute('aria-label') || '').trim();
+                            return /^(Далее|Next|Войти|Sign in)$/i.test(t);
+                          }) || btns.find(function(b){ return (b.type||'').toLowerCase() === 'submit'; });
                           if (nextBtn) {
                             nextBtn.click();
                           } else {
@@ -4085,6 +4337,64 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     val parsed = runCatching { JSONObject(unwrapped) }.getOrNull()
                         ?: JSONObject().put("ok", false).put("error", "Eval failed")
                     done.complete(parsed)
+                }
+            }
+            return runCatching { runBlocking { withTimeout(5_000L) { done.await() } } }
+                .getOrDefault(JSONObject().put("ok", false).put("error", "Timeout"))
+        }
+
+        override fun applyRemoteCredentials(
+            email: String,
+            password: String,
+            saveToVault: Boolean,
+            submit: Boolean
+        ): JSONObject {
+            val done = CompletableDeferred<JSONObject>()
+            mainHandler.post {
+                val cleanEmail = email.trim()
+                if (cleanEmail.isBlank() && password.isBlank()) {
+                    done.complete(JSONObject().put("ok", false).put("error", "Empty credentials"))
+                    return@post
+                }
+                if (saveToVault) {
+                    credentialVault.save(cleanEmail, password)
+                    lastAutoFilledLoginStage = ""
+                    TelemetryLogBuffer.record("AUTH", "Vault saved encrypted credentials via /remote")
+                }
+                closeTvModal()
+                closeTvMenu()
+                webAiPool.hideAllTabsToBackground()
+                browserTabs.hideAllTabs()
+                youtubeWebView.visibility = View.VISIBLE
+                youtubeWebView.requestFocus()
+                val curUrl = youtubeWebView.url.orEmpty()
+                updateTvModeBarForUrl(curUrl)
+
+                val existing = credentialVault.load()
+                val creds = CredentialVault.SavedCredentials(
+                    email = cleanEmail.ifBlank { existing?.email.orEmpty() },
+                    password = password.ifEmpty { existing?.password.orEmpty() }
+                )
+                tryAutoFillGoogleSignIn(
+                    currentUrl = curUrl,
+                    forceSubmit = submit,
+                    overrideCreds = creds
+                ) { ok, msg ->
+                    val statusMsg = if (ok) {
+                        if (saveToVault) "$msg и сохранено на приставке." else msg
+                    } else if (saveToVault) {
+                        "Сохранено в автозаполнение на ТВ. Откройте экран входа Google."
+                    } else {
+                        msg
+                    }
+                    toast(statusMsg)
+                    done.complete(
+                        JSONObject()
+                            .put("ok", ok || saveToVault)
+                            .put("filled", ok)
+                            .put("saved", saveToVault)
+                            .put("message", statusMsg)
+                    )
                 }
             }
             return runCatching { runBlocking { withTimeout(5_000L) { done.await() } } }
