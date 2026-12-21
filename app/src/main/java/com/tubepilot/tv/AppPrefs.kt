@@ -38,6 +38,42 @@ enum class UaProfile(val id: String, val label: String) {
     }
 }
 
+enum class ThemeMode(val id: String, val label: String) {
+    DARK("dark", "Тёмная (ночная)"),
+    LIGHT("light", "Светлая"),
+    AUTO("auto", "Системная");
+
+    fun next(): ThemeMode {
+        val all = values()
+        return all[(ordinal + 1) % all.size]
+    }
+
+    companion object {
+        fun fromId(id: String?): ThemeMode = values().firstOrNull { it.id == id } ?: DARK
+    }
+}
+
+object ThemeCookieHelper {
+    fun extractPrefCookieValue(rawCookies: String?): String {
+        if (rawCookies.isNullOrBlank()) return ""
+        return rawCookies.split(";")
+            .map { it.trim() }
+            .firstOrNull { it.startsWith("PREF=") }
+            ?.removePrefix("PREF=")
+            .orEmpty()
+    }
+
+    fun updateYouTubePrefValue(existingPrefValue: String?, dark: Boolean): String {
+        val parts = existingPrefValue.orEmpty()
+            .split("&")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("f6=") }
+            .toMutableList()
+        parts += if (dark) "f6=400" else "f6=80000"
+        return parts.joinToString("&")
+    }
+}
+
 /**
  * Persistent preferences for TubePilot TV remote navigation, WebAI pool, bookmarks, and TunXBox.
  */
@@ -60,6 +96,10 @@ class AppPrefs(context: Context) {
     var uaProfile: UaProfile
         get() = UaProfile.fromId(prefs.getString("ua_profile", UaProfile.AUTO.id))
         set(value) = prefs.edit().putString("ua_profile", value.id).apply()
+
+    var themeMode: ThemeMode
+        get() = ThemeMode.fromId(prefs.getString("theme_mode", ThemeMode.DARK.id))
+        set(value) = prefs.edit().putString("theme_mode", value.id).apply()
 
     var showTopToolbar: Boolean
         get() = prefs.getBoolean("show_top_toolbar", true)

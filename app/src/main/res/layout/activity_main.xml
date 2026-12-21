@@ -686,6 +686,40 @@
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:layout_marginBottom="8dp"
+                    android:orientation="horizontal">
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/btnToggleTheme"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="8dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/tv_button_bg"
+                        android:focusable="true"
+                        android:padding="11dp"
+                        android:text="🌙 Тема: Тёмная"
+                        android:textAllCaps="false"
+                        android:textColor="@color/tv_text_primary"
+                        android:textSize="13sp" />
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/btnClearCache"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:background="@drawable/tv_button_bg"
+                        android:focusable="true"
+                        android:padding="11dp"
+                        android:text="🧹 Очистить кэш"
+                        android:textAllCaps="false"
+                        android:textColor="@color/tv_text_primary"
+                        android:textSize="13sp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
                     android:orientation="horizontal">
 
                     <androidx.appcompat.widget.AppCompatButton

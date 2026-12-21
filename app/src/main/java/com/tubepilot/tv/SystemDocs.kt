@@ -3,7 +3,11 @@ package com.tubepilot.tv
 import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
+import android.os.Process
+import android.os.StatFs
 import android.webkit.WebView
+import java.io.File
+import java.util.Locale
 
 /**
  * Provides live About diagnostics, bundled README, and remote-control Help guide
@@ -23,6 +27,16 @@ object SystemDocs {
         am?.getMemoryInfo(memInfo)
         val totalMb = memInfo.totalMem / (1024L * 1024L)
         val availMb = memInfo.availMem / (1024L * 1024L)
+        val thresholdMb = memInfo.threshold / (1024L * 1024L)
+        val pssMb = runCatching {
+            (am?.getProcessMemoryInfo(intArrayOf(Process.myPid()))?.firstOrNull()?.totalPss ?: 0) / 1024
+        }.getOrDefault(0)
+        val stat = runCatching { StatFs(context.filesDir.absolutePath) }.getOrNull()
+        val diskFreeMb = (stat?.availableBytes ?: 0L) / (1024L * 1024L)
+        val diskTotalMb = (stat?.totalBytes ?: 0L) / (1024L * 1024L)
+        val cacheBytes = dirSizeBytes(context.cacheDir) + dirSizeBytes(context.codeCacheDir) +
+            dirSizeBytes(File(context.applicationInfo.dataDir, "app_webview/Default/Cache"))
+        val cacheMbStr = String.format(Locale.US, "%.1f", cacheBytes / (1024.0 * 1024.0))
         val lanIps = if (prefs.debugAllowLan) LanDiscoveryBeacon.findPhysicalLanIps() else emptyList()
         val lanEndpoint = when {
             !prefs.debugAllowLan -> "127.0.0.1:${prefs.debugServerPort} (только localhost)"
@@ -56,8 +70,10 @@ object SystemDocs {
             appendLine("Локальная диагностика устройства:")
             appendLine("• Android SDK: ${Build.VERSION.SDK_INT} (${Build.VERSION.RELEASE})")
             appendLine("• ABI: ${Build.SUPPORTED_ABIS.joinToString(", ")}")
-            appendLine("• ОЗУ: доступно $availMb МБ из $totalMb МБ")
-            appendLine("• WebView: $webViewPkg")
+            appendLine("• ОЗУ: доступно $availMb МБ из $totalMb МБ (lowMem=${if (memInfo.lowMemory) "ДА" else "нет"}, порог ${thresholdMb} МБ)")
+            appendLine("• Память TubePilot+WebView (PSS): $pssMb МБ")
+            appendLine("• Внутренняя память (диск): свободно $diskFreeMb МБ из $diskTotalMb МБ (кэш приложения/WebView: $cacheMbStr МБ)")
+            appendLine("• Движок рендера: $webViewPkg | Режим YouTube: ${prefs.uaProfile.label} | Тема: ${prefs.themeMode.label}")
             appendLine("• $webAiPoolSummary")
             val (hasEmail, hasPassword) = CredentialVault(context).statusFlags()
             appendLine("• Хранилище входа (Android Keystore): логин=${if (hasEmail) "есть" else "нет"}, пароль=${if (hasPassword) "есть" else "ПУСТО"}")
@@ -76,6 +92,14 @@ object SystemDocs {
                 }
             }
         }
+    }
+
+    private fun dirSizeBytes(dir: File?): Long {
+        if (dir == null || !dir.exists()) return 0L
+        if (dir.isFile) return dir.length()
+        var total = 0L
+        dir.listFiles()?.forEach { child -> total += dirSizeBytes(child) }
+        return total
     }
 
     val readmeText: String = """

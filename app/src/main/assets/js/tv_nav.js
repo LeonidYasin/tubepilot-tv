@@ -40,14 +40,13 @@
   }
 
   function isTvWatchOsdHidden() {
-    if (location.href.indexOf("youtube.com/tv#/watch") === -1) return false;
+    if (location.hash.indexOf("/watch") === -1) return false;
     const wd = document.querySelector("ytlr-watch-default");
     if (!wd) return false;
     if (wd.classList.contains("w5tnte")) return true;
     const hasVisibleCtrl = Array.from(wd.querySelectorAll("yt-button-container, ytlr-progress-bar")).some((el) => {
-      const st = window.getComputedStyle(el);
       const r = el.getBoundingClientRect();
-      return r.width > 8 && r.height > 8 && st.visibility !== "hidden" && st.display !== "none" && parseFloat(st.opacity || "1") >= 0.05;
+      return r.width > 8 && r.height > 8 && (typeof el.checkVisibility !== "function" || el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }));
     });
     return !hasVisibleCtrl;
   }
@@ -196,8 +195,8 @@
       const r = el.getBoundingClientRect();
       // Reject zero-sized, offscreen-left/top skip links, fullscreen backdrops, and far off-screen elements
       if (r.width < 12 || r.height < 12) continue;
-      if (r.top < -vh * 0.8 || r.top > vh * 1.8) continue;
-      if (r.left < -40 || r.left > vw * 1.4) continue;
+      if (r.top < -vh * 0.45 || r.top > vh * 1.45) continue;
+      if (r.left < -40 || r.left > vw * 1.25) continue;
       if (r.width > vw * 0.96 && r.height > vh * 0.92 && el.tagName !== "VIDEO") continue;
 
       if (!isElementVisibleFast(el, ariaCache, styleCache)) continue;
@@ -798,7 +797,7 @@
   }, 300);
 
   window.__tubePilotNav = {
-    version: 10,
+    version: 11,
     move,
     activate,
     focusCurrentOrPickDown,

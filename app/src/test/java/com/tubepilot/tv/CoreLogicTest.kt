@@ -232,4 +232,19 @@ class CoreLogicTest {
         assertTrue(CredentialVault.decodeRecord("") == null)
         assertTrue(CredentialVault.decodeRecord("corrupt-payload") == null)
     }
+
+    @Test
+    fun themeCookieHelperTogglesDarkAndLightKeepingOtherParams() {
+        val updatedDark = ThemeCookieHelper.updateYouTubePrefValue("f4=4000000&tz=Europe.Moscow", dark = true)
+        assertTrue(updatedDark.contains("f4=4000000"))
+        assertTrue(updatedDark.contains("tz=Europe.Moscow"))
+        assertTrue(updatedDark.contains("f6=400"))
+
+        val updatedLight = ThemeCookieHelper.updateYouTubePrefValue(updatedDark, dark = false)
+        assertTrue(updatedLight.contains("f6=80000"))
+        assertFalse(updatedLight.contains("f6=400"))
+
+        val extracted = ThemeCookieHelper.extractPrefCookieValue("SID=abc; PREF=$updatedDark; HSID=xyz")
+        assertEquals(updatedDark, extracted)
+    }
 }

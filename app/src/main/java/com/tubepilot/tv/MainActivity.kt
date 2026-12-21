@@ -2,6 +2,7 @@ package com.tubepilot.tv
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.ActivityManager
 import android.app.UiModeManager
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -17,6 +18,8 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
+import android.os.StatFs
 import android.os.SystemClock
 import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
@@ -53,6 +56,8 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AppCompatDelegate
+import java.io.File
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
@@ -111,6 +116,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var btnCycleNavMode: Button
     private lateinit var btnToggleToolbar: Button
     private lateinit var btnToggleUa: Button
+    private lateinit var btnToggleTheme: Button
     private lateinit var btnSelectAiProvider: Button
     private lateinit var tbSummarize: Button
     private lateinit var tbAiTab: Button
@@ -211,13 +217,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        prefs = AppPrefs(this)
+        applyNightModeOnly()
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
-        prefs = AppPrefs(this)
         summaryCache = SummaryCacheStore(this)
         credentialVault = CredentialVault(this)
-        TelemetryLogBuffer.record("APP", "TubePilot TV v${BuildConfig.VERSION_NAME} started (isTv=${isTvDevice()})")
+        TelemetryLogBuffer.record("APP", "TubePilot TV v${BuildConfig.VERSION_NAME} started (isTv=${isTvDevice()}, theme=${prefs.themeMode.id})")
         bindViews()
         setupWindowInsets()
         requestNotificationPermissionIfNeeded()
@@ -436,6 +443,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         btnCycleNavMode = findViewById(R.id.btnCycleNavMode)
         btnToggleToolbar = findViewById(R.id.btnToggleToolbar)
         btnToggleUa = findViewById(R.id.btnToggleUa)
+        btnToggleTheme = findViewById(R.id.btnToggleTheme)
         btnSelectAiProvider = findViewById(R.id.btnSelectAiProvider)
         tbSummarize = findViewById(R.id.tbSummarize)
         tbAiTab = findViewById(R.id.tbAiTab)
@@ -602,6 +610,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         findViewById<Button>(R.id.btnTunXboxReload).setOnClickListener { reloadTunXboxVpn() }
 
         findViewById<Button>(R.id.btnSettings).setOnClickListener { showSettingsDialog() }
+        btnToggleTheme.setOnClickListener {
+            prefs.themeMode = prefs.themeMode.next()
+            applyThemePreference(reloadYouTube = true)
+            updateMenuLabels()
+            toast("Тема: ${prefs.themeMode.label}")
+        }
+        findViewById<Button>(R.id.btnClearCache).setOnClickListener { clearAppAndWebCache() }
         findViewById<Button>(R.id.btnAbout).setOnClickListener {
             openReader(
                 title = "О программе — TubePilot TV",
@@ -1032,10 +1047,15 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun setupYouTubeWebView() {
+        youtubeWebView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
         youtubeWebView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
             databaseEnabled = true
+            cacheMode = WebSettings.LOAD_DEFAULT
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                offscreenPreRaster = true
+            }
             mediaPlaybackRequiresUserGesture = false
             textZoom = 100
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
@@ -1045,12 +1065,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             youtubeWebView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
+            youtubeWebView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
         }
         applyYouTubeWebSettingsUa()
         CookieManager.getInstance().apply {
             setAcceptCookie(true)
             setAcceptThirdPartyCookies(youtubeWebView, true)
         }
+        syncYouTubeThemeCookie()
         youtubeWebView.addJavascriptInterface(YouTubeJsBridge(), "TubePilotNative")
 
         youtubeWebView.webViewClient = object : WebViewClient() {
@@ -1438,6 +1460,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         btnCycleNavMode.text = "🎮 Пульт: ${prefs.navMode.label}"
         btnToggleToolbar.text = if (prefs.showTopToolbar) "🧭 Панель сверху: Вкл" else "🧭 Панель сверху: Скрыта"
         btnToggleUa.text = "🖥 Вид: ${prefs.uaProfile.label}"
+        btnToggleTheme.text = when (prefs.themeMode) {
+            ThemeMode.DARK -> "🌙 Тема: Тёмная"
+            ThemeMode.LIGHT -> "☀️ Тема: Светлая"
+            ThemeMode.AUTO -> "🌗 Тема: Системная"
+        }
         val provider = WebAiProviderRegistry.getById(prefs.selectedProviderId, prefs.customWebAiUrl)
         btnSelectAiProvider.text = "🤖 ИИ / Открыть вкладку: ${provider.name}"
         val showReturnYt = !isMainYouTubeVisible() || youtubeWebView.url.orEmpty().contains("youtube.com/tv")
@@ -4298,6 +4325,68 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         TelemetryKeepAliveService.start(this, prefs, TelemetryBackend())
     }
 
+    private fun applyNightModeOnly() {
+        val target = when (prefs.themeMode) {
+            ThemeMode.DARK -> AppCompatDelegate.MODE_NIGHT_YES
+            ThemeMode.LIGHT -> AppCompatDelegate.MODE_NIGHT_NO
+            ThemeMode.AUTO -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+        }
+        if (AppCompatDelegate.getDefaultNightMode() != target) {
+            AppCompatDelegate.setDefaultNightMode(target)
+        }
+    }
+
+    private fun isEffectiveDarkTheme(): Boolean = when (prefs.themeMode) {
+        ThemeMode.DARK -> true
+        ThemeMode.LIGHT -> false
+        ThemeMode.AUTO -> (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+    }
+
+    private fun syncYouTubeThemeCookie() {
+        val cm = CookieManager.getInstance()
+        val existingPref = ThemeCookieHelper.extractPrefCookieValue(cm.getCookie("https://www.youtube.com"))
+        val updatedPref = ThemeCookieHelper.updateYouTubePrefValue(existingPref, dark = isEffectiveDarkTheme())
+        cm.setCookie("https://www.youtube.com", "PREF=$updatedPref; Domain=.youtube.com; Path=/; Secure")
+        cm.flush()
+    }
+
+    private fun applyThemePreference(reloadYouTube: Boolean) {
+        applyNightModeOnly()
+        syncYouTubeThemeCookie()
+        TelemetryLogBuffer.record("APP", "Switched themeMode=${prefs.themeMode.id}")
+        if (reloadYouTube) {
+            val darkJs = if (isEffectiveDarkTheme()) {
+                "document.documentElement && document.documentElement.setAttribute('dark','');"
+            } else {
+                "document.documentElement && document.documentElement.removeAttribute('dark');"
+            }
+            youtubeWebView.evaluateJavascript(darkJs, null)
+            youtubeWebView.reload()
+        }
+    }
+
+    private fun dirSizeBytes(dir: File?): Long {
+        if (dir == null || !dir.exists()) return 0L
+        if (dir.isFile) return dir.length()
+        var total = 0L
+        dir.listFiles()?.forEach { child -> total += dirSizeBytes(child) }
+        return total
+    }
+
+    private fun clearAppAndWebCache() {
+        val beforeBytes = dirSizeBytes(cacheDir) + dirSizeBytes(codeCacheDir) +
+            dirSizeBytes(File(applicationInfo.dataDir, "app_webview/Default/Cache"))
+        runCatching { youtubeWebView.clearCache(true) }
+        runCatching {
+            cacheDir.listFiles()?.forEach { it.deleteRecursively() }
+            codeCacheDir.listFiles()?.forEach { it.deleteRecursively() }
+        }
+        val freedMb = String.format(Locale.US, "%.1f", beforeBytes / (1024.0 * 1024.0))
+        TelemetryLogBuffer.record("APP", "Cleared WebView/app cache (~$freedMb MB freed, cookies preserved)")
+        refreshMenuStatus()
+        toast("Кэш очищен (~$freedMb МБ), вход в аккаунт сохранён")
+    }
+
     private fun stopTelemetryServer() {
         TelemetryKeepAliveService.stop(this)
     }
@@ -4319,6 +4408,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 put("tabsHubOpen", tabsOverlay.visibility == View.VISIBLE)
                 put("navMode", prefs.navMode.id)
                 put("uaProfile", prefs.uaProfile.id)
+                put("themeMode", prefs.themeMode.id)
                 put("showTopToolbar", prefs.showTopToolbar)
                 put("uaString", wv.settings.userAgentString)
                 put("menuOpen", tvMenuOverlay.visibility == View.VISIBLE)
@@ -4333,6 +4423,22 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 put("webViewPackage", wvPkg ?: "unknown")
                 put("webAiPool", webAiPool.activeTabSummary())
                 put("tunXboxSummary", lastTunXboxSummary)
+                val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+                val memInfo = ActivityManager.MemoryInfo()
+                am?.getMemoryInfo(memInfo)
+                val pssKb = runCatching {
+                    am?.getProcessMemoryInfo(intArrayOf(Process.myPid()))?.firstOrNull()?.totalPss ?: 0
+                }.getOrDefault(0)
+                val st = runCatching { StatFs(filesDir.absolutePath) }.getOrNull()
+                val cacheBytes = dirSizeBytes(cacheDir) + dirSizeBytes(codeCacheDir) +
+                    dirSizeBytes(File(applicationInfo.dataDir, "app_webview/Default/Cache"))
+                put("ramAvailMb", memInfo.availMem / (1024L * 1024L))
+                put("ramTotalMb", memInfo.totalMem / (1024L * 1024L))
+                put("systemLowMem", memInfo.lowMemory)
+                put("processPssMb", pssKb / 1024)
+                put("diskFreeMb", (st?.availableBytes ?: 0L) / (1024L * 1024L))
+                put("diskTotalMb", (st?.totalBytes ?: 0L) / (1024L * 1024L))
+                put("cacheMb", String.format(Locale.US, "%.1f", cacheBytes / (1024.0 * 1024.0)).toDoubleOrNull() ?: 0.0)
                 val (hasVaultEmail, hasVaultPassword) = credentialVault.statusFlags()
                 put("hasVaultEmail", hasVaultEmail)
                 put("hasVaultPassword", hasVaultPassword)
