@@ -44,6 +44,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
@@ -212,6 +213,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         )
 
         cursorOverlay.targetWebViewProvider = { activeWebView() }
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                handleBackNavigation()
+            }
+        })
         applyToolbarUi()
         applyNavModeUi()
         updateMenuLabels()
@@ -2637,6 +2643,43 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             .show()
     }
 
+    private fun isDescendantOf(view: View?, ancestor: View): Boolean {
+        var cur = view
+        while (cur != null) {
+            if (cur === ancestor) return true
+            cur = cur.parent as? View
+        }
+        return false
+    }
+
+    private fun isFocusInNativeBar(): Boolean {
+        val focused = window?.decorView?.findFocus() ?: currentFocus ?: return false
+        return isDescendantOf(focused, topToolbar) ||
+            isDescendantOf(focused, tvModeBar) ||
+            focused === btnQuickSummaryBadge ||
+            focused === hudPill
+    }
+
+    private fun focusTopNativeBar() {
+        val target: View? = when {
+            topToolbar.visibility == View.VISIBLE -> tbSummarize
+            tvModeBar.visibility == View.VISIBLE -> findViewById<Button>(R.id.btnExtractTvCode)
+            btnQuickSummaryBadge.visibility == View.VISIBLE -> btnQuickSummaryBadge
+            else -> null
+        }
+        target?.let {
+            it.requestFocus()
+            activeWebView().evaluateJavascript("window.__tubePilotNav && window.__tubePilotNav.clearFocusRing()", null)
+        }
+    }
+
+    private fun returnFocusToWebView() {
+        val wv = activeWebView()
+        wv.requestFocus()
+        wv.evaluateJavascript(navJs, null)
+        wv.evaluateJavascript("window.__tubePilotNav && window.__tubePilotNav.focusCurrentOrPickDown()", null)
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val code = event.keyCode
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
@@ -2665,6 +2708,41 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             tvMenuOverlay.visibility == View.VISIBLE
         ) {
             return super.dispatchKeyEvent(event)
+        }
+
+        // Allow seamless D-Pad navigation across native top toolbar / TV mode bar
+        if (isFocusInNativeBar()) {
+            when (code) {
+                KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) {
+                        returnFocusToWebView()
+                    }
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_UP -> return true
+                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    return super.dispatchKeyEvent(event)
+                }
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) {
+                        if (event.repeatCount == 0) {
+                            longPressMenuTriggered = false
+                            mainHandler.removeCallbacks(longOkRunnable)
+                            mainHandler.postDelayed(longOkRunnable, 550L)
+                        }
+                        return true
+                    } else if (event.action == KeyEvent.ACTION_UP) {
+                        mainHandler.removeCallbacks(longOkRunnable)
+                        if (longPressMenuTriggered) {
+                            longPressMenuTriggered = false
+                            return true
+                        }
+                        val focused = window?.decorView?.findFocus() ?: currentFocus
+                        focused?.performClick()
+                        return true
+                    }
+                }
+            }
         }
 
         if (code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE ||
@@ -2722,21 +2800,34 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
         if (dir != null) {
             if (event.action == KeyEvent.ACTION_DOWN) {
-                activeWebView().evaluateJavascript(navJs, null)
-                activeWebView().evaluateJavascript("window.__tubePilotNav.move('$dir')", null)
+                val wv = activeWebView()
+                wv.evaluateJavascript(navJs, null)
+                wv.evaluateJavascript("window.__tubePilotNav.move('$dir')") { raw ->
+                    if (dir == "up" && raw != null) {
+                        val unwrapped = runCatching {
+                            if (raw.startsWith("\"")) JSONObject("{\"v\":$raw}").getString("v") else raw
+                        }.getOrDefault(raw)
+                        val obj = runCatching { JSONObject(unwrapped) }.getOrNull()
+                        if (obj?.optBoolean("hitTopEdge", false) == true) {
+                            focusTopNativeBar()
+                        }
+                    }
+                }
             }
             return true
         }
         if (event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER) {
             if (event.action == KeyEvent.ACTION_UP) {
-                activeWebView().evaluateJavascript("window.__tubePilotNav.activate()") { raw ->
+                val wv = activeWebView()
+                wv.evaluateJavascript("window.__tubePilotNav.activate()") { raw ->
                     val parsed = runCatching {
                         val s = JSONObject("{\"v\":$raw}").getString("v")
                         JSONObject(s)
                     }.getOrNull()
                     if (parsed?.optBoolean("isInput", false) == true) {
+                        wv.requestFocus()
                         val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-                        imm?.showSoftInput(activeWebView(), InputMethodManager.SHOW_IMPLICIT)
+                        imm?.showSoftInput(wv, InputMethodManager.SHOW_IMPLICIT)
                     }
                 }
             }
@@ -2781,36 +2872,60 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun handleBackNavigation() {
         if (readerOverlay.visibility == View.VISIBLE) {
+            lastBackPressMs = 0L
             closeReader()
             return
         }
         if (tabsOverlay.visibility == View.VISIBLE) {
+            lastBackPressMs = 0L
             closeTabsHub()
             return
         }
         if (tvMenuOverlay.visibility == View.VISIBLE) {
+            lastBackPressMs = 0L
             closeTvMenu()
             return
         }
         if (customView != null) {
+            lastBackPressMs = 0L
             exitVideoFullscreen()
             return
         }
+        if (isFocusInNativeBar()) {
+            lastBackPressMs = 0L
+            returnFocusToWebView()
+            return
+        }
+
         val activeWv = activeWebView()
-        if (activeWv.canGoBack()) {
-            activeWv.goBack()
-            return
-        }
-        if (!isMainYouTubeVisible()) {
-            switchToYouTube()
-            return
-        }
-        val now = System.currentTimeMillis()
-        if (now - lastBackPressMs < 2000L) {
-            finish()
-        } else {
-            lastBackPressMs = now
-            toast("Нажмите «Назад» ещё раз для выхода")
+        activeWv.evaluateJavascript(navJs, null)
+        activeWv.evaluateJavascript("window.__tubePilotNav ? window.__tubePilotNav.dismissOverlay() : JSON.stringify({dismissed:false})") { raw ->
+            val unwrapped = runCatching {
+                if (raw != null && raw.startsWith("\"")) JSONObject("{\"v\":$raw}").getString("v") else raw.orEmpty()
+            }.getOrDefault("")
+            val dismissed = runCatching { JSONObject(unwrapped).optBoolean("dismissed", false) }.getOrDefault(false)
+            if (dismissed) {
+                lastBackPressMs = 0L
+                TelemetryLogBuffer.record("KEY", "BACK dismissed web overlay ($unwrapped)")
+                return@evaluateJavascript
+            }
+            if (activeWv.canGoBack()) {
+                lastBackPressMs = 0L
+                activeWv.goBack()
+                return@evaluateJavascript
+            }
+            if (!isMainYouTubeVisible()) {
+                lastBackPressMs = 0L
+                switchToYouTube()
+                return@evaluateJavascript
+            }
+            val now = System.currentTimeMillis()
+            if (now - lastBackPressMs < 2000L) {
+                finish()
+            } else {
+                lastBackPressMs = now
+                toast("Нажмите «Назад» ещё раз для выхода")
+            }
         }
     }
 
@@ -2843,6 +2958,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 put("uaString", wv.settings.userAgentString)
                 put("menuOpen", tvMenuOverlay.visibility == View.VISIBLE)
                 put("readerOpen", readerOverlay.visibility == View.VISIBLE)
+                put("focusedInToolbar", isFocusInNativeBar())
                 put("quickBadgeText", if (btnQuickSummaryBadge.visibility == View.VISIBLE) btnQuickSummaryBadge.text.toString() else "")
                 put("timestampsChipsCount", readerTimestampsRow.childCount)
                 put("fullscreen", customView != null)
