@@ -2681,6 +2681,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         tvModalOverlay.visibility = View.VISIBLE
+        modalScroll.isFocusable = false
+        modalScroll.isFocusableInTouchMode = false
         modalScroll.scrollTo(0, 0)
         mainHandler.post {
             (initialFocus ?: btnCloseModal).requestFocus()
@@ -2937,7 +2939,28 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             tabsOverlay.visibility == View.VISIBLE ||
             tvMenuOverlay.visibility == View.VISIBLE
         ) {
-            return super.dispatchKeyEvent(event)
+            if (super.dispatchKeyEvent(event)) return true
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                val dir = when (code) {
+                    KeyEvent.KEYCODE_DPAD_UP -> View.FOCUS_UP
+                    KeyEvent.KEYCODE_DPAD_DOWN -> View.FOCUS_DOWN
+                    KeyEvent.KEYCODE_DPAD_LEFT -> View.FOCUS_LEFT
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> View.FOCUS_RIGHT
+                    else -> 0
+                }
+                if (dir != 0) {
+                    val focused = window?.decorView?.findFocus() ?: currentFocus
+                    val root = window?.decorView as? ViewGroup
+                    val next = focused?.focusSearch(dir)
+                        ?: if (focused != null && root != null) {
+                            android.view.FocusFinder.getInstance().findNextFocus(root, focused, dir)
+                        } else null
+                    if (next != null && next !== focused && next.requestFocus(dir)) {
+                        return true
+                    }
+                }
+            }
+            return false
         }
 
         // Allow seamless D-Pad navigation across native top toolbar / TV mode bar
@@ -3210,6 +3233,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 put("modalOpen", tvModalOverlay.visibility == View.VISIBLE)
                 put("readerOpen", readerOverlay.visibility == View.VISIBLE)
                 put("focusedInToolbar", isFocusInNativeBar())
+                val focusedText = (window?.decorView?.findFocus() as? TextView)?.text?.toString()?.take(60).orEmpty()
+                put("focusedLabel", focusedText)
                 put("quickBadgeText", if (btnQuickSummaryBadge.visibility == View.VISIBLE) btnQuickSummaryBadge.text.toString() else "")
                 put("timestampsChipsCount", readerTimestampsRow.childCount)
                 put("fullscreen", customView != null)
