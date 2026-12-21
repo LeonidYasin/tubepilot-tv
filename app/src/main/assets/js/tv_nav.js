@@ -1,10 +1,12 @@
 (function () {
   "use strict";
-  if (window.__tubePilotNav && window.__tubePilotNav.version === 6) return;
+  if (window.__tubePilotNav && window.__tubePilotNav.version === 7) return;
 
   const RING_ID = "__tubepilot_focus_ring";
   let currentEl = null;
   let lastWakeTs = 0;
+  let lastTvWatchWakeTs = 0;
+  let lastNavHref = location.href;
   let settleTimer = 0;
 
   function ensureRing() {
@@ -258,11 +260,14 @@
 
   function ensureTvWatchControlsVisible() {
     if (location.href.indexOf("youtube.com/tv#/watch") === -1) return false;
-    const ctrl = document.querySelector("ytlr-progress-bar, yt-button-container, ytlr-button-renderer");
+    const ctrl = document.querySelector("ytlr-progress-bar, ytlr-transport-controls-renderer yt-button-container");
     if (ctrl) {
       const r = ctrl.getBoundingClientRect();
       if (r.width > 12 && r.height > 12) return false;
     }
+    const now = Date.now();
+    if (now - lastTvWatchWakeTs < 1500) return false;
+    lastTvWatchWakeTs = now;
     const watchRoot = document.querySelector("ytlr-watch-default");
     const vid = document.querySelector("video");
     try {
@@ -275,8 +280,13 @@
   }
 
   function move(dir) {
+    if (lastNavHref !== location.href) {
+      lastNavHref = location.href;
+      currentEl = null;
+      clearFocusRing();
+    }
     if (ensureTvWatchControlsVisible()) {
-      // Let YouTube TV OSD controls appear first instead of jumping straight to bottom bar
+      // Let YouTube TV OSD controls appear first instead of jumping straight to toolbar
       setTimeout(() => {
         const playBtn = document.querySelector("yt-button-container[aria-label*='Воспроизвести' i], yt-button-container[aria-label*='Пауза' i], yt-button-container[aria-label*='Play' i], yt-button-container[aria-label*='Pause' i]") ||
           document.querySelector("yt-button-container, ytlr-progress-bar");
@@ -285,7 +295,7 @@
           try { playBtn.focus({ preventScroll: true }); } catch (_) {}
           drawRingFor(playBtn);
         }
-      }, 120);
+      }, 150);
       return JSON.stringify({ ok: true, hitTopEdge: false, hitBottomEdge: false, wokeControls: true });
     }
     const items = collectCandidates();
@@ -563,7 +573,7 @@
   }, { passive: true });
 
   window.__tubePilotNav = {
-    version: 6,
+    version: 7,
     move,
     activate,
     focusCurrentOrPickDown,

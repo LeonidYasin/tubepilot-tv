@@ -85,9 +85,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var prefs: AppPrefs
     private lateinit var rootContainer: FrameLayout
     private lateinit var topToolbar: HorizontalScrollView
-    private lateinit var tvModeBar: LinearLayout
-    private lateinit var btnExtractTvCode: Button
-    private lateinit var btnExitTvMode: Button
+    private lateinit var tbTvCode: Button
+    private lateinit var tbExitTvMode: Button
     private lateinit var poolContainer: FrameLayout
     private lateinit var youtubeWebView: WebView
     private lateinit var fullscreenContainer: FrameLayout
@@ -317,7 +316,6 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private fun bindViews() {
         rootContainer = findViewById(R.id.rootContainer)
         topToolbar = findViewById(R.id.topToolbar)
-        tvModeBar = findViewById(R.id.tvModeBar)
         poolContainer = findViewById(R.id.poolContainer)
         youtubeWebView = findViewById(R.id.youtubeWebView)
         fullscreenContainer = findViewById(R.id.fullscreenContainer)
@@ -416,20 +414,21 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             showOpenUrlDialog(defaultNewTab = true)
         }
 
-        btnExtractTvCode = findViewById(R.id.btnExtractTvCode)
-        btnExitTvMode = findViewById(R.id.btnExitTvMode)
-        btnExtractTvCode.setOnClickListener { extractTvActivationCode() }
-        btnExitTvMode.setOnClickListener {
-            prefs.uaProfile = UaProfile.AUTO
-            youtubeWebView.settings.userAgentString = resolveYouTubeUserAgent()
-            youtubeWebView.loadUrl(YOUTUBE_HOME)
-            updateMenuLabels()
+        tbTvCode = findViewById(R.id.tbTvCode)
+        tbExitTvMode = findViewById(R.id.tbExitTvMode)
+        tbTvCode.setOnClickListener { extractTvActivationCode() }
+        tbExitTvMode.setOnClickListener {
+            returnToYouTubeHome()
         }
 
         hudPill.setOnClickListener { openTvMenu() }
         findViewById<Button>(R.id.btnCloseMenu).setOnClickListener { closeTvMenu() }
         btnReturnYoutube.setOnClickListener {
-            switchToYouTube()
+            if (youtubeWebView.url.orEmpty().contains("youtube.com/tv")) {
+                returnToYouTubeHome()
+            } else {
+                switchToYouTube()
+            }
             closeTvMenu()
         }
 
@@ -952,6 +951,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         youtubeWebView.webChromeClient = object : WebChromeClient() {
+            override fun getDefaultVideoPoster(): Bitmap {
+                return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+            }
+
             override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
                 consoleMessage?.let { cm ->
                     val isErr = cm.messageLevel() == ConsoleMessage.MessageLevel.ERROR
@@ -991,8 +994,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun updateTvModeBarForUrl(url: String) {
         val isTvPage = url.contains("youtube.com/tv") && webAiPool.visibleProviderId == null
-        tvModeBar.visibility = if (isTvPage && customView == null) View.VISIBLE else View.GONE
-        if (isTvPage && customView == null) {
+        tbExitTvMode.visibility = if (isTvPage && customView == null) View.VISIBLE else View.GONE
+        if (!isTvPage || customView != null) {
+            tbTvCode.visibility = View.GONE
+        } else {
             refreshTvCodeButtonVisibility()
             mainHandler.postDelayed({ refreshTvCodeButtonVisibility() }, 1_100L)
         }
@@ -1000,7 +1005,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun refreshTvCodeButtonVisibility() {
         val curUrl = youtubeWebView.url.orEmpty()
-        if (!curUrl.contains("youtube.com/tv") || tvModeBar.visibility != View.VISIBLE) return
+        if (!curUrl.contains("youtube.com/tv") || webAiPool.visibleProviderId != null) {
+            tbTvCode.visibility = View.GONE
+            return
+        }
         val js = """
             (function(){
               var txt = (document.body && document.body.innerText) || '';
@@ -1012,7 +1020,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         """.trimIndent()
         youtubeWebView.evaluateJavascript(js) { raw ->
             val showCode = raw?.contains("1") == true
-            btnExtractTvCode.visibility = if (showCode) View.VISIBLE else View.GONE
+            tbTvCode.visibility = if (showCode) View.VISIBLE else View.GONE
         }
     }
 
@@ -3109,7 +3117,6 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private fun isFocusInNativeBar(): Boolean {
         val focused = window?.decorView?.findFocus() ?: currentFocus ?: return false
         return isDescendantOf(focused, topToolbar) ||
-            isDescendantOf(focused, tvModeBar) ||
             focused === btnQuickSummaryBadge ||
             focused === hudPill
     }
@@ -3117,7 +3124,6 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private fun focusTopNativeBar() {
         val target: View? = when {
             topToolbar.visibility == View.VISIBLE -> tbSummarize
-            tvModeBar.visibility == View.VISIBLE -> if (btnExtractTvCode.visibility == View.VISIBLE) btnExtractTvCode else btnExitTvMode
             btnQuickSummaryBadge.visibility == View.VISIBLE -> btnQuickSummaryBadge
             else -> null
         }
@@ -3125,14 +3131,6 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             it.requestFocus()
             activeWebView().evaluateJavascript("window.__tubePilotNav && window.__tubePilotNav.clearFocusRing()", null)
         }
-    }
-
-    private fun focusBottomTvModeBar(): Boolean {
-        if (tvModeBar.visibility != View.VISIBLE) return false
-        val target = findViewById<Button>(R.id.btnExitTvMode)
-        target.requestFocus()
-        activeWebView().evaluateJavascript("window.__tubePilotNav && window.__tubePilotNav.clearFocusRing()", null)
-        return true
     }
 
     private fun returnFocusToWebView() {
@@ -3201,27 +3199,16 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             return false
         }
 
-        // Allow seamless D-Pad navigation across native top toolbar / bottom TV mode bar
+        // Allow seamless D-Pad navigation across native top toolbar
         if (isFocusInNativeBar()) {
-            val focused = window?.decorView?.findFocus() ?: currentFocus
-            val inBottomBar = isDescendantOf(focused, tvModeBar)
             when (code) {
                 KeyEvent.KEYCODE_DPAD_DOWN -> {
-                    if (inBottomBar) return true
                     if (event.action == KeyEvent.ACTION_DOWN) {
                         returnFocusToWebView()
                     }
                     return true
                 }
-                KeyEvent.KEYCODE_DPAD_UP -> {
-                    if (inBottomBar) {
-                        if (event.action == KeyEvent.ACTION_DOWN) {
-                            returnFocusToWebView()
-                        }
-                        return true
-                    }
-                    return true
-                }
+                KeyEvent.KEYCODE_DPAD_UP -> return true
                 KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
                     if (super.dispatchKeyEvent(event)) return true
                     if (event.action == KeyEvent.ACTION_DOWN && tryMoveNativeFocus(code)) return true
@@ -3312,15 +3299,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 val wv = activeWebView()
                 val handleResult = { raw: String? ->
                     spatialMoveBusyUntilMs = 0L
-                    if ((dir == "up" || dir == "down") && raw != null) {
+                    if (dir == "up" && raw != null) {
                         val unwrapped = runCatching {
                             if (raw.startsWith("\"")) JSONObject("{\"v\":$raw}").getString("v") else raw
                         }.getOrDefault(raw)
                         val obj = runCatching { JSONObject(unwrapped) }.getOrNull()
-                        if (dir == "up" && obj?.optBoolean("hitTopEdge", false) == true) {
+                        if (obj?.optBoolean("hitTopEdge", false) == true) {
                             focusTopNativeBar()
-                        } else if (dir == "down" && obj?.optBoolean("hitBottomEdge", false) == true) {
-                            focusBottomTvModeBar()
                         }
                     }
                 }
