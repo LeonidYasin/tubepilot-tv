@@ -1,9 +1,10 @@
 (function () {
   "use strict";
-  if (window.__tubePilotNav && window.__tubePilotNav.version === 2) return;
+  if (window.__tubePilotNav && window.__tubePilotNav.version === 3) return;
 
   const RING_ID = "__tubepilot_focus_ring";
   let currentEl = null;
+  let lastWakeTs = 0;
 
   function ensureRing() {
     let ring = document.getElementById(RING_ID);
@@ -15,9 +16,10 @@
         "z-index:2147483646",
         "pointer-events:none",
         "border:3px solid #FACC15",
-        "box-shadow:0 0 0 2px rgba(15,23,42,0.88), 0 0 18px rgba(250,204,21,0.65)",
+        "box-shadow:0 0 0 2px rgba(15,23,42,0.92)",
         "border-radius:8px",
-        "transition:all 75ms ease-out",
+        "transition:none",
+        "will-change:left,top,width,height",
         "display:none"
       ].join(";");
       (document.body || document.documentElement).appendChild(ring);
@@ -49,46 +51,62 @@
   }
 
   function wakeUpYouTubePlayerControls() {
+    const now = Date.now();
+    if (now - lastWakeTs < 1200) return;
+    lastWakeTs = now;
     const player = document.querySelector(".html5-video-player");
     if (!player) return;
     try {
       if (typeof player.wakeUpControls === "function") player.wakeUpControls();
-      player.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientX: 60, clientY: 60 }));
     } catch (_) {}
   }
 
-  function isHiddenByAncestor(el) {
+  function isElementVisibleFast(el, ariaCache, styleCache) {
+    if (!el || el.id === RING_ID) return false;
+    if (el.disabled || el.getAttribute("aria-disabled") === "true") return false;
+
+    // Fast native Chromium C++ visibility check avoids thousands of getComputedStyle calls
+    if (typeof el.checkVisibility === "function") {
+      if (!el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) {
+        return false;
+      }
+      if (el.closest && el.closest("[aria-hidden='true']")) return false;
+      return true;
+    }
+
     let cur = el;
     let depth = 0;
-    while (cur && cur !== document.body && depth < 10) {
-      if (cur.getAttribute && cur.getAttribute("aria-hidden") === "true") return true;
-      const st = window.getComputedStyle(cur);
-      if (st && (st.display === "none" || st.visibility === "hidden")) return true;
+    while (cur && cur !== document.body && depth < 8) {
+      const hiddenAttr = ariaCache.get(cur);
+      if (hiddenAttr === true) return false;
+      if (hiddenAttr === undefined) {
+        const isAriaHidden = !!(cur.getAttribute && cur.getAttribute("aria-hidden") === "true");
+        ariaCache.set(cur, isAriaHidden);
+        if (isAriaHidden) return false;
+      }
+      let st = styleCache.get(cur);
+      if (!st) {
+        st = window.getComputedStyle(cur);
+        styleCache.set(cur, st);
+      }
+      if (st.display === "none" || st.visibility === "hidden" || (cur === el && parseFloat(st.opacity || "1") < 0.05)) {
+        return false;
+      }
       cur = cur.parentElement;
       depth++;
-    }
-    return false;
-  }
-
-  function isInteractive(el) {
-    if (!el || el.id === RING_ID) return false;
-    const style = window.getComputedStyle(el);
-    if (style.display === "none" || style.visibility === "hidden" || parseFloat(style.opacity || "1") < 0.05) {
-      return false;
-    }
-    if (el.disabled || el.getAttribute("aria-disabled") === "true") return false;
-    if (isHiddenByAncestor(el)) return false;
-
-    const r = el.getBoundingClientRect();
-    if (r.width < 12 || r.height < 12) return false;
-    if (r.width > window.innerWidth * 0.96 && r.height > window.innerHeight * 0.92 && el.tagName !== "VIDEO") {
-      return false;
     }
     return true;
   }
 
+  function isSingleElInteractive(el) {
+    if (!el || !el.isConnected) return false;
+    const r = el.getBoundingClientRect();
+    if (r.width < 12 || r.height < 12) return false;
+    if (r.top < -40 || r.left < -40) return false;
+    return isElementVisibleFast(el, new WeakMap(), new WeakMap());
+  }
+
   function collectCandidates() {
-    // Wake player controls on watch page so Play / CC / Fullscreen are reachable by D-Pad
     if (location.pathname.indexOf("/watch") === 0) {
       wakeUpYouTubePlayerControls();
     }
@@ -115,20 +133,34 @@
       "video"
     ].join(",");
 
-    const all = Array.from(document.querySelectorAll(selector));
-    const unique = [];
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const all = document.querySelectorAll(selector);
+    const items = [];
     const seen = new Set();
-    const usedCards = new Set();
+    const usedCards = new WeakSet();
+    const ariaCache = new WeakMap();
+    const styleCache = new WeakMap();
 
-    for (const el of all) {
-      if (seen.has(el) || !isInteractive(el)) continue;
+    for (let i = 0; i < all.length; i++) {
+      const el = all[i];
+      if (seen.has(el)) continue;
 
-      // Collapse duplicate links inside the same YouTube video card into a single focus stop
+      const r = el.getBoundingClientRect();
+      // Reject zero-sized, offscreen-left/top skip links, fullscreen backdrops, and far off-screen elements
+      if (r.width < 12 || r.height < 12) continue;
+      if (r.top < -vh * 0.8 || r.top > vh * 1.8) continue;
+      if (r.left < -40 || r.left > vw * 1.4) continue;
+      if (r.width > vw * 0.96 && r.height > vh * 0.92 && el.tagName !== "VIDEO") continue;
+
+      if (!isElementVisibleFast(el, ariaCache, styleCache)) continue;
+
+      // Collapse duplicate links inside one YouTube video card into a single focus stop
       const card = el.closest && el.closest(
         "ytd-rich-item-renderer, ytd-grid-video-renderer, ytd-compact-video-renderer, ytd-video-renderer, ytm-video-with-context-renderer, ytm-rich-item-renderer, ytm-compact-video-renderer"
       );
       if (card) {
-        const isMenuBtn = el.tagName === "BUTTON" || (el.getAttribute("aria-label") || "").match(/меню|actions|ещё|more|добавить|watch later/i);
+        const isMenuBtn = el.tagName === "BUTTON" || /меню|actions|ещё|more|добавить|watch later/i.test(el.getAttribute("aria-label") || "");
         if (!isMenuBtn) {
           if (usedCards.has(card)) continue;
           usedCards.add(card);
@@ -136,18 +168,18 @@
       }
 
       seen.add(el);
-      unique.push(el);
+      items.push({ el, r });
     }
-    return unique;
+    return items;
   }
 
-  function pickInitial(candidates) {
+  function pickInitial(items) {
     const vw = window.innerWidth;
     const vh = window.innerHeight;
     let best = null;
     let bestScore = Infinity;
-    for (const el of candidates) {
-      const r = el.getBoundingClientRect();
+    for (let i = 0; i < items.length; i++) {
+      const { el, r } = items[i];
       if (r.bottom < 0 || r.top > vh || r.right < 0 || r.left > vw) continue;
       const dist = Math.hypot(r.left + r.width / 2 - vw * 0.35, r.top + r.height / 2 - vh * 0.35);
       if (dist < bestScore) {
@@ -155,7 +187,7 @@
         best = el;
       }
     }
-    return best || candidates[0] || null;
+    return best || (items[0] && items[0].el) || null;
   }
 
   function isInDirection(curRect, candRect, dir) {
@@ -163,25 +195,18 @@
     const cy = curRect.top + curRect.height / 2;
     const tx = candRect.left + candRect.width / 2;
     const ty = candRect.top + candRect.height / 2;
-    const dx = tx - cx;
-    const dy = ty - cy;
     switch (dir) {
-      case "left": return dx < -8;
-      case "right": return dx > 8;
-      case "up": return dy < -8;
-      case "down": return dy > 8;
+      case "left": return tx - cx < -8;
+      case "right": return tx - cx > 8;
+      case "up": return ty - cy < -8;
+      case "down": return ty - cy > 8;
       default: return false;
     }
   }
 
   function directionScore(curRect, candRect, dir) {
-    const cx = curRect.left + curRect.width / 2;
-    const cy = curRect.top + curRect.height / 2;
-    const tx = candRect.left + candRect.width / 2;
-    const ty = candRect.top + candRect.height / 2;
-    const dx = tx - cx;
-    const dy = ty - cy;
-
+    const dx = (candRect.left + candRect.width / 2) - (curRect.left + curRect.width / 2);
+    const dy = (candRect.top + candRect.height / 2) - (curRect.top + curRect.height / 2);
     let primary = 0;
     let cross = 0;
     let overlapBonus = 0;
@@ -210,8 +235,8 @@
   }
 
   function move(dir) {
-    const candidates = collectCandidates();
-    if (!candidates.length) {
+    const items = collectCandidates();
+    if (!items.length) {
       if (dir === "up" && !canScrollUp()) {
         clearFocusRing();
         return JSON.stringify({ ok: false, hitTopEdge: true, reason: "no_candidates" });
@@ -221,28 +246,29 @@
     }
 
     let hitTopEdge = false;
-    if (!currentEl || !currentEl.isConnected || !isInteractive(currentEl)) {
-      currentEl = pickInitial(candidates);
+    if (!currentEl || !currentEl.isConnected || !isSingleElInteractive(currentEl)) {
+      currentEl = pickInitial(items);
     } else {
       const curRect = currentEl.getBoundingClientRect();
       let best = null;
+      let bestRect = null;
       let bestScore = Infinity;
-      for (const cand of candidates) {
+      for (let i = 0; i < items.length; i++) {
+        const cand = items[i].el;
         if (cand === currentEl) continue;
-        const candRect = cand.getBoundingClientRect();
+        const candRect = items[i].r;
         if (!isInDirection(curRect, candRect, dir)) continue;
         const s = directionScore(curRect, candRect, dir);
         if (s < bestScore) {
           bestScore = s;
           best = cand;
+          bestRect = candRect;
         }
       }
-      if (best) {
-        const bRect = best.getBoundingClientRect();
-        // If best target downward is far below viewport, scroll first so user doesn't jump blindly
-        if (dir === "down" && bRect.top > window.innerHeight * 1.15 && canScrollDown()) {
+      if (best && bestRect) {
+        if (dir === "down" && bestRect.top > window.innerHeight * 1.15 && canScrollDown()) {
           window.scrollBy(0, 300);
-        } else if (dir === "up" && bRect.bottom < -window.innerHeight * 0.35 && canScrollUp()) {
+        } else if (dir === "up" && bestRect.bottom < -window.innerHeight * 0.35 && canScrollUp()) {
           window.scrollBy(0, -300);
         } else {
           currentEl = best;
@@ -266,10 +292,13 @@
     }
 
     if (currentEl) {
-      try {
-        currentEl.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
-      } catch (_) {
-        try { currentEl.scrollIntoView(false); } catch (_) {}
+      const r = currentEl.getBoundingClientRect();
+      if (r.top < 16 || r.bottom > window.innerHeight - 16) {
+        try {
+          currentEl.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+        } catch (_) {
+          try { currentEl.scrollIntoView(false); } catch (_) {}
+        }
       }
       try { currentEl.focus({ preventScroll: true }); } catch (_) {}
       drawRingFor(currentEl);
@@ -285,9 +314,9 @@
   }
 
   function focusCurrentOrPickDown() {
-    const candidates = collectCandidates();
-    if (!currentEl || !currentEl.isConnected || !isInteractive(currentEl)) {
-      currentEl = pickInitial(candidates);
+    const items = collectCandidates();
+    if (!currentEl || !currentEl.isConnected || !isSingleElInteractive(currentEl)) {
+      currentEl = pickInitial(items);
     }
     if (currentEl) {
       drawRingFor(currentEl);
@@ -345,20 +374,17 @@
 
   function isVisibleOverlay(el) {
     if (!el) return false;
-    const st = window.getComputedStyle(el);
-    if (!st || st.display === "none" || st.visibility === "hidden" || parseFloat(st.opacity || "1") < 0.05) return false;
+    if (typeof el.checkVisibility === "function" && !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
     const r = el.getBoundingClientRect();
     return r.width > 40 && r.height > 40;
   }
 
   function dismissOverlay() {
-    // 1. HTML5 fullscreen inside WebView
     if (document.fullscreenElement) {
       try { document.exitFullscreen().catch(() => {}); } catch (_) {}
       return JSON.stringify({ dismissed: true, what: "fullscreen" });
     }
 
-    // 2. Active search box or open search suggestions
     if (isActiveInputFocused()) {
       try { document.activeElement.blur(); } catch (_) {}
       const dd = document.querySelector(".gstl_50, .sbdd_a, ytd-searchbox[has-focus]");
@@ -368,7 +394,6 @@
       return JSON.stringify({ dismissed: true, what: "input_blur" });
     }
 
-    // 3. Expanded YouTube Guide drawer (#guide[opened] or tp-yt-app-drawer[opened])
     const drawer = document.querySelector("tp-yt-app-drawer[opened], ytd-mini-guide-renderer[opened], #guide[opened]");
     if (drawer && isVisibleOverlay(drawer)) {
       const guideBtn = document.querySelector("#guide-button button, button[aria-label*='Навигация' i], button[aria-label*='Guide' i]");
@@ -377,7 +402,6 @@
       }
     }
 
-    // 4. Open YouTube engagement panels (comments, transcript, description, live chat) or dialogs/menus
     const closeSelectors = [
       "ytd-engagement-panel-section-list-renderer[visibility='ENGAGEMENT_PANEL_VISIBILITY_EXPANDED'] #visibility-button button",
       "ytm-engagement-panel-section-list-renderer button[aria-label*='Закрыть' i]",
@@ -387,14 +411,14 @@
       "[role='dialog'] button[aria-label*='Закрыть' i]",
       "[role='dialog'] button[aria-label*='Close' i]"
     ];
-    for (const sel of closeSelectors) {
+    for (let i = 0; i < closeSelectors.length; i++) {
+      const sel = closeSelectors[i];
       const btn = document.querySelector(sel);
       if (btn && isVisibleOverlay(btn.closest("ytd-engagement-panel-section-list-renderer, ytm-engagement-panel-section-list-renderer, tp-yt-paper-dialog, [role='dialog']") || btn)) {
         try { btn.click(); return JSON.stringify({ dismissed: true, what: sel }); } catch (_) {}
       }
     }
 
-    // 5. Open iron-dropdown / popup menus (three-dots menu, settings popup, account menu)
     const openPopup = document.querySelector(
       "tp-yt-iron-dropdown:not([aria-hidden='true']), ytd-popup-container tp-yt-iron-dropdown:not([style*='display: none']), [role='menu']"
     );
@@ -456,12 +480,18 @@
     });
   }
 
+  let scrollTimer = 0;
   window.addEventListener("scroll", () => {
-    if (currentEl) drawRingFor(currentEl);
+    if (!currentEl) return;
+    if (scrollTimer) return;
+    scrollTimer = requestAnimationFrame(() => {
+      scrollTimer = 0;
+      if (currentEl) drawRingFor(currentEl);
+    });
   }, { passive: true });
 
   window.__tubePilotNav = {
-    version: 2,
+    version: 3,
     move,
     activate,
     focusCurrentOrPickDown,

@@ -4,8 +4,22 @@
         <item name="colorPrimary">@color/tv_accent</item>
         <item name="colorPrimaryVariant">@color/tv_accent</item>
         <item name="colorOnPrimary">@color/tv_text_primary</item>
+        <item name="colorAccent">@color/tv_focus</item>
+        <item name="colorControlActivated">@color/tv_focus</item>
+        <item name="colorControlHighlight">#55FACC15</item>
         <item name="android:windowBackground">@color/tv_bg</item>
         <item name="android:statusBarColor">@color/tv_bg</item>
         <item name="android:navigationBarColor">@color/tv_bg</item>
+        <item name="alertDialogTheme">@style/Theme.TubePilotTv.AlertDialog</item>
+    </style>
+
+    <style name="Theme.TubePilotTv.AlertDialog" parent="ThemeOverlay.AppCompat.Dialog.Alert">
+        <item name="android:background">@color/tv_surface</item>
+        <item name="android:textColorPrimary">@color/tv_text_primary</item>
+        <item name="android:textColorSecondary">@color/tv_text_secondary</item>
+        <item name="colorAccent">@color/tv_focus</item>
+        <item name="colorControlActivated">@color/tv_focus</item>
+        <item name="colorControlHighlight">#66FACC15</item>
+        <item name="android:listChoiceBackgroundIndicator">@drawable/tv_button_bg</item>
     </style>
 </resources>

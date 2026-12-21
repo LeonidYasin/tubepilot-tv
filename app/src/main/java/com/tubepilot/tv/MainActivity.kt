@@ -8,6 +8,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -51,6 +52,7 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.widget.CompoundButtonCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
@@ -157,6 +159,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private var lastSummaryTask: String = PromptBuilder.DEFAULT_SUMMARY_TASK
     private var lastTunXboxSummary: String = "TunXBox: проверка не выполнялась"
     private var lastBackPressMs: Long = 0L
+    private var spatialMoveBusyUntilMs: Long = 0L
     private var longPressMenuTriggered = false
     private var googleBlockDialogShownForUrl: String = ""
     private var sysInsetLeft = 0
@@ -686,6 +689,23 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }
             val cbTab = CheckBox(this).apply {
                 isChecked = selectedTabIdsForAi.contains(tab.id)
+                setBackgroundResource(R.drawable.tv_button_bg)
+                setPadding(padPx, padPx, padPx, padPx)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = gapPx }
+                CompoundButtonCompat.setButtonTintList(
+                    this,
+                    ColorStateList(
+                        arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                        intArrayOf(
+                            ContextCompat.getColor(this@MainActivity, R.color.tv_focus),
+                            ContextCompat.getColor(this@MainActivity, R.color.tv_accent),
+                            ContextCompat.getColor(this@MainActivity, R.color.tv_text_secondary)
+                        )
+                    )
+                )
                 setOnCheckedChangeListener { _, checked ->
                     if (checked) selectedTabIdsForAi += tab.id else selectedTabIdsForAi -= tab.id
                     updateSendSelectedButtonLabel()
@@ -872,7 +892,6 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 TelemetryLogBuffer.record("WEB", "Start: ${url.orEmpty()}")
                 updateTvModeBarForUrl(url.orEmpty())
-                view?.evaluateJavascript(extractorJs, null)
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
@@ -2549,21 +2568,98 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun styleDialogForTv(dialog: AlertDialog) {
+        val dm = resources.displayMetrics
+        val padH = (16 * dm.density).toInt()
+        val padV = (10 * dm.density).toInt()
+        val marginH = (6 * dm.density).toInt()
+        dialog.window?.setBackgroundDrawableResource(R.color.tv_surface)
+        dialog.listView?.let { lv ->
+            lv.selector = ContextCompat.getDrawable(this, R.drawable.tv_button_bg)
+            lv.setBackgroundColor(ContextCompat.getColor(this, R.color.tv_surface))
+        }
+        listOf(
+            AlertDialog.BUTTON_POSITIVE,
+            AlertDialog.BUTTON_NEUTRAL,
+            AlertDialog.BUTTON_NEGATIVE
+        ).forEach { which ->
+            dialog.getButton(which)?.let { btn ->
+                btn.setBackgroundResource(R.drawable.tv_button_bg)
+                btn.setTextColor(ContextCompat.getColor(this, R.color.tv_text_primary))
+                btn.isAllCaps = false
+                btn.isFocusable = true
+                btn.setPadding(padH, padV, padH, padV)
+                (btn.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                    lp.marginStart = marginH
+                    lp.marginEnd = marginH
+                    btn.layoutParams = lp
+                }
+            }
+        }
+    }
+
     private fun showSettingsDialog() {
-        val scroll = ScrollView(this)
+        val dm = resources.displayMetrics
+        val dp = dm.density
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.tv_bg))
+            isFocusable = false
+        }
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(40, 24, 40, 12)
+            setPadding((20 * dp).toInt(), (16 * dp).toInt(), (20 * dp).toInt(), (12 * dp).toInt())
         }
         scroll.addView(container)
 
+        val focusTint = ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf(android.R.attr.state_checked), intArrayOf()),
+            intArrayOf(
+                ContextCompat.getColor(this, R.color.tv_focus),
+                ContextCompat.getColor(this, R.color.tv_focus),
+                ContextCompat.getColor(this, R.color.tv_text_secondary)
+            )
+        )
+
         fun labeledInput(label: String, value: String, hintText: String = ""): EditText {
-            container.addView(TextView(this).apply { text = label; textSize = 13f })
+            container.addView(TextView(this).apply {
+                text = label
+                textSize = 13f
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tv_text_secondary))
+                setPadding(0, (4 * dp).toInt(), 0, (4 * dp).toInt())
+            })
             return EditText(this).apply {
                 setText(value)
                 hint = hintText
                 setSingleLine(true)
+                textSize = 14f
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tv_text_primary))
+                setHintTextColor(0xFF64748B.toInt())
+                setBackgroundResource(R.drawable.tv_input_bg)
+                setPadding((14 * dp).toInt(), (11 * dp).toInt(), (14 * dp).toInt(), (11 * dp).toInt())
+                isFocusable = true
+                isFocusableInTouchMode = true
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = (10 * dp).toInt() }
             }.also { container.addView(it) }
+        }
+
+        fun tvCheckBox(label: String, checked: Boolean): CheckBox {
+            return CheckBox(this).apply {
+                text = label
+                isChecked = checked
+                textSize = 13.5f
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tv_text_primary))
+                setBackgroundResource(R.drawable.tv_button_bg)
+                CompoundButtonCompat.setButtonTintList(this, focusTint)
+                setPadding((12 * dp).toInt(), (12 * dp).toInt(), (12 * dp).toInt(), (12 * dp).toInt())
+                isFocusable = true
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = (8 * dp).toInt() }
+            }
         }
 
         val etTunUrl = labeledInput("TunXBox HTTP адрес:", prefs.tunXboxBaseUrl, "http://127.0.0.1:8766")
@@ -2576,30 +2672,12 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val currentDebugToken = prefs.ensureDebugToken()
         val etDebugToken = labeledInput("Токен LAN-отладки / OTA (:8778):", currentDebugToken, "Bearer токен для push_to_tv.py")
 
-        val cbTimestamps = CheckBox(this).apply {
-            text = "Включать таймкоды в транскрипт"
-            isChecked = prefs.includeTimestamps
-        }
-        val cbAutoPrefetch = CheckBox(this).apply {
-            text = "Авто-префетч субтитров и кнопка «✨ Саммари» на видео"
-            isChecked = prefs.autoPrefetchTranscript
-        }
-        val cbAutoSummarize = CheckBox(this).apply {
-            text = "Тихо готовить саммари в фоне сразу при открытии видео"
-            isChecked = prefs.autoSummarizeOnOpen
-        }
-        val cbAutoTts = CheckBox(this).apply {
-            text = "Автоматически озвучивать готовый ответ ИИ (TTS)"
-            isChecked = prefs.autoReadTts
-        }
-        val cbDebugLan = CheckBox(this).apply {
-            text = "Разрешить LAN + UDP ${LanDiscoveryBeacon.DISCOVERY_PORT} (отладка и Wi-Fi OTA)"
-            isChecked = prefs.debugAllowLan
-        }
-        val cbAiPageActions = CheckBox(this).apply {
-            text = "Разрешать ИИ предлагать действия на открытых страницах (по подтверждению)"
-            isChecked = prefs.aiCanProposePageActions
-        }
+        val cbTimestamps = tvCheckBox("Включать таймкоды в транскрипт", prefs.includeTimestamps)
+        val cbAutoPrefetch = tvCheckBox("Авто-префетч субтитров и кнопка «✨ Саммари» на видео", prefs.autoPrefetchTranscript)
+        val cbAutoSummarize = tvCheckBox("Тихо готовить саммари в фоне сразу при открытии видео", prefs.autoSummarizeOnOpen)
+        val cbAutoTts = tvCheckBox("Автоматически озвучивать готовый ответ ИИ (TTS)", prefs.autoReadTts)
+        val cbAiPageActions = tvCheckBox("Разрешать ИИ предлагать действия на открытых страницах (по подтверждению)", prefs.aiCanProposePageActions)
+        val cbDebugLan = tvCheckBox("Разрешить LAN + UDP ${LanDiscoveryBeacon.DISCOVERY_PORT} (отладка и Wi-Fi OTA)", prefs.debugAllowLan)
         container.addView(cbTimestamps)
         container.addView(cbAutoPrefetch)
         container.addView(cbAutoSummarize)
@@ -2607,7 +2685,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         container.addView(cbAiPageActions)
         container.addView(cbDebugLan)
 
-        AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle("Настройки TubePilot TV")
             .setView(scroll)
             .setPositiveButton("Сохранить") { _, _ ->
@@ -2641,6 +2719,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }
             .setNegativeButton("Отмена", null)
             .show()
+        styleDialogForTv(dialog)
+        etTunUrl.requestFocus()
     }
 
     private fun isDescendantOf(view: View?, ancestor: View): Boolean {
@@ -2676,8 +2756,15 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private fun returnFocusToWebView() {
         val wv = activeWebView()
         wv.requestFocus()
-        wv.evaluateJavascript(navJs, null)
-        wv.evaluateJavascript("window.__tubePilotNav && window.__tubePilotNav.focusCurrentOrPickDown()", null)
+        wv.evaluateJavascript(
+            "(function(){if(!window.__tubePilotNav)return '__INIT__';return window.__tubePilotNav.focusCurrentOrPickDown();})()"
+        ) { raw ->
+            if (raw != null && raw.contains("__INIT__")) {
+                wv.evaluateJavascript(navJs) {
+                    wv.evaluateJavascript("window.__tubePilotNav && window.__tubePilotNav.focusCurrentOrPickDown()", null)
+                }
+            }
+        }
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -2800,9 +2887,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
         if (dir != null) {
             if (event.action == KeyEvent.ACTION_DOWN) {
+                val now = SystemClock.uptimeMillis()
+                if (event.repeatCount > 0 && now < spatialMoveBusyUntilMs) {
+                    return true
+                }
+                spatialMoveBusyUntilMs = now + 220L
                 val wv = activeWebView()
-                wv.evaluateJavascript(navJs, null)
-                wv.evaluateJavascript("window.__tubePilotNav.move('$dir')") { raw ->
+                val handleResult = { raw: String? ->
+                    spatialMoveBusyUntilMs = 0L
                     if (dir == "up" && raw != null) {
                         val unwrapped = runCatching {
                             if (raw.startsWith("\"")) JSONObject("{\"v\":$raw}").getString("v") else raw
@@ -2811,6 +2903,17 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         if (obj?.optBoolean("hitTopEdge", false) == true) {
                             focusTopNativeBar()
                         }
+                    }
+                }
+                wv.evaluateJavascript(
+                    "(function(){if(!window.__tubePilotNav)return '__INIT__';return window.__tubePilotNav.move('$dir');})()"
+                ) { raw ->
+                    if (raw != null && raw.contains("__INIT__")) {
+                        wv.evaluateJavascript(navJs) {
+                            wv.evaluateJavascript("window.__tubePilotNav.move('$dir')", handleResult)
+                        }
+                    } else {
+                        handleResult(raw)
                     }
                 }
             }
@@ -2898,7 +3001,6 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         val activeWv = activeWebView()
-        activeWv.evaluateJavascript(navJs, null)
         activeWv.evaluateJavascript("window.__tubePilotNav ? window.__tubePilotNav.dismissOverlay() : JSON.stringify({dismissed:false})") { raw ->
             val unwrapped = runCatching {
                 if (raw != null && raw.startsWith("\"")) JSONObject("{\"v\":$raw}").getString("v") else raw.orEmpty()
@@ -3138,6 +3240,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     }
                     "return_youtube" -> switchToYouTube()
                     "unload_ai" -> webAiPool.unloadInactiveTabs()
+                    "open_settings" -> showSettingsDialog()
                 }
             }
             return JSONObject().put("ok", true).put("action", action)

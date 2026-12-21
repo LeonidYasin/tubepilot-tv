@@ -204,7 +204,7 @@ def main() -> int:
 
     result = push_apk(target_host, target_port, apk_path, args.token, install=not args.no_install)
     print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 0 if result.get("ok") else 1
+    return 0 if (result.get("ok") or result.get("verified")) else 1
 
 
 if __name__ == "__main__":

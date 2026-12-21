@@ -266,7 +266,7 @@
             android:padding="8dp"
             android:visibility="gone">
 
-            <Button
+            <androidx.appcompat.widget.AppCompatButton
                 android:id="@+id/btnExtractTvCode"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
@@ -280,7 +280,7 @@
                 android:textColor="@color/tv_text_primary"
                 android:textSize="13sp" />
 
-            <Button
+            <androidx.appcompat.widget.AppCompatButton
                 android:id="@+id/btnExitTvMode"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
@@ -344,7 +344,7 @@
                         android:textSize="19sp"
                         android:textStyle="bold" />
 
-                    <Button
+                    <androidx.appcompat.widget.AppCompatButton
                         android:id="@+id/btnReturnYoutube"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
@@ -358,7 +358,7 @@
                         android:textColor="@color/tv_text_primary"
                         android:visibility="gone" />
 
-                    <Button
+                    <androidx.appcompat.widget.AppCompatButton
                         android:id="@+id/btnCloseMenu"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
@@ -382,7 +382,7 @@
                     android:textColor="@color/tv_text_secondary"
                     android:textSize="12sp" />
 
-                <Button
+                <androidx.appcompat.widget.AppCompatButton
                     android:id="@+id/btnOpenTabsHub"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -413,7 +413,7 @@
                     android:layout_marginBottom="8dp"
                     android:orientation="horizontal">
 
-                    <Button
+                    <androidx.appcompat.widget.AppCompatButton
                         android:id="@+id/btnCycleNavMode"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
@@ -428,7 +428,7 @@
                         android:textColor="@color/tv_text_primary"
                         android:textSize="14sp" />
 
-                    <Button
+                    <androidx.appcompat.widget.AppCompatButton
                         android:id="@+id/btnToggleToolbar"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
@@ -448,7 +448,7 @@
                     android:layout_marginBottom="8dp"
                     android:orientation="horizontal">
 
-                    <Button
+                    <androidx.appcompat.widget.AppCompatButton
                         android:id="@+id/btnYouTubeSignIn"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
@@ -462,7 +462,7 @@
                         android:textColor="@color/tv_text_primary"
                         android:textSize="14sp" />
 
-                    <Button
+                    <androidx.appcompat.widget.AppCompatButton
                         android:id="@+id/btnToggleUa"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
@@ -482,7 +482,7 @@
                     android:layout_marginBottom="12dp"
                     android:orientation="horizontal">
 
-                    <Button
+                    <androidx.appcompat.widget.AppCompatButton
                         android:id="@+id/btnBookmarks"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
@@ -496,7 +496,7 @@
                         android:textColor="@color/tv_text_primary"
                         android:textSize="14sp" />
 
-                    <Button
+                    <androidx.appcompat.widget.AppCompatButton
                         android:id="@+id/btnOpenUrl"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
@@ -510,7 +510,7 @@
                         android:textColor="@color/tv_text_primary"
                         android:textSize="14sp" />
 
-                    <Button
+                    <androidx.appcompat.widget.AppCompatButton
                         android:id="@+id/btnReloadPage"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
@@ -534,7 +534,7 @@
                     android:textSize="14sp"
                     android:textStyle="bold" />
 
-                <Button
+                <androidx.appcompat.widget.AppCompatButton
                     android:id="@+id/btnReadTranscript"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -548,7 +548,7 @@
                     android:textColor="@color/tv_text_primary"
                     android:textSize="14sp" />
 
-                <Button
+                <androidx.appcompat.widget.AppCompatButton
                     android:id="@+id/btnSummarizeVideo"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -562,7 +562,7 @@
                     android:textColor="@color/tv_text_primary"
                     android:textSize="14sp" />
 
-                <Button
+                <androidx.appcompat.widget.AppCompatButton
                     android:id="@+id/btnAskAboutVideo"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -576,7 +576,7 @@
                     android:textColor="@color/tv_text_primary"
                     android:textSize="14sp" />
 
-                <Button
+                <androidx.appcompat.widget.AppCompatButton
                     android:id="@+id/btnSummaryHistory"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -596,7 +596,7 @@
                     android:layout_marginBottom="12dp"
                     android:orientation="horizontal">
 
-                    <Button
+                    <androidx.appcompat.widget.AppCompatButton
                         android:id="@+id/btnSelectAiProvider"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
@@ -611,7 +611,7 @@
                         android:textColor="@color/tv_text_primary"
                         android:textSize="14sp" />
 
-                    <Button
+                    <androidx.appcompat.widget.AppCompatButton
                         android:id="@+id/btnUnloadAiTabs"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
@@ -641,7 +641,7 @@
                     android:layout_marginBottom="12dp"
                     android:orientation="horizontal">
 
-                    <Button
+                    <androidx.appcompat.widget.AppCompatButton
                         android:id="@+id/btnTunXboxProfiles"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
@@ -656,7 +656,7 @@
                         android:textColor="@color/tv_text_primary"
                         android:textSize="14sp" />
 
-                    <Button
+                    <androidx.appcompat.widget.AppCompatButton
                         android:id="@+id/btnTunXboxReload"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
@@ -685,7 +685,7 @@
                     android:layout_height="wrap_content"
                     android:orientation="horizontal">
 
-                    <Button
+                    <androidx.appcompat.widget.AppCompatButton
                         android:id="@+id/btnSettings"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
@@ -699,7 +699,7 @@
                         android:textColor="@color/tv_text_primary"
                         android:textSize="13sp" />
 
-                    <Button
+                    <androidx.appcompat.widget.AppCompatButton
                         android:id="@+id/btnAbout"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
@@ -713,7 +713,7 @@
                         android:textColor="@color/tv_text_primary"
                         android:textSize="13sp" />
 
-                    <Button
+                    <androidx.appcompat.widget.AppCompatButton
                         android:id="@+id/btnReadme"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
@@ -727,7 +727,7 @@
                         android:textColor="@color/tv_text_primary"
                         android:textSize="13sp" />
 
-                    <Button
+                    <androidx.appcompat.widget.AppCompatButton
                         android:id="@+id/btnHelp"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
@@ -1073,7 +1073,7 @@
                         android:textSize="17sp"
                         android:textStyle="bold" />
 
-                    <Button
+                    <androidx.appcompat.widget.AppCompatButton
                         android:id="@+id/btnCloseTabsHub"
                         android:layout_width="wrap_content"
                         android:layout_height="38dp"
@@ -1094,7 +1094,7 @@
                     android:layout_marginTop="10dp"
                     android:orientation="horizontal">
 
-                    <Button
+                    <androidx.appcompat.widget.AppCompatButton
                         android:id="@+id/btnTabsYoutube"
                         android:layout_width="0dp"
                         android:layout_height="40dp"
@@ -1109,7 +1109,7 @@
                         android:textColor="@color/tv_text_primary"
                         android:textSize="13sp" />
 
-                    <Button
+                    <androidx.appcompat.widget.AppCompatButton
                         android:id="@+id/btnTabsGoogle"
                         android:layout_width="0dp"
                         android:layout_height="40dp"
@@ -1124,7 +1124,7 @@
                         android:textColor="@color/tv_text_primary"
                         android:textSize="13sp" />
 
-                    <Button
+                    <androidx.appcompat.widget.AppCompatButton
                         android:id="@+id/btnTabsNewTab"
                         android:layout_width="0dp"
                         android:layout_height="40dp"
@@ -1157,7 +1157,7 @@
                     android:layout_height="wrap_content"
                     android:orientation="vertical" />
 
-                <Button
+                <androidx.appcompat.widget.AppCompatButton
                     android:id="@+id/btnTabsSendSelectedToAi"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"

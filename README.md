@@ -8,7 +8,7 @@
 - **Телеметрия всех фоновых вкладок (`:8778`):** `GET /api/v1/tabs` и параметр `tabId` для `GET /api/v1/snapshot?tabId=...` / `POST /api/v1/eval` позволяют читать любую открытую или фоновую вкладку напрямую.
 - **Локальное «⭐ Избранное» и вход в YouTube:** сохранение любимых видео и каналов без аккаунта Google, плюс панель извлечения кода активации (`youtube.com/tv` → `yt.be/activate`) и импорт cookies.
 - **Управление с TV-пульта (3 режима):**
-  - `D-Pad (по элементам)` — умная подсветка кликабельных элементов (`assets/js/tv_nav.js`) и автопрокрутка.
+  - `D-Pad (по элементам)` — быстрая пространственная подсветка кликабельных элементов (`assets/js/tv_nav.js` v3 с нативной проверкой видимости без лагов DOM), выход на верхнюю панель и автопрокрутка.
   - `Виртуальный курсор` — плавный курсор с ускорением, автоскроллом у краёв экрана и тапами (`CursorOverlayView`).
   - `Плеер` — перемотка ±10 сек, пауза/воспроизведение и fullscreen.
   - Открытие TV-меню по кнопке `MENU` или длинному удержанию `OK` (`> 0.55 с`).
@@ -25,7 +25,7 @@
 python3 scripts/push_to_tv.py --discover
 
 # Отправить новый APK и запустить установку (токен из Меню → Настройки → Копировать OTA-токен):
-python3 scripts/push_to_tv.py --apk app/build/outputs/apk/debug/tubepilot-tv-v0.11.0-debug.apk --token <TOKEN>
+python3 scripts/push_to_tv.py --apk app/build/outputs/apk/debug/tubepilot-tv-v0.12.0-debug.apk --token <TOKEN>
 ```
 
 ## Сборка на устройстве (ARM64 Android / AGY)
@@ -41,4 +41,4 @@ bash gradlew --no-daemon testDebugUnitTest assembleDebug \
   -Pandroid.aapt2FromMavenOverride="$PREFIX/bin/aapt2"
 ```
 
-Готовый APK сохраняется в `app/build/outputs/apk/debug/tubepilot-tv-v0.11.0-debug.apk`.
+Готовый APK сохраняется в `app/build/outputs/apk/debug/tubepilot-tv-v0.12.0-debug.apk`.
