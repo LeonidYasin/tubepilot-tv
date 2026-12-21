@@ -118,6 +118,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var btnToggleToolbar: Button
     private lateinit var btnToggleUa: Button
     private lateinit var btnToggleTheme: Button
+    private lateinit var btnPlayerSpeed: Button
     private lateinit var btnSelectAiProvider: Button
     private lateinit var tbSummarize: Button
     private lateinit var tbAiTab: Button
@@ -455,6 +456,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         btnToggleToolbar = findViewById(R.id.btnToggleToolbar)
         btnToggleUa = findViewById(R.id.btnToggleUa)
         btnToggleTheme = findViewById(R.id.btnToggleTheme)
+        btnPlayerSpeed = findViewById(R.id.btnPlayerSpeed)
         btnSelectAiProvider = findViewById(R.id.btnSelectAiProvider)
         tbSummarize = findViewById(R.id.tbSummarize)
         tbAiTab = findViewById(R.id.tbAiTab)
@@ -637,6 +639,24 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             applyThemePreference(reloadYouTube = true)
             updateMenuLabels()
             toast("Тема: ${prefs.themeMode.label}")
+        }
+        btnPlayerSpeed.setOnClickListener {
+            activeWebView().evaluateJavascript(
+                "window.__tubePilotNav ? window.__tubePilotNav.playerAction('cycleSpeed') : '{}'"
+            ) { raw ->
+                val unwrapped = runCatching {
+                    if (raw != null && raw.startsWith("\"")) JSONObject("{\"v\":$raw}").getString("v") else raw.orEmpty()
+                }.getOrDefault("")
+                val obj = runCatching { JSONObject(unwrapped) }.getOrNull()
+                if (obj?.optBoolean("ok") == true) {
+                    val rate = obj.optDouble("playbackRate", 1.0)
+                    val rateLabel = if (rate == rate.toInt().toDouble()) "${rate.toInt()}x" else "${rate}x"
+                    btnPlayerSpeed.text = "⚡ Скорость: $rateLabel"
+                    toast("Скорость видео: $rateLabel")
+                } else {
+                    toast("Откройте видео для смены скорости")
+                }
+            }
         }
         findViewById<Button>(R.id.btnClearCache).setOnClickListener { clearAppAndWebCache() }
         findViewById<Button>(R.id.btnAbout).setOnClickListener {
@@ -1069,15 +1089,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun setupYouTubeWebView() {
-        youtubeWebView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+        // Keep LAYER_TYPE_NONE so Chromium composes hardware video frames directly without HWUI FBO extra copies
+        youtubeWebView.setLayerType(View.LAYER_TYPE_NONE, null)
         youtubeWebView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
             databaseEnabled = true
             cacheMode = WebSettings.LOAD_DEFAULT
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                offscreenPreRaster = true
-            }
             mediaPlaybackRequiresUserGesture = false
             textZoom = 100
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
@@ -1104,8 +1122,41 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                TelemetryLogBuffer.record("WEB", "Start: ${url.orEmpty()}")
-                updateTvModeBarForUrl(url.orEmpty())
+                val u = url.orEmpty()
+                TelemetryLogBuffer.record("WEB", "Start: $u")
+                updateTvModeBarForUrl(u)
+                if (u.contains("youtube.com") && isTvDevice()) {
+                    view?.evaluateJavascript(
+                        """
+                        (function(){
+                          if (window.__tpTvPerfPatched) return;
+                          window.__tpTvPerfPatched = true;
+                          try {
+                            if (window.MediaSource && MediaSource.isTypeSupported) {
+                              var origMs = MediaSource.isTypeSupported.bind(MediaSource);
+                              MediaSource.isTypeSupported = function(t){
+                                if (/av01|av1/i.test(t)) return false;
+                                return origMs(t);
+                              };
+                            }
+                            if (navigator.mediaCapabilities && navigator.mediaCapabilities.decodingInfo) {
+                              var origMc = navigator.mediaCapabilities.decodingInfo.bind(navigator.mediaCapabilities);
+                              navigator.mediaCapabilities.decodingInfo = function(cfg){
+                                var ct = (cfg && cfg.video && cfg.video.contentType) || '';
+                                if (/av01|av1/i.test(ct)) return Promise.resolve({supported:false, smooth:false, powerEfficient:false});
+                                return origMc(cfg);
+                              };
+                            }
+                            var st = document.createElement('style');
+                            st.id = '__tp_tv_perf_css';
+                            st.textContent = '#cinematics, #cinematics-container, ytd-watch-flexy #cinematics canvas { display: none !important; }';
+                            (document.head || document.documentElement).appendChild(st);
+                          } catch(_) {}
+                        })()
+                        """.trimIndent(),
+                        null
+                    )
+                }
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {

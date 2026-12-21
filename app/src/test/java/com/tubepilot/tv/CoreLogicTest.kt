@@ -223,12 +223,12 @@ class CoreLogicTest {
 
     @Test
     fun credentialVaultEncodingAndEmailMaskingWorkCleanly() {
-        val encoded = CredentialVault.encodeRecord("leonid.yasin@gmail.com", "P@ss:w|ord123!")
+        val encoded = CredentialVault.encodeRecord("user.demo@example.com", "P@ss:w|ord123!")
         val decoded = CredentialVault.decodeRecord(encoded)
         assertTrue(decoded != null)
-        assertEquals("leonid.yasin@gmail.com", decoded!!.email)
+        assertEquals("user.demo@example.com", decoded!!.email)
         assertEquals("P@ss:w|ord123!", decoded.password)
-        assertEquals("le***@gmail.com", CredentialVault.maskEmail("leonid.yasin@gmail.com"))
+        assertEquals("us***@example.com", CredentialVault.maskEmail("user.demo@example.com"))
         assertTrue(CredentialVault.decodeRecord("") == null)
         assertTrue(CredentialVault.decodeRecord("corrupt-payload") == null)
     }

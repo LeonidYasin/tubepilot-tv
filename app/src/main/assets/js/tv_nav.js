@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  if (window.__tubePilotNav && window.__tubePilotNav.version === 10) return;
+  if (window.__tubePilotNav && window.__tubePilotNav.version >= 14) return;
 
   const RING_ID = "__tubepilot_focus_ring";
   let currentEl = null;
@@ -216,6 +216,7 @@
 
     const vw = window.innerWidth;
     const vh = window.innerHeight;
+    const popRect = openPopup ? openPopup.getBoundingClientRect() : null;
     const all = (openPopup || document).querySelectorAll(selector);
     const items = [];
     const seen = new Set();
@@ -233,6 +234,14 @@
       if (r.top < -vh * 0.45 || r.top > vh * 1.45) continue;
       if (r.left < -40 || r.left > vw * 1.25) continue;
       if (r.width > vw * 0.96 && r.height > vh * 0.92 && el.tagName !== "VIDEO") continue;
+
+      if (popRect) {
+        if (r.right < popRect.left + 4 || r.left > popRect.right - 4) continue;
+        if (el.classList && el.classList.contains("ytp-menuitem") &&
+          el.querySelector("button, input[type='range'], [role='slider']")) {
+          continue;
+        }
+      }
 
       if (!isElementVisibleFast(el, ariaCache, styleCache)) continue;
 
@@ -684,9 +693,12 @@
       else currentEl.pause();
     } else {
       try {
-        currentEl.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
-        currentEl.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true }));
-        currentEl.click();
+        if (location.pathname.indexOf("/watch") === 0) wakeUpYouTubePlayerControls();
+        if (typeof currentEl.click === "function") {
+          currentEl.click();
+        } else {
+          currentEl.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+        }
       } catch (_) {}
     }
     drawRingFor(currentEl);
@@ -828,12 +840,26 @@
       case "toggleMute":
         video.muted = !video.muted;
         break;
+      case "cycleSpeed": {
+        const rates = [1, 1.25, 1.5, 2, 0.75];
+        const cur = video.playbackRate || 1;
+        let nextIdx = 0;
+        for (let i = 0; i < rates.length; i++) {
+          if (Math.abs(cur - rates[i]) < 0.05) {
+            nextIdx = (i + 1) % rates.length;
+            break;
+          }
+        }
+        video.playbackRate = rates[nextIdx];
+        break;
+      }
       default:
         return JSON.stringify({ ok: false, reason: "unknown_cmd" });
     }
     return JSON.stringify({
       ok: true,
       paused: !!video.paused,
+      playbackRate: video.playbackRate || 1,
       currentTime: Math.floor(video.currentTime || 0),
       duration: Math.floor(video.duration || 0)
     });
@@ -876,10 +902,10 @@
     if (!isYoutubeTvPage() && (!currentEl || !currentEl.isConnected)) {
       clearFocusRing();
     }
-  }, 300);
+  }, 700);
 
   window.__tubePilotNav = {
-    version: 13,
+    version: 14,
     move,
     activate,
     focusCurrentOrPickDown,
