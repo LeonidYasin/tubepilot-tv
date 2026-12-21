@@ -152,6 +152,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var credentialVault: CredentialVault
     private var lastAutoFilledLoginStage: String = ""
     private var pendingRemoteAutoSubmitUntilMs: Long = 0L
+    private var autoFillWatchToken: Long = 0L
 
     private val directApiClient = DirectApiClient()
     private val tunXboxClient = TunXboxClient()
@@ -1074,17 +1075,15 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     checkGoogleLoginBlock(view, current)
                     if (current.contains("/signin/rejected")) {
                         pendingRemoteAutoSubmitUntilMs = 0L
+                        autoFillWatchToken++
                     } else if (credentialVault.hasCredentials()) {
-                        val shouldAutoSubmit = System.currentTimeMillis() < pendingRemoteAutoSubmitUntilMs
-                        if (current.contains("/challenge/pwd")) {
-                            pendingRemoteAutoSubmitUntilMs = 0L
-                        }
-                        mainHandler.postDelayed({ tryAutoFillGoogleSignIn(current, forceSubmit = shouldAutoSubmit) }, 350L)
+                        scheduleGoogleAutofillWatch(current)
                     }
                 } else {
                     googleBlockDialogShownForUrl = ""
                     lastAutoFilledLoginStage = ""
                     pendingRemoteAutoSubmitUntilMs = 0L
+                    autoFillWatchToken++
                 }
             }
 
@@ -1094,22 +1093,18 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 updateTvModeBarForUrl(current)
                 schedulePrefetchIfVideo(current)
                 if (current.contains("accounts.google.com") || current.contains("/signin")) {
-                    mainHandler.postDelayed({
-                        checkGoogleLoginBlock(view, current)
-                        if (current.contains("/signin/rejected")) {
-                            pendingRemoteAutoSubmitUntilMs = 0L
-                        } else if (credentialVault.hasCredentials()) {
-                            val shouldAutoSubmit = System.currentTimeMillis() < pendingRemoteAutoSubmitUntilMs
-                            if (current.contains("/challenge/pwd")) {
-                                pendingRemoteAutoSubmitUntilMs = 0L
-                            }
-                            tryAutoFillGoogleSignIn(current, forceSubmit = shouldAutoSubmit)
-                        }
-                    }, 350L)
+                    checkGoogleLoginBlock(view, current)
+                    if (current.contains("/signin/rejected")) {
+                        pendingRemoteAutoSubmitUntilMs = 0L
+                        autoFillWatchToken++
+                    } else if (credentialVault.hasCredentials()) {
+                        scheduleGoogleAutofillWatch(current)
+                    }
                 } else {
                     googleBlockDialogShownForUrl = ""
                     lastAutoFilledLoginStage = ""
                     pendingRemoteAutoSubmitUntilMs = 0L
+                    autoFillWatchToken++
                 }
             }
 
@@ -1652,6 +1647,32 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         )
     }
 
+    private fun scheduleGoogleAutofillWatch(url: String) {
+        val token = ++autoFillWatchToken
+        val delays = longArrayOf(350L, 1_100L, 2_100L, 3_400L, 5_000L)
+        delays.forEach { delayMs ->
+            mainHandler.postDelayed({
+                if (token != autoFillWatchToken) return@postDelayed
+                val liveUrl = youtubeWebView.url.orEmpty()
+                if (!liveUrl.contains("accounts.google.com") && !liveUrl.contains("/signin")) return@postDelayed
+                if (liveUrl.contains("/signin/rejected")) return@postDelayed
+                if (!credentialVault.hasCredentials()) return@postDelayed
+                val isPwdChallenge = liveUrl.contains("/challenge/pwd")
+                if (isPwdChallenge && lastAutoFilledLoginStage.startsWith("pwd:")) {
+                    autoFillWatchToken++
+                    return@postDelayed
+                }
+                val shouldAutoSubmit = System.currentTimeMillis() < pendingRemoteAutoSubmitUntilMs
+                tryAutoFillGoogleSignIn(liveUrl, forceSubmit = shouldAutoSubmit) { ok, _ ->
+                    if (ok && isPwdChallenge && lastAutoFilledLoginStage.startsWith("pwd:")) {
+                        pendingRemoteAutoSubmitUntilMs = 0L
+                        autoFillWatchToken++
+                    }
+                }
+            }, delayMs)
+        }
+    }
+
     private fun tryAutoFillGoogleSignIn(
         currentUrl: String,
         forceSubmit: Boolean,
@@ -1669,6 +1690,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val stageUrlKey = currentUrl.substringBefore('?')
         val skipDup = if (overrideCreds != null) "false" else "true"
         val lastStageJs = JSONObject.quote(lastAutoFilledLoginStage)
+        val isChallengePageJs = if (currentUrl.contains("/challenge/")) "true" else "false"
 
         val js = """
             (function(){
@@ -1677,21 +1699,32 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
               var doSubmit = $submitJs;
               var skipDup = $skipDup;
               var lastStage = $lastStageJs;
+              var isChallengePage = $isChallengePageJs;
               var isVis = function(el){
                 if (!el || el.disabled) return false;
                 var t = (el.type || '').toLowerCase();
-                if (t === 'hidden' || el.name === 'hiddenPassword') return false;
+                if (t === 'hidden' || t === 'checkbox' || t === 'radio' || t === 'button' || t === 'submit' || t === 'reset' || t === 'file' || t === 'image' || el.name === 'hiddenPassword') return false;
                 var st = window.getComputedStyle(el);
                 if (st.display === 'none' || st.visibility === 'hidden') return false;
                 var r = el.getBoundingClientRect();
                 return r.width > 10 && r.height > 10;
               };
               var allInputs = Array.from(document.querySelectorAll('input')).filter(isVis);
-              var pwdEl = allInputs.find(function(i){ return (i.type||'').toLowerCase() === 'password'; });
-              var emailEl = allInputs.find(function(i){
+              var pwdEl = allInputs.find(function(i){ return (i.type||'').toLowerCase() === 'password' || i.name === 'Passwd'; });
+              var emailEl = isChallengePage ? null : allInputs.find(function(i){
                 var ac = (i.getAttribute('autocomplete')||'').toLowerCase();
-                return i.id === 'identifierId' || i.name === 'identifier' || (i.type||'').toLowerCase() === 'email' || ac.indexOf('username') !== -1;
-              }) || allInputs[0];
+                var it = (i.type||'').toLowerCase();
+                return i.id === 'identifierId' || i.name === 'identifier' || i.name === 'Email' || it === 'email' || ac.indexOf('username') !== -1 || ac.indexOf('email') !== -1;
+              });
+
+              if (pwdEl && !pass) {
+                return JSON.stringify({
+                  ok: false,
+                  missingPassword: true,
+                  stage: 'pwd_missing:' + ${JSONObject.quote(stageUrlKey)},
+                  message: 'Логин сохранён, но пароль в хранилище пуст. Передайте пароль через 📱 QR или «⚡ Автозаполнение».'
+                });
+              }
 
               var target = null;
               var valueToSet = '';
@@ -1748,10 +1781,20 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }.getOrDefault("")
             val obj = runCatching { JSONObject(unwrapped) }.getOrNull()
             val ok = obj?.optBoolean("ok", false) == true
+            val missingPassword = obj?.optBoolean("missingPassword", false) == true
             val stage = obj?.optString("stage", "").orEmpty()
             val field = obj?.optString("field", "").orEmpty()
-            if (ok && stage.isNotEmpty()) {
+            if (missingPassword && stage.isNotEmpty() && lastAutoFilledLoginStage != stage) {
                 lastAutoFilledLoginStage = stage
+                pendingRemoteAutoSubmitUntilMs = 0L
+                autoFillWatchToken++
+                TelemetryLogBuffer.record("AUTH", "Vault password is empty on password step", isError = true)
+                toast(obj?.optString("message", "Пароль в хранилище пуст").orEmpty())
+            } else if (ok && stage.isNotEmpty()) {
+                lastAutoFilledLoginStage = stage
+                if (field == "password" && forceSubmit) {
+                    pendingRemoteAutoSubmitUntilMs = 0L
+                }
                 TelemetryLogBuffer.record("AUTH", "Vault autofill applied ($field)")
                 if (!forceSubmit && overrideCreds == null) {
                     val label = if (field == "password") "пароль подставлен" else "логин подставлен"
@@ -4290,6 +4333,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 put("webViewPackage", wvPkg ?: "unknown")
                 put("webAiPool", webAiPool.activeTabSummary())
                 put("tunXboxSummary", lastTunXboxSummary)
+                val (hasVaultEmail, hasVaultPassword) = credentialVault.statusFlags()
+                put("hasVaultEmail", hasVaultEmail)
+                put("hasVaultPassword", hasVaultPassword)
                 put("lastError", TelemetryLogBuffer.lastError)
             }
         }
@@ -4512,7 +4558,6 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 if (saveToVault) {
                     credentialVault.save(cleanEmail, password)
                     lastAutoFilledLoginStage = ""
-                    TelemetryLogBuffer.record("AUTH", "Vault saved encrypted credentials via /remote")
                 }
                 closeTvModal()
                 closeTvMenu()
@@ -4528,16 +4573,19 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     email = cleanEmail.ifBlank { existing?.email.orEmpty() },
                     password = password.ifEmpty { existing?.password.orEmpty() }
                 )
+                if (saveToVault) {
+                    TelemetryLogBuffer.record("AUTH", "Vault saved via /remote (email=${creds.email.isNotBlank()}, pass=${creds.password.isNotEmpty()})")
+                }
                 pendingRemoteAutoSubmitUntilMs = if (submit) System.currentTimeMillis() + 90_000L else 0L
 
                 if (!HistoryBackResolver.isTransientAuthUrl(curUrl)) {
                     val signInUrl = "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F"
                     TelemetryLogBuffer.record("AUTH", "Auto-opening Google Sign-In after /remote credential transfer")
                     youtubeWebView.loadUrl(signInUrl)
-                    val statusMsg = if (saveToVault) {
-                        "Сохранено! Открываю экран входа Google — логин и пароль подставятся автоматически."
-                    } else {
-                        "Открываю экран входа Google — данные подставятся автоматически."
+                    val statusMsg = when {
+                        creds.password.isEmpty() -> "Сохранено только имя/email (пароль пуст!). Открываю вход Google."
+                        saveToVault -> "Сохранено! Открываю экран входа Google — логин и пароль подставятся автоматически."
+                        else -> "Открываю экран входа Google — данные подставятся автоматически."
                     }
                     toast(statusMsg)
                     done.complete(

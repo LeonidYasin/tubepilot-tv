@@ -83,6 +83,12 @@ class CredentialVault(context: Context) {
         return !prefs.getString(KEY_PAYLOAD, null).isNullOrBlank()
     }
 
+    /** Returns (hasEmail, hasPassword) without exposing any stored values. */
+    fun statusFlags(): Pair<Boolean, Boolean> {
+        val rec = load() ?: return false to false
+        return rec.email.isNotBlank() to rec.password.isNotEmpty()
+    }
+
     fun save(email: String, password: String): Boolean {
         if (!isSupported()) return false
         val cleanEmail = email.trim()

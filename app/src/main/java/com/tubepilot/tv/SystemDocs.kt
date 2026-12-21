@@ -59,6 +59,8 @@ object SystemDocs {
             appendLine("• ОЗУ: доступно $availMb МБ из $totalMb МБ")
             appendLine("• WebView: $webViewPkg")
             appendLine("• $webAiPoolSummary")
+            val (hasEmail, hasPassword) = CredentialVault(context).statusFlags()
+            appendLine("• Хранилище входа (Android Keystore): логин=${if (hasEmail) "есть" else "нет"}, пароль=${if (hasPassword) "есть" else "ПУСТО"}")
             appendLine()
             appendLine("Журнал действий и ошибок (последние 35 событий, также доступен по :${prefs.debugServerPort}/api/v1/logs):")
             val lastErr = TelemetryLogBuffer.lastError
