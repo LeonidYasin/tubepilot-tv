@@ -84,6 +84,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private lateinit var prefs: AppPrefs
     private lateinit var rootContainer: FrameLayout
+    private lateinit var mainWorkspace: LinearLayout
     private lateinit var topToolbar: HorizontalScrollView
     private lateinit var tbTvCode: Button
     private lateinit var tbExitTvMode: Button
@@ -130,6 +131,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var modalFooter: LinearLayout
     private lateinit var btnCloseModal: Button
     private var modalReturnFocusView: View? = null
+    private var menuReturnFocusView: View? = null
+    private var tabsReturnFocusView: View? = null
+    private var readerReturnFocusView: View? = null
 
     private lateinit var webAiPool: WebAiPoolManager
     private lateinit var browserTabs: BrowserTabManager
@@ -315,6 +319,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun bindViews() {
         rootContainer = findViewById(R.id.rootContainer)
+        mainWorkspace = findViewById(R.id.mainWorkspace)
         topToolbar = findViewById(R.id.topToolbar)
         poolContainer = findViewById(R.id.poolContainer)
         youtubeWebView = findViewById(R.id.youtubeWebView)
@@ -633,18 +638,30 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun openTabsHub() {
         cursorOverlay.cursorEnabled = false
+        if (tabsOverlay.visibility != View.VISIBLE) {
+            tabsReturnFocusView = if (tvMenuOverlay.visibility == View.VISIBLE) {
+                menuReturnFocusView
+            } else {
+                window?.decorView?.findFocus() ?: currentFocus
+            }
+        }
         closeTvMenu()
         refreshTabsHubUi()
         tabsOverlay.visibility = View.VISIBLE
+        syncOverlayFocusContainment()
         applyBadgeUi()
         findViewById<Button>(R.id.btnTabsGoogle).requestFocus()
     }
 
     private fun closeTabsHub() {
+        if (tabsOverlay.visibility != View.VISIBLE) return
         tabsOverlay.visibility = View.GONE
+        syncOverlayFocusContainment()
         applyToolbarUi()
         applyNavModeUi()
-        activeWebView().requestFocus()
+        val prev = tabsReturnFocusView
+        tabsReturnFocusView = null
+        restoreFocusTarget(prev, activeWebView())
     }
 
     private fun refreshTabsHubUi() {
@@ -1060,20 +1077,23 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             if ((res == "true" || isRejectedUrl) && googleBlockDialogShownForUrl != currentUrl) {
                 googleBlockDialogShownForUrl = currentUrl
                 TelemetryLogBuffer.record("AUTH", "Google blocked WebView OAuth ($currentUrl)", isError = true)
-                AlertDialog.Builder(this)
-                    .setTitle("Google заблокировал WebView-вход")
-                    .setMessage("Google запрещает ввод пароля внутри любого Android WebView.\n\nВы можете:\n• Смотреть YouTube, сохранять в «⭐ Избранное», читать транскрипты и ИИ-резюме без входа;\n• Открыть вход через ТВ-код (yt.be/activate);\n• Или импортировать cookies из обычного браузера.")
-                    .setPositiveButton("Вход по ТВ-коду") { _, _ ->
-                        youtubeWebView.settings.userAgentString = SMART_TV_UA
-                        youtubeWebView.loadUrl(YOUTUBE_TV_URL)
-                    }
-                    .setNeutralButton("Импорт cookies") { _, _ ->
-                        showImportCookiesDialog()
-                    }
-                    .setNegativeButton("На YouTube") { _, _ ->
-                        returnToYouTubeHome()
-                    }
-                    .show()
+                showTvChoiceModal(
+                    title = "Google заблокировал WebView-вход",
+                    subtitle = "Google запрещает ввод пароля внутри любого Android WebView. В ТВ-режиме (📺 ТВ) вход работает по ТВ-коду yt.be/activate.",
+                    options = listOf(
+                        "1. 📺 Перейти в ТВ-режим (вход по yt.be/activate)" to {
+                            closeTvModal()
+                            openTvMode()
+                        },
+                        "2. 📱 Войти в обычный YouTube по QR (cookies)" to {
+                            showQrCookieLoginModal()
+                        },
+                        "3. ◀ Вернуться на обычный YouTube" to {
+                            closeTvModal()
+                            returnToYouTubeHome()
+                        }
+                    )
+                )
             }
         }
     }
@@ -1286,9 +1306,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun openTvMenu() {
         cursorOverlay.cursorEnabled = false
+        if (tvMenuOverlay.visibility != View.VISIBLE) {
+            menuReturnFocusView = window?.decorView?.findFocus() ?: currentFocus
+        }
         updateMenuLabels()
         refreshMenuStatus()
         tvMenuOverlay.visibility = View.VISIBLE
+        syncOverlayFocusContainment()
         applyBadgeUi()
         btnCycleNavMode.requestFocus()
 
@@ -1310,16 +1334,25 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun closeTvMenu() {
+        if (tvMenuOverlay.visibility != View.VISIBLE) return
         tvMenuOverlay.visibility = View.GONE
+        syncOverlayFocusContainment()
         applyToolbarUi()
         applyNavModeUi()
-        activeWebView().requestFocus()
+        val prev = menuReturnFocusView
+        menuReturnFocusView = null
+        if (tabsOverlay.visibility != View.VISIBLE &&
+            readerOverlay.visibility != View.VISIBLE &&
+            tvModalOverlay.visibility != View.VISIBLE
+        ) {
+            restoreFocusTarget(prev, activeWebView())
+        }
     }
 
     private fun showYouTubeSignInDialog() {
         showTvChoiceModal(
             title = "Вход в YouTube аккаунт",
-            subtitle = "ТВ-режим (youtube.com/tv) и обычный YouTube хранят вход раздельно. Выберите нужный вариант:",
+            subtitle = "Google не позволяет браузеру телефона автоматически отдать свои cookies локальной странице, а пароль в WebView блокирует.\nДля ТВ удобнее ТВ-режим (кнопка «📺 ТВ» — вход по yt.be/activate). Для обычного www.youtube.com можно разово передать cookies (Cookie-Editor JSON / cookies.txt) с ПК по QR:",
             options = listOf(
                 "1. Войти в ТВ-режим по QR (youtube.com/tv → yt.be/activate)" to {
                     closeTvModal()
@@ -1790,11 +1823,15 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             readerStatus.visibility = View.GONE
         }
         readerChipsBar.visibility = if (showChips) View.VISIBLE else View.GONE
+        if (readerOverlay.visibility != View.VISIBLE) {
+            readerReturnFocusView = window?.decorView?.findFocus() ?: currentFocus
+        }
         btnReaderDock.visibility = if (dockable) View.VISIBLE else View.GONE
         btnReaderRefresh.visibility = if (showRefresh) View.VISIBLE else View.GONE
         btnReaderExecuteActions.visibility = View.GONE
         btnReaderSendToAi.visibility = if (showSendToAi) View.VISIBLE else View.GONE
         readerOverlay.visibility = View.VISIBLE
+        syncOverlayFocusContainment()
         applyBadgeUi()
         findViewById<ScrollView>(R.id.readerScroll).scrollTo(0, 0)
         findViewById<Button>(R.id.btnReaderClose).requestFocus()
@@ -1803,14 +1840,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private fun closeReader() {
         activeAiJob?.cancel()
         stopTts()
+        if (readerOverlay.visibility != View.VISIBLE) return
         readerOverlay.visibility = View.GONE
+        syncOverlayFocusContainment()
         applyToolbarUi()
         applyNavModeUi()
-        if (tvMenuOverlay.visibility == View.VISIBLE) {
-            btnCycleNavMode.requestFocus()
-        } else {
-            activeWebView().requestFocus()
-        }
+        val prev = readerReturnFocusView
+        readerReturnFocusView = null
+        restoreFocusTarget(prev, btnCycleNavMode)
     }
 
     private fun toggleTtsReading() {
@@ -2938,12 +2975,17 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             if (chain.isEmpty()) btnCloseModal.nextFocusDownId = firstFooter.id
             footerButtons.forEachIndexed { i, btn ->
                 btn.nextFocusUpId = upTargetId
-                if (i > 0) btn.nextFocusLeftId = footerButtons[i - 1].id
-                if (i < footerButtons.size - 1) btn.nextFocusRightId = footerButtons[i + 1].id
+                btn.nextFocusDownId = btn.id
+                btn.nextFocusLeftId = if (i > 0) footerButtons[i - 1].id else btn.id
+                btn.nextFocusRightId = if (i < footerButtons.size - 1) footerButtons[i + 1].id else btn.id
             }
         }
+        btnCloseModal.nextFocusUpId = btnCloseModal.id
+        btnCloseModal.nextFocusLeftId = btnCloseModal.id
+        btnCloseModal.nextFocusRightId = btnCloseModal.id
 
         tvModalOverlay.visibility = View.VISIBLE
+        syncOverlayFocusContainment()
         modalScroll.isFocusable = false
         modalScroll.isFocusableInTouchMode = false
         modalScroll.scrollTo(0, 0)
@@ -2957,14 +2999,16 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         tvModalOverlay.visibility = View.GONE
         modalBody.removeAllViews()
         modalFooter.removeAllViews()
+        syncOverlayFocusContainment()
         val prev = modalReturnFocusView
         modalReturnFocusView = null
-        when {
-            readerOverlay.visibility == View.VISIBLE -> btnReaderDock.requestFocus()
-            tabsOverlay.visibility == View.VISIBLE -> (prev ?: btnTabsSendSelectedToAi).requestFocus()
-            tvMenuOverlay.visibility == View.VISIBLE -> (prev ?: btnCycleNavMode).requestFocus()
-            else -> activeWebView().requestFocus()
+        val fallback = when {
+            tabsOverlay.visibility == View.VISIBLE -> btnTabsSendSelectedToAi
+            readerOverlay.visibility == View.VISIBLE -> btnReaderDock
+            tvMenuOverlay.visibility == View.VISIBLE -> btnCycleNavMode
+            else -> activeWebView()
         }
+        restoreFocusTarget(prev, fallback)
     }
 
     private fun showTvChoiceModal(
@@ -3171,6 +3215,59 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun isDescendantOf(child: View?, parent: ViewGroup): Boolean {
+        var cur: Any? = child
+        while (cur is View) {
+            if (cur === parent) return true
+            cur = cur.parent
+        }
+        return false
+    }
+
+    private fun activeOverlayRoot(): ViewGroup? = when {
+        tvModalOverlay.visibility == View.VISIBLE -> tvModalOverlay
+        tabsOverlay.visibility == View.VISIBLE -> tabsOverlay
+        readerOverlay.visibility == View.VISIBLE -> readerOverlay
+        tvMenuOverlay.visibility == View.VISIBLE -> tvMenuOverlay
+        else -> null
+    }
+
+    private fun syncOverlayFocusContainment() {
+        val top = activeOverlayRoot()
+        val layers: List<ViewGroup> = listOf(mainWorkspace, tvMenuOverlay, readerOverlay, tabsOverlay, tvModalOverlay)
+        layers.forEach { layer ->
+            val allowed = (top == null && layer === mainWorkspace) || (layer === top)
+            layer.descendantFocusability = if (allowed) {
+                ViewGroup.FOCUS_AFTER_DESCENDANTS
+            } else {
+                ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            }
+        }
+    }
+
+    private fun restoreFocusTarget(candidate: View?, fallback: View?) {
+        val scope = activeOverlayRoot() ?: mainWorkspace
+        val validCandidate = candidate?.takeIf {
+            it.isAttachedToWindow &&
+                it.isFocusable &&
+                it.visibility == View.VISIBLE &&
+                isDescendantOf(it, scope)
+        }
+        if (scope === mainWorkspace) {
+            if (validCandidate != null && topToolbar.visibility == View.VISIBLE && isDescendantOf(validCandidate, topToolbar)) {
+                validCandidate.requestFocus()
+                activeWebView().evaluateJavascript("window.__tubePilotNav && window.__tubePilotNav.clearFocusRing()", null)
+            } else {
+                returnFocusToWebView()
+            }
+            return
+        }
+        val target = validCandidate
+            ?: fallback?.takeIf { it.isAttachedToWindow && it.isFocusable && it.visibility == View.VISIBLE && isDescendantOf(it, scope) }
+            ?: scope
+        target.requestFocus()
+    }
+
     private fun tryMoveNativeFocus(code: Int): Boolean {
         val dir = when (code) {
             KeyEvent.KEYCODE_DPAD_UP -> View.FOCUS_UP
@@ -3180,11 +3277,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             else -> 0
         }
         if (dir == 0) return false
-        val focused = window?.decorView?.findFocus() ?: currentFocus
-        val root = window?.decorView as? ViewGroup
-        val next = focused?.focusSearch(dir)
-            ?: if (focused != null && root != null) {
-                android.view.FocusFinder.getInstance().findNextFocus(root, focused, dir)
+        val scopeRoot = activeOverlayRoot() ?: mainWorkspace
+        val focused = window?.decorView?.findFocus()?.takeIf { isDescendantOf(it, scopeRoot) }
+            ?: scopeRoot.findFocus()
+        val next = focused?.focusSearch(dir)?.takeIf { isDescendantOf(it, scopeRoot) }
+            ?: if (focused != null) {
+                android.view.FocusFinder.getInstance().findNextFocus(scopeRoot, focused, dir)
+                    ?.takeIf { isDescendantOf(it, scopeRoot) }
             } else null
         return next != null && next !== focused && next.requestFocus(dir)
     }
@@ -3213,14 +3312,22 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             return true
         }
 
-        if (tvModalOverlay.visibility == View.VISIBLE ||
-            readerOverlay.visibility == View.VISIBLE ||
-            tabsOverlay.visibility == View.VISIBLE ||
-            tvMenuOverlay.visibility == View.VISIBLE
-        ) {
-            if (super.dispatchKeyEvent(event)) return true
+        if (activeOverlayRoot() != null) {
+            val isDirKey = code == KeyEvent.KEYCODE_DPAD_UP ||
+                code == KeyEvent.KEYCODE_DPAD_DOWN ||
+                code == KeyEvent.KEYCODE_DPAD_LEFT ||
+                code == KeyEvent.KEYCODE_DPAD_RIGHT
+            if (super.dispatchKeyEvent(event)) {
+                // Clamp accidental Android focus escape if FocusSearch moved outside topmost overlay
+                val nowFocus = window?.decorView?.findFocus()
+                val scope = activeOverlayRoot()
+                if (scope != null && nowFocus != null && !isDescendantOf(nowFocus, scope)) {
+                    restoreFocusTarget(null, btnCloseModal)
+                }
+                return true
+            }
             if (event.action == KeyEvent.ACTION_DOWN && tryMoveNativeFocus(code)) return true
-            return false
+            return isDirKey
         }
 
         // Allow seamless D-Pad navigation across native top toolbar
@@ -3401,20 +3508,36 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         return super.dispatchKeyEvent(event)
     }
 
+    private fun navigateBackOutOfAuth(wv: WebView): Boolean {
+        val list = wv.copyBackForwardList()
+        val urls = (0 until list.size).map { idx -> list.getItemAtIndex(idx)?.url.orEmpty() }
+        val steps = HistoryBackResolver.resolveSafeBackSteps(urls, list.currentIndex)
+        lastBackPressMs = 0L
+        return if (steps < 0) {
+            wv.goBackOrForward(steps)
+            true
+        } else if (wv === youtubeWebView) {
+            returnToYouTubeHome()
+            true
+        } else {
+            false
+        }
+    }
+
     private fun handleBackNavigation() {
         if (tvModalOverlay.visibility == View.VISIBLE) {
             lastBackPressMs = 0L
             closeTvModal()
             return
         }
-        if (readerOverlay.visibility == View.VISIBLE) {
-            lastBackPressMs = 0L
-            closeReader()
-            return
-        }
         if (tabsOverlay.visibility == View.VISIBLE) {
             lastBackPressMs = 0L
             closeTabsHub()
+            return
+        }
+        if (readerOverlay.visibility == View.VISIBLE) {
+            lastBackPressMs = 0L
+            closeReader()
             return
         }
         if (tvMenuOverlay.visibility == View.VISIBLE) {
@@ -3434,6 +3557,12 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         val activeWv = activeWebView()
+        val preUrl = activeWv.url.orEmpty()
+        if (activeWv === youtubeWebView && HistoryBackResolver.isTransientAuthUrl(preUrl)) {
+            navigateBackOutOfAuth(activeWv)
+            return
+        }
+
         activeWv.evaluateJavascript("window.__tubePilotNav ? window.__tubePilotNav.dismissOverlay() : JSON.stringify({dismissed:false})") { raw ->
             val unwrapped = runCatching {
                 if (raw != null && raw.startsWith("\"")) JSONObject("{\"v\":$raw}").getString("v") else raw.orEmpty()
@@ -3474,9 +3603,28 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 return@evaluateJavascript
             }
             if (activeWv.canGoBack()) {
-                lastBackPressMs = 0L
-                activeWv.goBack()
-                return@evaluateJavascript
+                if (activeWv === youtubeWebView) {
+                    val list = activeWv.copyBackForwardList()
+                    val prevItemUrl = list.getItemAtIndex(list.currentIndex - 1)?.url.orEmpty()
+                    if (HistoryBackResolver.isTransientAuthUrl(prevItemUrl)) {
+                        val urls = (0 until list.size).map { idx -> list.getItemAtIndex(idx)?.url.orEmpty() }
+                        val safeSteps = HistoryBackResolver.resolveSafeBackSteps(urls, list.currentIndex)
+                        if (safeSteps < 0) {
+                            lastBackPressMs = 0L
+                            activeWv.goBackOrForward(safeSteps)
+                            return@evaluateJavascript
+                        }
+                        // No real page before abandoned login -> treat as root instead of backing into login
+                    } else {
+                        lastBackPressMs = 0L
+                        activeWv.goBack()
+                        return@evaluateJavascript
+                    }
+                } else {
+                    lastBackPressMs = 0L
+                    activeWv.goBack()
+                    return@evaluateJavascript
+                }
             }
             if (!isMainYouTubeVisible()) {
                 lastBackPressMs = 0L

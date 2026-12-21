@@ -195,4 +195,27 @@ class CoreLogicTest {
         assertTrue(fromNetscape[0].header.contains("LOGIN_INFO=secret_val; Domain=.youtube.com; Path=/; Secure; HttpOnly"))
         assertEquals("https://accounts.google.com", fromNetscape[1].url)
     }
+
+    @Test
+    fun historyBackResolverSkipsGoogleAuthRedirectLoops() {
+        val urls = listOf(
+            "https://www.youtube.com/watch?v=abc",
+            "https://www.youtube.com/signin?next=%2F",
+            "https://accounts.google.com/ServiceLogin?service=youtube",
+            "https://accounts.google.com/v3/signin/identifier"
+        )
+        assertEquals(-3, HistoryBackResolver.resolveSafeBackSteps(urls, 3))
+
+        val noOrigin = listOf(
+            "https://accounts.google.com/ServiceLogin?service=youtube",
+            "https://accounts.google.com/v3/signin/identifier"
+        )
+        assertEquals(0, HistoryBackResolver.resolveSafeBackSteps(noOrigin, 1))
+
+        val normal = listOf(
+            "https://www.youtube.com/",
+            "https://www.youtube.com/results?search_query=tv"
+        )
+        assertEquals(-1, HistoryBackResolver.resolveSafeBackSteps(normal, 1))
+    }
 }
