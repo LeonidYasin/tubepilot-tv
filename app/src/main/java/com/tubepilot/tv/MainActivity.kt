@@ -1398,21 +1398,20 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
         val btnSave = createModalButton("💾 Сохранить и войти") {
             val raw = input.text.toString().trim()
-            if (raw.isNotEmpty()) {
-                val pairs = raw.split(";", "\n").map { it.trim() }.filter { it.contains("=") }
+            val entries = CookieImportParser.parseToEntries(raw)
+            if (entries.isNotEmpty()) {
                 val cm = CookieManager.getInstance()
-                pairs.forEach { p ->
-                    val line = if (p.contains("Domain=", ignoreCase = true)) p else "$p; Domain=.youtube.com; Path=/; Secure"
-                    cm.setCookie("https://www.youtube.com", line)
+                entries.forEach { entry ->
+                    cm.setCookie(entry.url, entry.header)
                 }
                 cm.flush()
-                TelemetryLogBuffer.record("AUTH", "Imported ${pairs.size} cookies for .youtube.com")
+                TelemetryLogBuffer.record("AUTH", "Imported ${entries.size} cookies for YouTube")
                 closeTvModal()
                 returnToYouTubeHome()
                 closeTvMenu()
-                toast("Импортировано ${pairs.size} cookie")
+                toast("Импортировано ${entries.size} cookie")
             } else {
-                toast("Вставьте строку cookies")
+                toast("Вставьте cookies (строка, JSON или cookies.txt)")
             }
         }
         val btnQr = createModalButton("📱 Показать QR") { showQrCookieLoginModal() }
@@ -3420,14 +3419,39 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 TelemetryLogBuffer.record("KEY", "BACK dismissed web overlay ($unwrapped)")
                 return@evaluateJavascript
             }
+            val curUrl = activeWv.url.orEmpty()
+            if (curUrl.contains("youtube.com/tv#/watch")) {
+                lastBackPressMs = 0L
+                activeWv.evaluateJavascript(
+                    """
+                    (function(){
+                      var fireEsc = function(){
+                        var t = document.activeElement || document.body || document;
+                        ['keydown','keyup'].forEach(function(ev){
+                          t.dispatchEvent(new KeyboardEvent(ev,{key:'Escape',code:'Escape',keyCode:27,which:27,bubbles:true,cancelable:true}));
+                        });
+                      };
+                      fireEsc();
+                      setTimeout(function(){
+                        if (location.href.indexOf('youtube.com/tv#/watch') !== -1) fireEsc();
+                      }, 90);
+                    })()
+                    """.trimIndent(),
+                    null
+                )
+                return@evaluateJavascript
+            }
+            if (curUrl.contains("youtube.com/tv#/") && !curUrl.endsWith("/tv#/")) {
+                lastBackPressMs = 0L
+                activeWv.evaluateJavascript(
+                    "['keydown','keyup'].forEach(function(ev){document.dispatchEvent(new KeyboardEvent(ev,{key:'Escape',code:'Escape',keyCode:27,which:27,bubbles:true,cancelable:true}));})",
+                    null
+                )
+                return@evaluateJavascript
+            }
             if (activeWv.canGoBack()) {
                 lastBackPressMs = 0L
                 activeWv.goBack()
-                return@evaluateJavascript
-            }
-            if (activeWv.url.orEmpty().contains("youtube.com/tv#/watch")) {
-                lastBackPressMs = 0L
-                activeWv.evaluateJavascript("history.back()", null)
                 return@evaluateJavascript
             }
             if (!isMainYouTubeVisible()) {
@@ -3667,25 +3691,21 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         override fun importCookies(url: String, cookies: List<String>): JSONObject {
             val cm = CookieManager.getInstance()
-            cookies.forEach { rawCookie ->
-                val formatted = if (rawCookie.contains("Domain=", ignoreCase = true)) {
-                    rawCookie
-                } else {
-                    "$rawCookie; Domain=.youtube.com; Path=/; Secure"
-                }
-                cm.setCookie(url, formatted)
+            val entries = cookies.flatMap { CookieImportParser.parseToEntries(it, url) }
+            entries.forEach { entry ->
+                cm.setCookie(entry.url, entry.header)
             }
             cm.flush()
-            TelemetryLogBuffer.record("AUTH", "Imported ${cookies.size} cookies via telemetry/QR API")
-            if (cookies.isNotEmpty()) {
+            TelemetryLogBuffer.record("AUTH", "Imported ${entries.size} cookies via telemetry/QR API")
+            if (entries.isNotEmpty()) {
                 mainHandler.post {
                     closeTvModal()
                     closeTvMenu()
                     returnToYouTubeHome()
-                    toast("Cookies (${cookies.size}) приняты — обновляю YouTube!")
+                    toast("Cookies (${entries.size}) приняты — обновляю YouTube!")
                 }
             }
-            return JSONObject().put("ok", true).put("count", cookies.size)
+            return JSONObject().put("ok", true).put("count", entries.size)
         }
 
         override fun captureScreenshotPng(): ByteArray? {

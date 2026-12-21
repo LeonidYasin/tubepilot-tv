@@ -151,11 +151,10 @@ class DebugTelemetryServer(
                     val arr = req.optJSONArray("cookies")
                     val parsedList = if (arr != null) {
                         (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
+                            .flatMap { CookieImportParser.parseToEntries(it, url) }
+                            .map { it.header }
                     } else {
-                        req.optString("rawCookies", "")
-                            .split(";", "\n")
-                            .map { it.trim() }
-                            .filter { it.contains("=") }
+                        CookieImportParser.parseToEntries(req.optString("rawCookies", ""), url).map { it.header }
                     }
                     jsonOk(backend.importCookies(url, parsedList))
                 }
@@ -213,10 +212,10 @@ class DebugTelemetryServer(
                 <h2>TubePilot TV — Передача cookies YouTube</h2>
                 <p>Google запрещает прямой вход в WebView и не даёт QR-вход для обычного <code>www.youtube.com</code>. Чтобы войти в обычный режим без ввода пароля с пульта:</p>
                 <ol>
-                  <li>Откройте <code>youtube.com</code> в браузере (на ПК/телефоне под своим аккаунтом) и скопируйте cookies (<code>SID=...; HSID=...; SAPISID=...</code>, например расширением Cookie-Editor или в консоли <code>copy(document.cookie)</code>).</li>
-                  <li>Вставьте строку ниже и нажмите кнопку — приставка сразу перезагрузит обычный YouTube с вашим аккаунтом.</li>
+                  <li>Откройте <code>youtube.com</code> в браузере (на ПК/телефоне под своим аккаунтом) и экспортируйте cookies любым способом: строкой <code>SID=...; HSID=...; SAPISID=...</code>, JSON из расширения <b>Cookie-Editor</b> (сохраняет важные <code>HttpOnly</code>-ключи) или Netscape <code>cookies.txt</code>.</li>
+                  <li>Вставьте текст ниже и нажмите кнопку — приставка сразу перезагрузит обычный YouTube с вашим аккаунтом.</li>
                 </ol>
-                <textarea id="ck" placeholder="SID=...; HSID=...; SAPISID=..."></textarea>
+                <textarea id="ck" placeholder="Cookie-Editor JSON, Netscape cookies.txt или SID=...; HSID=...; SAPISID=..."></textarea>
                 <button onclick="sendCookies()">Отправить на ТВ и войти</button>
                 <div class="msg" id="msg"></div>
               </div>

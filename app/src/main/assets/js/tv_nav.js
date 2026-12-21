@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  if (window.__tubePilotNav && window.__tubePilotNav.version === 7) return;
+  if (window.__tubePilotNav && window.__tubePilotNav.version === 8) return;
 
   const RING_ID = "__tubepilot_focus_ring";
   let currentEl = null;
@@ -260,19 +260,23 @@
 
   function ensureTvWatchControlsVisible() {
     if (location.href.indexOf("youtube.com/tv#/watch") === -1) return false;
-    const ctrl = document.querySelector("ytlr-progress-bar, ytlr-transport-controls-renderer yt-button-container");
-    if (ctrl) {
-      const r = ctrl.getBoundingClientRect();
-      if (r.width > 12 && r.height > 12) return false;
-    }
+    const watchRoot = document.querySelector("ytlr-watch-default");
+    const hasVisibleBtn = watchRoot && Array.from(watchRoot.querySelectorAll("yt-button-container")).some((b) => {
+      const r = b.getBoundingClientRect();
+      const st = window.getComputedStyle(b);
+      return r.width > 12 && r.height > 12 && st.visibility !== "hidden" && st.display !== "none" && parseFloat(st.opacity || "1") >= 0.05;
+    });
+    if (watchRoot && !watchRoot.classList.contains("w5tnte") && hasVisibleBtn) return false;
     const now = Date.now();
     if (now - lastTvWatchWakeTs < 1500) return false;
     lastTvWatchWakeTs = now;
-    const watchRoot = document.querySelector("ytlr-watch-default");
-    const vid = document.querySelector("video");
     try {
-      if (watchRoot) watchRoot.click();
-      else if (vid) vid.click();
+      const target = watchRoot || document.body || document;
+      ["keydown", "keyup"].forEach((ev) => {
+        target.dispatchEvent(new KeyboardEvent(ev, {
+          key: "ArrowDown", code: "ArrowDown", keyCode: 40, which: 40, bubbles: true, cancelable: true
+        }));
+      });
       return true;
     } catch (_) {
       return false;
@@ -288,14 +292,15 @@
     if (ensureTvWatchControlsVisible()) {
       // Let YouTube TV OSD controls appear first instead of jumping straight to toolbar
       setTimeout(() => {
-        const playBtn = document.querySelector("yt-button-container[aria-label*='Воспроизвести' i], yt-button-container[aria-label*='Пауза' i], yt-button-container[aria-label*='Play' i], yt-button-container[aria-label*='Pause' i]") ||
-          document.querySelector("yt-button-container, ytlr-progress-bar");
-        if (playBtn) {
+        const playBtn = document.querySelector(
+          "ytlr-watch-default yt-button-container[aria-label*='Воспроизвести' i], ytlr-watch-default yt-button-container[aria-label*='Приостановить' i], ytlr-watch-default yt-button-container[aria-label*='Пауза' i], ytlr-watch-default yt-button-container[aria-label*='Play' i], ytlr-watch-default yt-button-container[aria-label*='Pause' i]"
+        ) || document.querySelector("ytlr-watch-default yt-button-container, ytlr-watch-default ytlr-progress-bar");
+        if (playBtn && isSingleElInteractive(playBtn)) {
           currentEl = playBtn;
           try { playBtn.focus({ preventScroll: true }); } catch (_) {}
           drawRingFor(playBtn);
         }
-      }, 150);
+      }, 180);
       return JSON.stringify({ ok: true, hitTopEdge: false, hitBottomEdge: false, wokeControls: true });
     }
     const items = collectCandidates();

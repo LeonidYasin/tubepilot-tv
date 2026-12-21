@@ -169,4 +169,30 @@ class CoreLogicTest {
         assertTrue(matrix.any { it })
         assertTrue(matrix.any { !it })
     }
+
+    @Test
+    fun cookieImportParserSupportsHeaderJsonAndNetscapeFormats() {
+        val fromHeader = CookieImportParser.parseToEntries("SID=abc123; HSID=xyz789")
+        assertEquals(2, fromHeader.size)
+        assertEquals("https://www.youtube.com", fromHeader[0].url)
+        assertTrue(fromHeader[0].header.contains("SID=abc123; Domain=.youtube.com"))
+
+        val fromJson = CookieImportParser.parseToEntries(
+            """[{"name":"SID","value":"v1","domain":".google.com","path":"/","secure":true,"httpOnly":true},{"name":"PREF","value":"f6=400","domain":".youtube.com"},{"name":"OTHER","value":"skip","domain":".example.com"}]"""
+        )
+        assertEquals(2, fromJson.size)
+        assertEquals("https://accounts.google.com", fromJson[0].url)
+        assertTrue(fromJson[0].header.contains("SID=v1; Domain=.google.com; Path=/; Secure; HttpOnly"))
+        assertEquals("https://www.youtube.com", fromJson[1].url)
+
+        val netscape = """
+            # Netscape HTTP Cookie File
+            #HttpOnly_.youtube.com	TRUE	/	TRUE	1893456000	LOGIN_INFO	secret_val
+            .google.com	TRUE	/	TRUE	1893456000	HSID	hsid_val
+        """.trimIndent()
+        val fromNetscape = CookieImportParser.parseToEntries(netscape)
+        assertEquals(2, fromNetscape.size)
+        assertTrue(fromNetscape[0].header.contains("LOGIN_INFO=secret_val; Domain=.youtube.com; Path=/; Secure; HttpOnly"))
+        assertEquals("https://accounts.google.com", fromNetscape[1].url)
+    }
 }
