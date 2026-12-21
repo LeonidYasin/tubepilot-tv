@@ -418,7 +418,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         tbExitTvMode = findViewById(R.id.tbExitTvMode)
         tbTvCode.setOnClickListener { extractTvActivationCode() }
         tbExitTvMode.setOnClickListener {
-            returnToYouTubeHome()
+            if (youtubeWebView.url.orEmpty().contains("youtube.com/tv")) {
+                returnToYouTubeHome()
+            } else {
+                openTvMode()
+            }
         }
 
         hudPill.setOnClickListener { openTvMenu() }
@@ -612,6 +616,19 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         applyToolbarUi()
         applyNavModeUi()
         updateMenuLabels()
+    }
+
+    private fun openTvMode() {
+        webAiPool.hideAllTabsToBackground()
+        browserTabs.hideAllTabs()
+        youtubeWebView.visibility = View.VISIBLE
+        youtubeWebView.settings.userAgentString = SMART_TV_UA
+        youtubeWebView.loadUrl(YOUTUBE_TV_URL)
+        TelemetryLogBuffer.record("AUTH", "Opened youtube.com/tv mode via top bar / menu")
+        applyToolbarUi()
+        applyNavModeUi()
+        updateMenuLabels()
+        youtubeWebView.requestFocus()
     }
 
     private fun openTabsHub() {
@@ -867,6 +884,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             else -> "🗂"
         }
         applyBadgeUi()
+        updateTvModeBarForUrl(youtubeWebView.url.orEmpty())
     }
 
     private fun setupTts() {
@@ -993,13 +1011,23 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun updateTvModeBarForUrl(url: String) {
-        val isTvPage = url.contains("youtube.com/tv") && webAiPool.visibleProviderId == null
-        tbExitTvMode.visibility = if (isTvPage && customView == null) View.VISIBLE else View.GONE
-        if (!isTvPage || customView != null) {
+        val onMainYouTube = isMainYouTubeVisible() && customView == null
+        val isTvPage = onMainYouTube && url.contains("youtube.com/tv")
+        if (!onMainYouTube) {
+            tbExitTvMode.visibility = View.GONE
             tbTvCode.visibility = View.GONE
-        } else {
+            return
+        }
+        tbExitTvMode.visibility = View.VISIBLE
+        if (isTvPage) {
+            tbExitTvMode.text = "◀ Обычный YT"
+            tbExitTvMode.contentDescription = "Вернуться на обычный YouTube"
             refreshTvCodeButtonVisibility()
             mainHandler.postDelayed({ refreshTvCodeButtonVisibility() }, 1_100L)
+        } else {
+            tbExitTvMode.text = "📺 ТВ"
+            tbExitTvMode.contentDescription = "Открыть ТВ-режим (youtube.com/tv)"
+            tbTvCode.visibility = View.GONE
         }
     }
 
@@ -1223,6 +1251,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         } ?: browserTabs.currentVisibleTab()?.let { "WEB" } ?: "YT"
         hudPill.text = if (tabLabel == "YT") "☰" else "☰ $tabLabel"
         applyBadgeUi()
+        updateTvModeBarForUrl(youtubeWebView.url.orEmpty())
     }
 
     private fun updateMenuLabels() {
@@ -1294,11 +1323,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             options = listOf(
                 "1. Войти в ТВ-режим по QR (youtube.com/tv → yt.be/activate)" to {
                     closeTvModal()
-                    webAiPool.hideAllTabsToBackground()
-                    youtubeWebView.visibility = View.VISIBLE
-                    youtubeWebView.settings.userAgentString = SMART_TV_UA
-                    youtubeWebView.loadUrl(YOUTUBE_TV_URL)
-                    TelemetryLogBuffer.record("AUTH", "Opened youtube.com/tv for yt.be/activate sign-in")
+                    openTvMode()
                     closeTvMenu()
                 },
                 "2. 📱 Войти в обычный YouTube по QR (со смартфона/ПК по Wi-Fi)" to {

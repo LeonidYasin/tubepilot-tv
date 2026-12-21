@@ -193,7 +193,7 @@
                     android:layout_height="34dp"
                     android:layout_marginEnd="3dp"
                     android:background="@drawable/tv_button_bg"
-                    android:contentDescription="Обычный YouTube"
+                    android:contentDescription="Открыть ТВ-режим (youtube.com/tv)"
                     android:focusable="true"
                     android:gravity="center"
                     android:minWidth="0dp"
@@ -202,11 +202,11 @@
                     android:paddingTop="0dp"
                     android:paddingEnd="8dp"
                     android:paddingBottom="0dp"
-                    android:text="◀ Обычный YT"
+                    android:text="📺 ТВ"
                     android:textAllCaps="false"
                     android:textColor="@color/tv_text_primary"
                     android:textSize="12sp"
-                    android:visibility="gone" />
+                    android:visibility="visible" />
 
                 <androidx.appcompat.widget.AppCompatButton
                     android:id="@+id/tbMenu"
