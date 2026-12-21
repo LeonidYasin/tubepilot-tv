@@ -1275,48 +1275,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 val u = url.orEmpty()
                 TelemetryLogBuffer.record("WEB", "Start: $u")
                 updateTvModeBarForUrl(u)
-                if (u.contains("youtube.com") && isTvDevice()) {
-                    view?.evaluateJavascript(
-                        """
-                        (function(){
-                          if (window.__tpTvPerfPatched) return;
-                          window.__tpTvPerfPatched = true;
-                          try {
-                            if (window.MediaSource && MediaSource.isTypeSupported &&
-                                MediaSource.isTypeSupported('video/mp4; codecs="avc1.4d401f"')) {
-                              var origMs = MediaSource.isTypeSupported.bind(MediaSource);
-                              MediaSource.isTypeSupported = function(t){
-                                if (/vp9|vp09|vp8|av01|av1/i.test(t)) return false;
-                                return origMs(t);
-                              };
-                            }
-                            if (navigator.mediaCapabilities && navigator.mediaCapabilities.decodingInfo) {
-                              var origMc = navigator.mediaCapabilities.decodingInfo.bind(navigator.mediaCapabilities);
-                              navigator.mediaCapabilities.decodingInfo = function(cfg){
-                                var ct = (cfg && cfg.video && cfg.video.contentType) || '';
-                                var fr = (cfg && cfg.video && cfg.video.framerate) ? Number(cfg.video.framerate) : 0;
-                                if (/vp9|vp09|vp8|av01|av1/i.test(ct) || fr > 32) {
-                                  return Promise.resolve({supported:false, smooth:false, powerEfficient:false});
-                                }
-                                return origMc(cfg);
-                              };
-                            }
-                            var st = document.createElement('style');
-                            st.id = '__tp_tv_perf_css';
-                            st.textContent = '#cinematics, #cinematics-container, ytd-watch-flexy #cinematics canvas, ytd-moving-thumbnail-renderer, ytd-watch-flexy[fullscreen] #secondary, ytd-watch-flexy[fullscreen] #below, ytd-watch-flexy[fullscreen] #masthead-container, ytd-watch-flexy[fullscreen] ytd-miniplayer, ytd-watch-flexy #chat-container { display: none !important; } *:focus, *:focus-visible { outline: none !important; }';
-                            (document.head || document.documentElement).appendChild(st);
-                          } catch(_) {}
-                        })()
-                        """.trimIndent(),
-                        null
-                    )
-                }
+                injectTvPerfIfNeeded(view, u)
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 val current = url.orEmpty()
                 TelemetryLogBuffer.record("WEB", "Finish: $current")
                 updateTvModeBarForUrl(current)
+                injectTvPerfIfNeeded(view, current)
                 view?.evaluateJavascript(navJs, null)
                 view?.evaluateJavascript(extractorJs, null)
                 schedulePrefetchIfVideo(current)
@@ -1341,6 +1307,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 super.doUpdateVisitedHistory(view, url, isReload)
                 val current = url.orEmpty()
                 updateTvModeBarForUrl(current)
+                injectTvPerfIfNeeded(view, current)
                 schedulePrefetchIfVideo(current)
                 maybeAutoLaunchNativePlayer(current)
                 if (current.contains("accounts.google.com") || current.contains("/signin")) {
@@ -1422,12 +1389,60 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 )
                 fullscreenContainer.visibility = View.VISIBLE
                 youtubeWebView.visibility = View.GONE
+                injectTvPerfIfNeeded(youtubeWebView, youtubeWebView.url.orEmpty())
             }
 
             override fun onHideCustomView() {
                 exitVideoFullscreen()
             }
         }
+    }
+
+    private fun injectTvPerfIfNeeded(view: WebView?, url: String) {
+        if (view == null || !url.contains("youtube.com") || !isTvDevice()) return
+        val js = """
+            (function(){
+              try {
+                if (!window.__tpTvPerfPatched) {
+                  window.__tpTvPerfPatched = true;
+                  if (window.MediaSource && MediaSource.isTypeSupported &&
+                      MediaSource.isTypeSupported('video/mp4; codecs="avc1.4d401f"')) {
+                    var origMs = MediaSource.isTypeSupported.bind(MediaSource);
+                    MediaSource.isTypeSupported = function(t){
+                      if (/vp9|vp09|vp8|av01|av1/i.test(t)) return false;
+                      return origMs(t);
+                    };
+                  }
+                  if (navigator.mediaCapabilities && navigator.mediaCapabilities.decodingInfo) {
+                    var origMc = navigator.mediaCapabilities.decodingInfo.bind(navigator.mediaCapabilities);
+                    navigator.mediaCapabilities.decodingInfo = function(cfg){
+                      var ct = (cfg && cfg.video && cfg.video.contentType) || '';
+                      var fr = (cfg && cfg.video && cfg.video.framerate) ? Number(cfg.video.framerate) : 0;
+                      if (/vp9|vp09|vp8|av01|av1/i.test(ct) || fr > 32) {
+                        return Promise.resolve({supported:false, smooth:false, powerEfficient:false});
+                      }
+                      return origMc(cfg);
+                    };
+                  }
+                }
+                var ensureStyle = function(){
+                  if (document.getElementById('__tp_tv_perf_css')) return;
+                  var host = document.head || document.documentElement;
+                  if (!host) return;
+                  var st = document.createElement('style');
+                  st.id = '__tp_tv_perf_css';
+                  st.textContent = '#cinematics, #cinematics-container, ytd-watch-flexy #cinematics canvas, ytd-moving-thumbnail-renderer, :fullscreen #secondary, :fullscreen #below, :fullscreen #masthead-container, :fullscreen ytd-miniplayer, ytd-watch-flexy[fullscreen] #secondary, ytd-watch-flexy[fullscreen] #below, ytd-watch-flexy[fullscreen] #masthead-container, ytd-watch-flexy[fullscreen] ytd-miniplayer, ytd-watch-flexy #chat-container { display: none !important; } *:focus, *:focus-visible { outline: none !important; }';
+                  host.appendChild(st);
+                };
+                ensureStyle();
+                if (!document.getElementById('__tp_tv_perf_css') && !window.__tpCssWaiter) {
+                  window.__tpCssWaiter = true;
+                  document.addEventListener('DOMContentLoaded', ensureStyle, {once:true});
+                }
+              } catch(_) {}
+            })()
+        """.trimIndent()
+        view.evaluateJavascript(js, null)
     }
 
     private fun updateTvModeBarForUrl(url: String) {
