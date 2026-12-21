@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  if (window.__tubePilotNav && window.__tubePilotNav.version === 8) return;
+  if (window.__tubePilotNav && window.__tubePilotNav.version === 9) return;
 
   const RING_ID = "__tubepilot_focus_ring";
   let currentEl = null;
@@ -8,6 +8,7 @@
   let lastTvWatchWakeTs = 0;
   let lastNavHref = location.href;
   let settleTimer = 0;
+  let tvTopCheckTimer = 0;
 
   function ensureRing() {
     let ring = document.getElementById(RING_ID);
@@ -32,6 +33,8 @@
   }
 
   function clearFocusRing() {
+    if (settleTimer) { clearTimeout(settleTimer); settleTimer = 0; }
+    if (tvTopCheckTimer) { clearTimeout(tvTopCheckTimer); tvTopCheckTimer = 0; }
     const ring = document.getElementById(RING_ID);
     if (ring) ring.style.display = "none";
   }
@@ -283,11 +286,133 @@
     }
   }
 
+  function isYoutubeTvPage() {
+    return location.href.indexOf("youtube.com/tv") !== -1;
+  }
+
+  function findTvFocusedElement() {
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const ae = document.activeElement;
+    const zfList = Array.from(document.querySelectorAll(".zylon-focus"));
+    const candidates = [];
+    if (ae && ae !== document.body && ae !== document.documentElement) {
+      candidates.push(ae);
+    }
+    for (let i = zfList.length - 1; i >= 0; i--) {
+      candidates.push(zfList[i]);
+    }
+    for (let i = 0; i < candidates.length; i++) {
+      const el = candidates[i];
+      if (!el || !el.isConnected) continue;
+      const tag = el.tagName || "";
+      if (tag === "YTLR-APP" || tag === "YTLR-SURFACE-PAGE" || tag === "YTLR-TV-BROWSE-RENDERER" ||
+          tag === "YTLR-TV-SURFACE-CONTENT-RENDERER" || tag === "YTLR-SECTION-LIST-RENDERER" ||
+          tag === "YTLR-SHELF-RENDERER" || tag === "YTLR-HORIZONTAL-LIST-RENDERER" ||
+          tag === "YT-VIRTUAL-LIST" || tag === "YTLR-WATCH-DEFAULT") continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 12 || r.height < 12) continue;
+      if (r.width > vw * 0.85 && r.height > vh * 0.72) continue;
+      const st = window.getComputedStyle(el);
+      if (st.display === "none" || st.visibility === "hidden" || parseFloat(st.opacity || "1") < 0.05) continue;
+      return el;
+    }
+    return null;
+  }
+
+  function dispatchTvKey(keyName, keyCode) {
+    const target = (document.activeElement && document.activeElement !== document.body && document.activeElement.isConnected)
+      ? document.activeElement
+      : document;
+    ["keydown", "keyup"].forEach((ev) => {
+      target.dispatchEvent(new KeyboardEvent(ev, {
+        key: keyName,
+        code: keyName,
+        keyCode: keyCode,
+        which: keyCode,
+        bubbles: true,
+        cancelable: true
+      }));
+    });
+  }
+
+  function captureTvSceneSig() {
+    const wd = document.querySelector("ytlr-watch-default");
+    const wdCls = wd ? wd.className : "";
+    const tiles = Array.from(document.querySelectorAll("ytlr-tile-renderer")).slice(0, 3)
+      .map((t) => Math.round(t.getBoundingClientRect().left) + ":" + Math.round(t.getBoundingClientRect().top) + ":" + (t.innerText || "").slice(0, 12))
+      .join("|");
+    return wdCls + "#" + tiles;
+  }
+
+  function handleYoutubeTvMove(dir) {
+    const map = { left: ["ArrowLeft", 37], right: ["ArrowRight", 39], up: ["ArrowUp", 38], down: ["ArrowDown", 40] };
+    const pair = map[dir];
+    if (!pair) return JSON.stringify({ ok: false, hitTopEdge: false });
+
+    const beforeEl = findTvFocusedElement();
+    const beforeRect = beforeEl ? beforeEl.getBoundingClientRect() : null;
+    const beforeHref = location.href;
+    const beforeSig = captureTvSceneSig();
+
+    dispatchTvKey(pair[0], pair[1]);
+
+    if (tvTopCheckTimer) clearTimeout(tvTopCheckTimer);
+    if (settleTimer) clearTimeout(settleTimer);
+
+    // Wait 110ms for Leanback async focus & shelf transform, then sync yellow ring or pass DPAD_UP to toolbar
+    tvTopCheckTimer = setTimeout(() => {
+      tvTopCheckTimer = 0;
+      const afterEl = findTvFocusedElement();
+      const afterRect = afterEl ? afterEl.getBoundingClientRect() : null;
+      const afterSig = captureTvSceneSig();
+      const movedRect = !!(beforeRect && afterRect &&
+        (Math.abs(beforeRect.top - afterRect.top) > 3 || Math.abs(beforeRect.left - afterRect.left) > 3));
+      const anythingChanged = beforeEl !== afterEl || movedRect || beforeHref !== location.href || beforeSig !== afterSig;
+
+      if (dir === "up" && !anythingChanged) {
+        clearFocusRing();
+        if (window.TubePilotNative && typeof window.TubePilotNative.focusTopBar === "function") {
+          window.TubePilotNative.focusTopBar();
+        }
+        return;
+      }
+
+      if (afterEl) {
+        currentEl = afterEl;
+        drawRingFor(afterEl);
+      } else {
+        clearFocusRing();
+      }
+    }, 110);
+
+    // Snap ring again after Leanback's 200ms carousel/shelf glide animation finishes
+    settleTimer = setTimeout(() => {
+      settleTimer = 0;
+      if (!isYoutubeTvPage()) return;
+      const settled = findTvFocusedElement();
+      if (settled) {
+        currentEl = settled;
+        drawRingFor(settled);
+      }
+    }, 240);
+
+    const immediate = findTvFocusedElement();
+    if (immediate) {
+      currentEl = immediate;
+      drawRingFor(immediate);
+    }
+    return JSON.stringify({ ok: true, hitTopEdge: false, leanback: true });
+  }
+
   function move(dir) {
     if (lastNavHref !== location.href) {
       lastNavHref = location.href;
       currentEl = null;
       clearFocusRing();
+    }
+    if (isYoutubeTvPage()) {
+      return handleYoutubeTvMove(dir);
     }
     if (ensureTvWatchControlsVisible()) {
       // Let YouTube TV OSD controls appear first instead of jumping straight to toolbar
@@ -401,6 +526,16 @@
   }
 
   function focusCurrentOrPickDown() {
+    if (isYoutubeTvPage()) {
+      const target = findTvFocusedElement() || document.querySelector("ytlr-tile-renderer, ytlr-button, yt-button-container");
+      if (target) {
+        currentEl = target;
+        try { target.focus({ preventScroll: true }); } catch (_) {}
+        drawRingFor(target);
+        return JSON.stringify({ ok: true, leanback: true });
+      }
+      return JSON.stringify({ ok: false });
+    }
     const items = collectCandidates();
     if (!currentEl || !currentEl.isConnected || !isSingleElInteractive(currentEl)) {
       currentEl = pickInitial(items);
@@ -437,6 +572,20 @@
   }
 
   function activate() {
+    if (isYoutubeTvPage()) {
+      dispatchTvKey("Enter", 13);
+      setTimeout(() => {
+        if (!isYoutubeTvPage()) return;
+        const nextEl = findTvFocusedElement();
+        if (nextEl) {
+          currentEl = nextEl;
+          drawRingFor(nextEl);
+        }
+      }, 180);
+      const ae = document.activeElement;
+      const t = (ae && ae.tagName || "").toLowerCase();
+      return JSON.stringify({ ok: true, tag: t, isInput: t === "input" || t === "textarea" || !!(ae && ae.isContentEditable), leanback: true });
+    }
     if (!currentEl || !currentEl.isConnected) {
       move("down");
     }
@@ -578,7 +727,7 @@
   }, { passive: true });
 
   window.__tubePilotNav = {
-    version: 7,
+    version: 9,
     move,
     activate,
     focusCurrentOrPickDown,

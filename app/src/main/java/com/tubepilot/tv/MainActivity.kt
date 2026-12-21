@@ -3426,15 +3426,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     """
                     (function(){
                       var fireEsc = function(){
-                        var t = document.activeElement || document.body || document;
                         ['keydown','keyup'].forEach(function(ev){
-                          t.dispatchEvent(new KeyboardEvent(ev,{key:'Escape',code:'Escape',keyCode:27,which:27,bubbles:true,cancelable:true}));
+                          document.dispatchEvent(new KeyboardEvent(ev,{key:'Escape',code:'Escape',keyCode:27,which:27,bubbles:true,cancelable:true}));
                         });
                       };
                       fireEsc();
                       setTimeout(function(){
                         if (location.href.indexOf('youtube.com/tv#/watch') !== -1) fireEsc();
-                      }, 90);
+                      }, 180);
                     })()
                     """.trimIndent(),
                     null
@@ -3795,6 +3794,15 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             val parsed = runCatching { JSONObject(jsonPayload) }.getOrNull()
                 ?: JSONObject().put("ok", false).put("error", "Invalid transcript JSON")
             transcriptCallbacks.remove(requestId)?.complete(parsed)
+        }
+
+        @JavascriptInterface
+        fun focusTopBar() {
+            mainHandler.post {
+                if (prefs.navMode == NavMode.SPATIAL && topToolbar.visibility == View.VISIBLE && customView == null) {
+                    focusTopNativeBar()
+                }
+            }
         }
     }
 }
