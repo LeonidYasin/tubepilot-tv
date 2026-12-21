@@ -41,6 +41,7 @@ import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -1281,9 +1282,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private fun showYouTubeSignInDialog() {
         showTvChoiceModal(
             title = "Вход в YouTube аккаунт",
-            subtitle = "Выберите способ входа (управление стрелками Вверх/Вниз и OK):",
+            subtitle = "ТВ-режим (youtube.com/tv) и обычный YouTube хранят вход раздельно. Выберите нужный вариант:",
             options = listOf(
-                "1. Войти через ТВ-код (youtube.com/tv → yt.be/activate)" to {
+                "1. Войти в ТВ-режим по QR (youtube.com/tv → yt.be/activate)" to {
                     closeTvModal()
                     webAiPool.hideAllTabsToBackground()
                     youtubeWebView.visibility = View.VISIBLE
@@ -1292,16 +1293,18 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     TelemetryLogBuffer.record("AUTH", "Opened youtube.com/tv for yt.be/activate sign-in")
                     closeTvMenu()
                 },
-                "2. Вернуться на обычный YouTube" to {
+                "2. 📱 Войти в обычный YouTube по QR (со смартфона/ПК по Wi-Fi)" to {
+                    showQrCookieLoginModal()
+                },
+                "3. Вернуться на обычный YouTube" to {
                     closeTvModal()
                     returnToYouTubeHome()
                     closeTvMenu()
                 },
-                "3. Импортировать cookies (.youtube.com) вручную" to {
-                    closeTvModal()
+                "4. Импортировать cookies (.youtube.com) вручную" to {
                     showImportCookiesDialog()
                 },
-                "4. Открыть вход в системном браузере" to {
+                "5. Открыть accounts.google.com в системном браузере" to {
                     closeTvModal()
                     runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://accounts.google.com/"))) }
                 }
@@ -1309,31 +1312,110 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         )
     }
 
-    private fun showImportCookiesDialog() {
-        val input = EditText(this).apply {
-            hint = "Вставьте строку Cookie (например: SID=...; HSID=...; SAPISID=...)"
-            minLines = 3
+    private fun showQrCookieLoginModal() {
+        if (!prefs.debugAllowLan) {
+            prefs.debugAllowLan = true
+            TelemetryKeepAliveService.restartServer(this, prefs)
         }
-        AlertDialog.Builder(this)
-            .setTitle("Импорт cookies для .youtube.com")
-            .setView(input)
-            .setPositiveButton("Сохранить") { _, _ ->
-                val raw = input.text.toString().trim()
-                if (raw.isNotEmpty()) {
-                    val pairs = raw.split(";").map { it.trim() }.filter { it.contains("=") }
-                    val cm = CookieManager.getInstance()
-                    pairs.forEach { p ->
-                        cm.setCookie("https://www.youtube.com", "$p; Domain=.youtube.com; Path=/; Secure")
-                    }
-                    cm.flush()
-                    TelemetryLogBuffer.record("AUTH", "Imported ${pairs.size} cookies for .youtube.com")
-                    returnToYouTubeHome()
-                    closeTvMenu()
-                    toast("Импортировано ${pairs.size} cookie")
+        val dp = resources.displayMetrics.density
+        val lanIp = LanDiscoveryBeacon.findPhysicalLanIps().firstOrNull() ?: "127.0.0.1"
+        val companionUrl = QrCodeHelper.buildCookiesCompanionUrl(lanIp, prefs.debugServerPort, prefs.ensureDebugToken())
+        val qrBitmap = runCatching { QrCodeHelper.renderQrBitmap(companionUrl, (240 * dp).toInt().coerceIn(240, 420)) }.getOrNull()
+
+        val bodyViews = mutableListOf<View>()
+        val focusables = mutableListOf<View>()
+        bodyViews += TextView(this).apply {
+            text = "Отсканируйте QR-код камерой смартфона (в той же Wi-Fi сети), вставьте cookies .youtube.com и нажмите «Отправить на ТВ» — приставка сразу откроет обычный YouTube под вашим аккаунтом:"
+            textSize = 13f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tv_text_secondary))
+            setPadding(0, 0, 0, (10 * dp).toInt())
+        }
+        if (qrBitmap != null) {
+            val qrView = ImageView(this).apply {
+                setImageBitmap(qrBitmap)
+                adjustViewBounds = true
+                setPadding((10 * dp).toInt(), (10 * dp).toInt(), (10 * dp).toInt(), (10 * dp).toInt())
+                setBackgroundColor(0xFFFFFFFF.toInt())
+                layoutParams = LinearLayout.LayoutParams(
+                    (220 * dp).toInt(),
+                    (220 * dp).toInt()
+                ).apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    bottomMargin = (10 * dp).toInt()
                 }
             }
-            .setNegativeButton("Отмена", null)
-            .show()
+            bodyViews += qrView
+        }
+        bodyViews += TextView(this).apply {
+            text = "Адрес: $companionUrl"
+            textSize = 12.5f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tv_focus))
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+
+        val btnManual = createModalButton("✏️ Вставить вручную") { showImportCookiesDialog() }
+        val btnClose = createModalButton("Закрыть") { closeTvModal() }
+        openTvModal(
+            title = "📱 Вход в обычный YouTube по QR (Wi-Fi)",
+            bodyViews = bodyViews,
+            focusChain = focusables,
+            footerButtons = listOf(btnManual, btnClose),
+            initialFocus = btnClose
+        )
+    }
+
+    private fun showImportCookiesDialog() {
+        val dp = resources.displayMetrics.density
+        val input = EditText(this).apply {
+            id = View.generateViewId()
+            hint = "SID=...; HSID=...; SAPISID=... (из браузера на ПК/телефоне)"
+            minLines = 3
+            textSize = 13.5f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tv_text_primary))
+            setHintTextColor(0xFF64748B.toInt())
+            setBackgroundResource(R.drawable.tv_input_bg)
+            setPadding((14 * dp).toInt(), (12 * dp).toInt(), (14 * dp).toInt(), (12 * dp).toInt())
+            isFocusable = true
+            isFocusableInTouchMode = true
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (8 * dp).toInt() }
+        }
+        val info = TextView(this).apply {
+            text = "Как получить: откройте youtube.com в браузере под своим аккаунтом и скопируйте cookies для .youtube.com."
+            textSize = 12.5f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tv_text_secondary))
+            setPadding(0, 0, 0, (8 * dp).toInt())
+        }
+        val btnSave = createModalButton("💾 Сохранить и войти") {
+            val raw = input.text.toString().trim()
+            if (raw.isNotEmpty()) {
+                val pairs = raw.split(";", "\n").map { it.trim() }.filter { it.contains("=") }
+                val cm = CookieManager.getInstance()
+                pairs.forEach { p ->
+                    val line = if (p.contains("Domain=", ignoreCase = true)) p else "$p; Domain=.youtube.com; Path=/; Secure"
+                    cm.setCookie("https://www.youtube.com", line)
+                }
+                cm.flush()
+                TelemetryLogBuffer.record("AUTH", "Imported ${pairs.size} cookies for .youtube.com")
+                closeTvModal()
+                returnToYouTubeHome()
+                closeTvMenu()
+                toast("Импортировано ${pairs.size} cookie")
+            } else {
+                toast("Вставьте строку cookies")
+            }
+        }
+        val btnQr = createModalButton("📱 Показать QR") { showQrCookieLoginModal() }
+        val btnCancel = createModalButton("Отмена") { closeTvModal() }
+        openTvModal(
+            title = "Импорт cookies для .youtube.com",
+            bodyViews = listOf(info, input),
+            focusChain = listOf(input),
+            footerButtons = listOf(btnSave, btnQr, btnCancel),
+            initialFocus = input
+        )
     }
 
     private fun extractVideoIdFromUrl(rawUrl: String): String {
@@ -1880,26 +1962,45 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun showAnalyzeTabsDialog(tabIds: List<String>) {
+        val dp = resources.displayMetrics.density
         val input = EditText(this).apply {
+            id = View.generateViewId()
             hint = "Задача (пусто = краткий разбор и выводы по странице)"
+            setSingleLine(true)
+            textSize = 14f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tv_text_primary))
+            setHintTextColor(0xFF64748B.toInt())
+            setBackgroundResource(R.drawable.tv_input_bg)
+            setPadding((14 * dp).toInt(), (11 * dp).toInt(), (14 * dp).toInt(), (11 * dp).toInt())
+            isFocusable = true
+            isFocusableInTouchMode = true
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (8 * dp).toInt() }
         }
-        AlertDialog.Builder(this)
-            .setTitle("Отправить вкладки в ИИ (${tabIds.size} шт.)")
-            .setView(input)
-            .setPositiveButton("В ИИ") { _, _ ->
-                val task = input.text.toString().trim().ifBlank {
-                    "Проанализируй содержимое прикреплённых веб-страниц, выдели главное, цены/факты и ответь кратко и структурированно на русском языке."
-                }
-                analyzeTabsWithAi(tabIds, task)
+        val btnSend = createModalButton("✨ В ИИ") {
+            val task = input.text.toString().trim().ifBlank {
+                "Проанализируй содержимое прикреплённых веб-страниц, выдели главное, цены/факты и ответь кратко и структурированно на русском языке."
             }
-            .setNeutralButton("Только прочитать (без действий)") { _, _ ->
-                val task = input.text.toString().trim().ifBlank {
-                    "Сделай структурированную выжимку текста выбранных страниц на русском языке."
-                }
-                analyzeTabsWithAi(tabIds, task, allowActionsPrompt = false)
+            closeTvModal()
+            analyzeTabsWithAi(tabIds, task)
+        }
+        val btnReadOnly = createModalButton("📄 Только прочитать") {
+            val task = input.text.toString().trim().ifBlank {
+                "Сделай структурированную выжимку текста выбранных страниц на русском языке."
             }
-            .setNegativeButton("Отмена", null)
-            .show()
+            closeTvModal()
+            analyzeTabsWithAi(tabIds, task, allowActionsPrompt = false)
+        }
+        val btnCancel = createModalButton("Отмена") { closeTvModal() }
+        openTvModal(
+            title = "Отправить вкладки в ИИ (${tabIds.size} шт.)",
+            bodyViews = listOf(input),
+            focusChain = listOf(input),
+            footerButtons = listOf(btnSend, btnReadOnly, btnCancel),
+            initialFocus = input
+        )
     }
 
     private fun analyzeTabsWithAi(
@@ -2372,31 +2473,36 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun showOpenUrlDialog(defaultNewTab: Boolean = false) {
-        val dm = resources.displayMetrics
-        val pad = (16 * dm.density).toInt()
-        val wrapper = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, (10 * dm.density).toInt(), pad, 4)
-        }
+        val dp = resources.displayMetrics.density
+        val bodyViews = mutableListOf<View>()
+        val focusables = mutableListOf<View>()
+
         val input = EditText(this).apply {
+            id = View.generateViewId()
             hint = "Запрос для Google / YouTube или адрес (site.com)"
             setSingleLine(true)
+            textSize = 14f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tv_text_primary))
+            setHintTextColor(0xFF64748B.toInt())
+            setBackgroundResource(R.drawable.tv_input_bg)
+            setPadding((14 * dp).toInt(), (11 * dp).toInt(), (14 * dp).toInt(), (11 * dp).toInt())
+            isFocusable = true
+            isFocusableInTouchMode = true
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (10 * dp).toInt() }
         }
-        wrapper.addView(input)
+        bodyViews += input
+        focusables += input
 
-        val label = TextView(this).apply {
-            text = "Быстрые переходы (в новой вкладке):"
-            textSize = 12f
-            setPadding(0, (10 * dm.density).toInt(), 0, (6 * dm.density).toInt())
+        bodyViews += TextView(this).apply {
+            text = "Быстрый переход (в отдельной вкладке):"
+            textSize = 12.5f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tv_text_secondary))
+            setPadding(0, (2 * dp).toInt(), 0, (6 * dp).toInt())
         }
-        wrapper.addView(label)
 
-        val quickScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
-        val quickRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        quickScroll.addView(quickRow)
-        wrapper.addView(quickScroll)
-
-        var dialog: AlertDialog? = null
         val quickLinks = listOf(
             "G Google" to "https://www.google.com/",
             "Perplexity" to "https://www.perplexity.ai/",
@@ -2404,71 +2510,152 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             "Claude" to "https://claude.ai/new",
             "ChatGPT" to "https://chatgpt.com/",
             "Gemini" to "https://gemini.google.com/app",
+            "Avito" to "https://www.avito.ru/",
+            "Ozon" to "https://www.ozon.ru/",
+            "Reddit" to "https://www.reddit.com/",
             "Wikipedia" to "https://ru.wikipedia.org/"
         )
-        quickLinks.forEach { (title, url) ->
-            val chip = Button(this).apply {
-                text = title
-                isAllCaps = false
-                textSize = 12f
-                minHeight = 0
-                minimumHeight = 0
-                isFocusable = true
-                setOnClickListener {
-                    dialog?.dismiss()
+        val quickRowContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        // Build 2 clean rows of quick-launch TV-focusable buttons (vertical chain links row1[0] <-> row2[0])
+        val rowLists = mutableListOf<List<Button>>()
+        quickLinks.chunked(5).forEach { chunk ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = (6 * dp).toInt() }
+            }
+            val rowBtns = mutableListOf<Button>()
+            chunk.forEachIndexed { idx, (title, url) ->
+                val chip = createModalButton(title) {
+                    closeTvModal()
                     closeTvMenu()
                     openNewBrowserTab(url)
+                }.apply {
+                    textSize = 12.5f
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        if (idx < chunk.size - 1) marginEnd = (6 * dp).toInt()
+                    }
                 }
+                row.addView(chip)
+                rowBtns += chip
             }
-            quickRow.addView(chip)
+            rowBtns.forEachIndexed { i, b ->
+                if (i > 0) b.nextFocusLeftId = rowBtns[i - 1].id
+                if (i < rowBtns.size - 1) b.nextFocusRightId = rowBtns[i + 1].id
+            }
+            rowLists += rowBtns
+            quickRowContainer.addView(row)
         }
+        rowLists.firstOrNull()?.firstOrNull()?.let { focusables += it }
+        if (rowLists.size > 1) rowLists[1].firstOrNull()?.let { focusables += it }
+        bodyViews += quickRowContainer
 
-        val builder = AlertDialog.Builder(this)
-            .setTitle(if (defaultNewTab) "Новая вкладка: Google или URL" else "Поиск (Google / YouTube) или URL")
-            .setView(wrapper)
-            .setPositiveButton("G В Google (вкладка)") { _, _ ->
-                val raw = input.text.toString().trim()
-                val target = SearchUrlResolver.resolve(raw, SearchTarget.GOOGLE)
+        val btnGoogle = createModalButton("G Google") {
+            val raw = input.text.toString().trim()
+            val target = SearchUrlResolver.resolve(raw, SearchTarget.GOOGLE)
+            closeTvModal()
+            closeTvMenu()
+            openNewBrowserTab(target)
+        }
+        val btnUrlOrTab = createModalButton("+ Вкладка (URL)") {
+            val raw = input.text.toString().trim()
+            closeTvModal()
+            closeTvMenu()
+            openNewBrowserTab(SearchUrlResolver.resolve(raw, SearchTarget.DIRECT_URL))
+        }
+        val btnYt = createModalButton("▶ В YouTube") {
+            val raw = input.text.toString().trim()
+            closeTvModal()
+            if (raw.isNotEmpty()) {
                 closeTvMenu()
-                openNewBrowserTab(target)
+                switchToYouTube()
+                youtubeWebView.loadUrl(SearchUrlResolver.resolve(raw, SearchTarget.YOUTUBE))
             }
-            .setNeutralButton(if (defaultNewTab) "В YouTube" else "+ Вкладка (URL)") { _, _ ->
-                val raw = input.text.toString().trim()
-                closeTvMenu()
-                if (defaultNewTab) {
-                    switchToYouTube()
-                    youtubeWebView.loadUrl(SearchUrlResolver.resolve(raw, SearchTarget.YOUTUBE))
-                } else {
-                    openNewBrowserTab(SearchUrlResolver.resolve(raw, SearchTarget.DIRECT_URL))
-                }
-            }
-            .setNegativeButton("▶ В YouTube") { _, _ ->
-                val raw = input.text.toString().trim()
-                if (raw.isNotEmpty()) {
-                    closeTvMenu()
-                    switchToYouTube()
-                    youtubeWebView.loadUrl(SearchUrlResolver.resolve(raw, SearchTarget.YOUTUBE))
-                }
-            }
-        dialog = builder.create()
-        dialog.show()
+        }
+        val btnCancel = createModalButton("Отмена") { closeTvModal() }
+
+        val footer = if (defaultNewTab) {
+            listOf(btnGoogle, btnUrlOrTab, btnYt, btnCancel)
+        } else {
+            listOf(btnGoogle, btnYt, btnUrlOrTab, btnCancel)
+        }
+        openTvModal(
+            title = if (defaultNewTab) "Новая вкладка: Google или URL" else "Поиск (Google / YouTube) или URL",
+            bodyViews = bodyViews,
+            focusChain = focusables,
+            footerButtons = footer,
+            initialFocus = input
+        )
     }
 
     private fun showAskVideoDialog() {
+        val dp = resources.displayMetrics.density
+        val bodyViews = mutableListOf<View>()
+        val focusables = mutableListOf<View>()
         val input = EditText(this).apply {
+            id = View.generateViewId()
             hint = "Например: Какие 3 главных вывода делает автор?"
+            setSingleLine(true)
+            textSize = 14f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tv_text_primary))
+            setHintTextColor(0xFF64748B.toInt())
+            setBackgroundResource(R.drawable.tv_input_bg)
+            setPadding((14 * dp).toInt(), (11 * dp).toInt(), (14 * dp).toInt(), (11 * dp).toInt())
+            isFocusable = true
+            isFocusableInTouchMode = true
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (10 * dp).toInt() }
         }
-        AlertDialog.Builder(this)
-            .setTitle("Вопрос ИИ по текущему видео")
-            .setView(input)
-            .setPositiveButton("Спросить") { _, _ ->
-                val q = input.text.toString().trim()
-                if (q.isNotEmpty()) {
-                    readCurrentTranscript(sendToAiAfter = true, customQuestion = q, preset = "ask")
-                }
+        bodyViews += input
+        focusables += input
+
+        val presets = listOf(
+            "💡 3 главных вывода автора" to "Какие 3 главных вывода делает автор? Ответь кратко.",
+            "📊 Цифры, даты и факты" to "Выпиши все конкретные цифры, даты, цены и факты из видео.",
+            "⚖️ Аргументы ЗА и ПРОТИВ" to "Какие основные аргументы за и против звучат в ролике?"
+        )
+        presets.forEach { (label, query) ->
+            val btn = createModalButton(label) {
+                closeTvModal()
+                readCurrentTranscript(sendToAiAfter = true, customQuestion = query, preset = "ask")
+            }.apply {
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = (6 * dp).toInt() }
             }
-            .setNegativeButton("Отмена", null)
-            .show()
+            bodyViews += btn
+            focusables += btn
+        }
+
+        val btnAsk = createModalButton("💬 Спросить ИИ") {
+            val q = input.text.toString().trim()
+            if (q.isNotEmpty()) {
+                closeTvModal()
+                readCurrentTranscript(sendToAiAfter = true, customQuestion = q, preset = "ask")
+            } else {
+                toast("Введите вопрос или выберите шаблон")
+            }
+        }
+        val btnCancel = createModalButton("Отмена") { closeTvModal() }
+        openTvModal(
+            title = "Вопрос ИИ по текущему видео",
+            bodyViews = bodyViews,
+            focusChain = focusables,
+            footerButtons = listOf(btnAsk, btnCancel),
+            initialFocus = input
+        )
     }
 
     private fun showSummaryHistoryDialog() {
@@ -2690,10 +2877,27 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         if (chain.isNotEmpty()) {
             btnCloseModal.nextFocusDownId = chain.first().id
             chain.first().nextFocusUpId = btnCloseModal.id
-            for (i in 0 until chain.size - 1) {
-                chain[i].nextFocusDownId = chain[i + 1].id
-                chain[i + 1].nextFocusUpId = chain[i].id
+        for (i in 0 until chain.size - 1) {
+            chain[i].nextFocusDownId = chain[i + 1].id
+            chain[i + 1].nextFocusUpId = chain[i].id
+        }
+        // Let DPAD_DOWN / DPAD_UP step through single-line EditTexts in 1 press instead of stopping at line end
+        chain.filterIsInstance<EditText>().filter { it.maxLines == 1 }.forEach { et ->
+            et.setOnKeyListener { v, keyCode, event ->
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    val targetId = when (keyCode) {
+                        KeyEvent.KEYCODE_DPAD_DOWN -> v.nextFocusDownId
+                        KeyEvent.KEYCODE_DPAD_UP -> v.nextFocusUpId
+                        else -> View.NO_ID
+                    }
+                    if (targetId != View.NO_ID) {
+                        tvModalOverlay.findViewById<View>(targetId)?.requestFocus()
+                        return@setOnKeyListener true
+                    }
+                }
+                false
             }
+        }
         }
         if (footerButtons.isNotEmpty()) {
             val firstFooter = footerButtons.first()
@@ -3464,6 +3668,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     "unload_ai" -> webAiPool.unloadInactiveTabs()
                     "open_settings" -> showSettingsDialog()
                     "open_signin" -> showYouTubeSignInDialog()
+                    "open_qr_login" -> showQrCookieLoginModal()
                 }
             }
             return JSONObject().put("ok", true).put("action", action)
@@ -3471,9 +3676,24 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         override fun importCookies(url: String, cookies: List<String>): JSONObject {
             val cm = CookieManager.getInstance()
-            cookies.forEach { cm.setCookie(url, it) }
+            cookies.forEach { rawCookie ->
+                val formatted = if (rawCookie.contains("Domain=", ignoreCase = true)) {
+                    rawCookie
+                } else {
+                    "$rawCookie; Domain=.youtube.com; Path=/; Secure"
+                }
+                cm.setCookie(url, formatted)
+            }
             cm.flush()
-            TelemetryLogBuffer.record("AUTH", "Imported ${cookies.size} cookies via telemetry API")
+            TelemetryLogBuffer.record("AUTH", "Imported ${cookies.size} cookies via telemetry/QR API")
+            if (cookies.isNotEmpty()) {
+                mainHandler.post {
+                    closeTvModal()
+                    closeTvMenu()
+                    returnToYouTubeHome()
+                    toast("Cookies (${cookies.size}) приняты — обновляю YouTube!")
+                }
+            }
             return JSONObject().put("ok", true).put("count", cookies.size)
         }
 

@@ -159,4 +159,14 @@ class CoreLogicTest {
         assertTrue(sampleAction.describe().contains("#12"))
         assertTrue(sampleAction.describe().contains("Открыть объявление"))
     }
+
+    @Test
+    fun qrCodeHelperBuildsUrlAndEncodesBinaryMatrix() {
+        val url = QrCodeHelper.buildCookiesCompanionUrl("192.168.0.100", 8778, "tv pass")
+        assertEquals("http://192.168.0.100:8778/cookies?token=tv+pass", url)
+        val matrix = QrCodeHelper.encodeBinaryMatrix(url, 64)
+        assertEquals(64 * 64, matrix.size)
+        assertTrue(matrix.any { it })
+        assertTrue(matrix.any { !it })
+    }
 }

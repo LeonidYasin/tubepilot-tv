@@ -49,9 +49,13 @@ class DebugTelemetryServer(
         }
 
         val token = expectedTokenProvider().trim()
+        val queryToken = session.parameters["token"]?.firstOrNull()?.trim().orEmpty()
+        val allowsQueryToken = uri == "/cookies" || uri == "/api/v1/cookies"
         if (!isLocal && token.isNotEmpty()) {
             val auth = session.headers["authorization"].orEmpty()
-            if (auth != "Bearer $token") {
+            val bearerOk = auth == "Bearer $token"
+            val queryOk = allowsQueryToken && queryToken == token
+            if (!bearerOk && !queryOk) {
                 return jsonError(Response.Status.UNAUTHORIZED, "Invalid or missing Bearer token")
             }
         }
@@ -136,12 +140,24 @@ class DebugTelemetryServer(
                     val req = parseJsonOrEmpty(body)
                     jsonOk(backend.performAction(req))
                 }
+                uri == "/cookies" && method == "GET" -> newFixedLengthResponse(
+                    Response.Status.OK,
+                    "text/html; charset=utf-8",
+                    buildMobileCookiesHtml(token)
+                )
                 uri == "/api/v1/cookies" && method == "POST" -> {
                     val req = parseJsonOrEmpty(body)
                     val url = req.optString("url", "https://www.youtube.com")
-                    val arr = req.optJSONArray("cookies") ?: JSONArray()
-                    val cookies = (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
-                    jsonOk(backend.importCookies(url, cookies))
+                    val arr = req.optJSONArray("cookies")
+                    val parsedList = if (arr != null) {
+                        (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
+                    } else {
+                        req.optString("rawCookies", "")
+                            .split(";", "\n")
+                            .map { it.trim() }
+                            .filter { it.contains("=") }
+                    }
+                    jsonOk(backend.importCookies(url, parsedList))
                 }
                 else -> jsonError(Response.Status.NOT_FOUND, "Not found")
             }
@@ -170,6 +186,66 @@ class DebugTelemetryServer(
 
     private fun parseJsonOrEmpty(raw: String): JSONObject {
         return runCatching { JSONObject(raw) }.getOrDefault(JSONObject())
+    }
+
+    private fun buildMobileCookiesHtml(expectedToken: String): String {
+        val safeTokenJson = JSONObject.quote(expectedToken)
+        return """
+            <!doctype html>
+            <html lang="ru">
+            <head>
+              <meta charset="utf-8" />
+              <meta name="viewport" content="width=device-width,initial-scale=1" />
+              <title>TubePilot TV — Вход в YouTube</title>
+              <style>
+                body { font-family: system-ui, sans-serif; background: #0d1117; color: #f8fafc; margin: 0; padding: 18px; }
+                .card { max-width: 560px; margin: 0 auto; background: #161b22; border: 1px solid #30363d; border-radius: 14px; padding: 18px; }
+                h2 { margin-top: 0; font-size: 19px; color: #facc15; }
+                p, li { color: #94a3b8; font-size: 14px; line-height: 1.45; }
+                textarea { width: 100%; box-sizing: border-box; min-height: 110px; background: #0d1117; color: #f8fafc; border: 1px solid #475569; border-radius: 10px; padding: 10px; font-size: 13px; margin: 10px 0; }
+                button { width: 100%; background: #2563eb; color: #fff; border: 0; border-radius: 10px; padding: 13px; font-size: 15px; font-weight: 600; cursor: pointer; }
+                .msg { margin-top: 12px; font-size: 14px; }
+                code { background: #0d1117; padding: 2px 6px; border-radius: 6px; color: #facc15; }
+              </style>
+            </head>
+            <body>
+              <div class="card">
+                <h2>TubePilot TV — Передача cookies YouTube</h2>
+                <p>Google запрещает прямой вход в WebView и не даёт QR-вход для обычного <code>www.youtube.com</code>. Чтобы войти в обычный режим без ввода пароля с пульта:</p>
+                <ol>
+                  <li>Откройте <code>youtube.com</code> в браузере (на ПК/телефоне под своим аккаунтом) и скопируйте cookies (<code>SID=...; HSID=...; SAPISID=...</code>, например расширением Cookie-Editor или в консоли <code>copy(document.cookie)</code>).</li>
+                  <li>Вставьте строку ниже и нажмите кнопку — приставка сразу перезагрузит обычный YouTube с вашим аккаунтом.</li>
+                </ol>
+                <textarea id="ck" placeholder="SID=...; HSID=...; SAPISID=..."></textarea>
+                <button onclick="sendCookies()">Отправить на ТВ и войти</button>
+                <div class="msg" id="msg"></div>
+              </div>
+              <script>
+                const tok = $safeTokenJson;
+                async function sendCookies() {
+                  const raw = document.getElementById('ck').value.trim();
+                  const msg = document.getElementById('msg');
+                  if (!raw) { msg.textContent = 'Вставьте строку cookies.'; return; }
+                  msg.textContent = 'Отправка...';
+                  try {
+                    const url = '/api/v1/cookies' + (tok ? '?token=' + encodeURIComponent(tok) : '');
+                    const res = await fetch(url, {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json', ...(tok ? {'Authorization': 'Bearer ' + tok} : {}) },
+                      body: JSON.stringify({ url: 'https://www.youtube.com', rawCookies: raw })
+                    });
+                    const data = await res.json();
+                    msg.style.color = data.ok ? '#22c55e' : '#ef4444';
+                    msg.textContent = data.ok ? ('Готово! Передано cookies: ' + data.count + '. Проверьте экран ТВ.') : ('Ошибка: ' + (data.error || res.status));
+                  } catch (e) {
+                    msg.style.color = '#ef4444';
+                    msg.textContent = 'Ошибка сети: ' + e;
+                  }
+                }
+              </script>
+            </body>
+            </html>
+        """.trimIndent()
     }
 
     private fun jsonOk(obj: JSONObject): Response {
