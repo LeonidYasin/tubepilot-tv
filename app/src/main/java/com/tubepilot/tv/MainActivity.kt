@@ -61,7 +61,9 @@ import java.io.File
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.widget.CompoundButtonCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CompletableDeferred
@@ -432,10 +434,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun applySafeAreaInsets() {
+        val controller = WindowInsetsControllerCompat(window, rootContainer)
         if (customView != null) {
             rootContainer.setPadding(0, 0, 0, 0)
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
         } else {
             rootContainer.setPadding(sysInsetLeft, sysInsetTop, sysInsetRight, sysInsetBottom)
+            controller.show(WindowInsetsCompat.Type.systemBars())
         }
     }
 
@@ -509,6 +515,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         findViewById<Button>(R.id.tbTranscript).setOnClickListener { readActivePageOrTranscript(sendToAiAfter = false) }
         tbSummarize.setOnClickListener { readActivePageOrTranscript(sendToAiAfter = true) }
         tbAiTab.setOnClickListener { openTabsHub() }
+        findViewById<Button>(R.id.tbHideBar).setOnClickListener {
+            prefs.showTopToolbar = false
+            applyToolbarUi()
+            updateMenuLabels()
+            returnFocusToWebView()
+            toast("Панель свёрнута (вернуть: MENU или ☰ внизу)")
+        }
         findViewById<Button>(R.id.tbMenu).setOnClickListener { openTvMenu() }
 
         btnReaderExecuteActions.setOnClickListener { showExecuteActionsConfirmDialog() }

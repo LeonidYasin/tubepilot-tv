@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  if (window.__tubePilotNav && window.__tubePilotNav.version >= 14) return;
+  if (window.__tubePilotNav && window.__tubePilotNav.version >= 15) return;
 
   const RING_ID = "__tubepilot_focus_ring";
   let currentEl = null;
@@ -51,6 +51,20 @@
     return !hasVisibleCtrl;
   }
 
+  function resolveRingTarget(el) {
+    if (!el || !el.closest) return el;
+    const card = el.closest(
+      "yt-lockup-view-model, ytd-rich-item-renderer, ytm-video-with-context-renderer, ytm-rich-item-renderer, ytm-shorts-lockup-view-model, ytm-shorts-lockup-view-model-v2, ytd-compact-video-renderer, ytd-video-renderer, ytd-grid-video-renderer, ytd-reel-item-renderer"
+    );
+    if (card && card !== el && el.tagName === "A") {
+      const cr = card.getBoundingClientRect();
+      if (cr.width >= 100 && cr.height >= 90 && cr.width < window.innerWidth * 0.92 && cr.height < window.innerHeight * 0.9) {
+        return card;
+      }
+    }
+    return el;
+  }
+
   function drawRingFor(el) {
     if (isTvWatchOsdHidden()) {
       clearFocusRing();
@@ -60,7 +74,8 @@
       clearFocusRing();
       return;
     }
-    const r = el.getBoundingClientRect();
+    const target = resolveRingTarget(el);
+    const r = target.getBoundingClientRect();
     if (r.width <= 0 || r.height <= 0) {
       clearFocusRing();
       return;
@@ -905,7 +920,7 @@
   }, 700);
 
   window.__tubePilotNav = {
-    version: 14,
+    version: 15,
     move,
     activate,
     focusCurrentOrPickDown,

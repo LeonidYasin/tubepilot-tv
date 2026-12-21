@@ -230,6 +230,22 @@
                     android:visibility="visible" />
 
                 <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/tbHideBar"
+                    android:layout_width="32dp"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="3dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:contentDescription="Свернуть верхнюю панель"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:padding="0dp"
+                    android:text="▲"
+                    android:textColor="@color/tv_text_secondary"
+                    android:textSize="12sp" />
+
+                <androidx.appcompat.widget.AppCompatButton
                     android:id="@+id/tbMenu"
                     android:layout_width="34dp"
                     android:layout_height="34dp"
