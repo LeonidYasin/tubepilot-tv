@@ -1196,7 +1196,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         btnToggleUa.text = "🖥 Вид: ${prefs.uaProfile.label}"
         val provider = WebAiProviderRegistry.getById(prefs.selectedProviderId, prefs.customWebAiUrl)
         btnSelectAiProvider.text = "🤖 ИИ / Открыть вкладку: ${provider.name}"
-        btnReturnYoutube.visibility = if (!isMainYouTubeVisible()) View.VISIBLE else View.GONE
+        val showReturnYt = !isMainYouTubeVisible() || youtubeWebView.url.orEmpty().contains("youtube.com/tv")
+        btnReturnYoutube.visibility = if (showReturnYt) View.VISIBLE else View.GONE
     }
 
     private fun refreshMenuStatus() {
@@ -2896,6 +2897,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun focusBottomTvModeBar(): Boolean {
+        if (tvModeBar.visibility != View.VISIBLE) return false
+        val target = findViewById<Button>(R.id.btnExitTvMode)
+        target.requestFocus()
+        activeWebView().evaluateJavascript("window.__tubePilotNav && window.__tubePilotNav.clearFocusRing()", null)
+        return true
+    }
+
     private fun returnFocusToWebView() {
         val wv = activeWebView()
         wv.requestFocus()
@@ -2963,16 +2972,27 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             return false
         }
 
-        // Allow seamless D-Pad navigation across native top toolbar / TV mode bar
+        // Allow seamless D-Pad navigation across native top toolbar / bottom TV mode bar
         if (isFocusInNativeBar()) {
+            val focused = window?.decorView?.findFocus() ?: currentFocus
+            val inBottomBar = isDescendantOf(focused, tvModeBar)
             when (code) {
                 KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    if (inBottomBar) return true
                     if (event.action == KeyEvent.ACTION_DOWN) {
                         returnFocusToWebView()
                     }
                     return true
                 }
-                KeyEvent.KEYCODE_DPAD_UP -> return true
+                KeyEvent.KEYCODE_DPAD_UP -> {
+                    if (inBottomBar) {
+                        if (event.action == KeyEvent.ACTION_DOWN) {
+                            returnFocusToWebView()
+                        }
+                        return true
+                    }
+                    return true
+                }
                 KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
                     return super.dispatchKeyEvent(event)
                 }
@@ -3061,13 +3081,15 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 val wv = activeWebView()
                 val handleResult = { raw: String? ->
                     spatialMoveBusyUntilMs = 0L
-                    if (dir == "up" && raw != null) {
+                    if ((dir == "up" || dir == "down") && raw != null) {
                         val unwrapped = runCatching {
                             if (raw.startsWith("\"")) JSONObject("{\"v\":$raw}").getString("v") else raw
                         }.getOrDefault(raw)
                         val obj = runCatching { JSONObject(unwrapped) }.getOrNull()
-                        if (obj?.optBoolean("hitTopEdge", false) == true) {
+                        if (dir == "up" && obj?.optBoolean("hitTopEdge", false) == true) {
                             focusTopNativeBar()
+                        } else if (dir == "down" && obj?.optBoolean("hitBottomEdge", false) == true) {
+                            focusBottomTvModeBar()
                         }
                     }
                 }

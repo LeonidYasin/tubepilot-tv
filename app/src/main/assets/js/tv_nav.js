@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  if (window.__tubePilotNav && window.__tubePilotNav.version === 3) return;
+  if (window.__tubePilotNav && window.__tubePilotNav.version === 4) return;
 
   const RING_ID = "__tubepilot_focus_ring";
   let currentEl = null;
@@ -120,6 +120,11 @@
       "ytm-rich-item-renderer a.media-item-thumbnail-container",
       "ytm-compact-video-renderer a",
       "yt-chip-cloud-chip-renderer",
+      "ytlr-tile-renderer",
+      "ytlr-guide-entry-renderer",
+      "ytlr-button",
+      "ytlr-text-box",
+      "[hybridnavfocusable='true']",
       "a[href]",
       "button",
       "input:not([type='hidden'])",
@@ -155,12 +160,14 @@
 
       if (!isElementVisibleFast(el, ariaCache, styleCache)) continue;
 
-      // Collapse duplicate links inside one YouTube video card into a single focus stop
+      // Collapse duplicate links/buttons inside one YouTube card or Leanback item into a single focus stop
       const card = el.closest && el.closest(
-        "ytd-rich-item-renderer, ytd-grid-video-renderer, ytd-compact-video-renderer, ytd-video-renderer, ytm-video-with-context-renderer, ytm-rich-item-renderer, ytm-compact-video-renderer"
+        "ytd-rich-item-renderer, ytd-grid-video-renderer, ytd-compact-video-renderer, ytd-video-renderer, ytm-video-with-context-renderer, ytm-rich-item-renderer, ytm-compact-video-renderer, ytlr-tile-renderer, ytlr-guide-entry-renderer"
       );
       if (card) {
-        const isMenuBtn = el.tagName === "BUTTON" || /меню|actions|ещё|more|добавить|watch later/i.test(el.getAttribute("aria-label") || "");
+        const isYtlrSelf = (el === card);
+        const isMenuBtn = !isYtlrSelf && !card.tagName.startsWith("YTLR-") &&
+          (el.tagName === "BUTTON" || /меню|actions|ещё|more|добавить|watch later/i.test(el.getAttribute("aria-label") || ""));
         if (!isMenuBtn) {
           if (usedCards.has(card)) continue;
           usedCards.add(card);
@@ -239,13 +246,17 @@
     if (!items.length) {
       if (dir === "up" && !canScrollUp()) {
         clearFocusRing();
-        return JSON.stringify({ ok: false, hitTopEdge: true, reason: "no_candidates" });
+        return JSON.stringify({ ok: false, hitTopEdge: true, hitBottomEdge: false, reason: "no_candidates" });
+      }
+      if (dir === "down" && !canScrollDown()) {
+        return JSON.stringify({ ok: false, hitTopEdge: false, hitBottomEdge: true, reason: "no_candidates" });
       }
       window.scrollBy(0, dir === "down" ? 280 : dir === "up" ? -280 : 0);
       return JSON.stringify({ ok: false, scrolled: true, reason: "no_candidates" });
     }
 
     let hitTopEdge = false;
+    let hitBottomEdge = false;
     if (!currentEl || !currentEl.isConnected || !isSingleElInteractive(currentEl)) {
       currentEl = pickInitial(items);
     } else {
@@ -274,8 +285,12 @@
           currentEl = best;
         }
       } else {
-        if (dir === "down" && canScrollDown()) {
-          window.scrollBy(0, 300);
+        if (dir === "down") {
+          if (canScrollDown()) {
+            window.scrollBy(0, 300);
+          } else {
+            hitBottomEdge = true;
+          }
         } else if (dir === "up") {
           if (canScrollUp()) {
             window.scrollBy(0, -300);
@@ -288,7 +303,10 @@
 
     if (hitTopEdge) {
       clearFocusRing();
-      return JSON.stringify({ ok: true, hitTopEdge: true });
+      return JSON.stringify({ ok: true, hitTopEdge: true, hitBottomEdge: false });
+    }
+    if (hitBottomEdge) {
+      return JSON.stringify({ ok: true, hitTopEdge: false, hitBottomEdge: true });
     }
 
     if (currentEl) {
@@ -491,7 +509,7 @@
   }, { passive: true });
 
   window.__tubePilotNav = {
-    version: 3,
+    version: 4,
     move,
     activate,
     focusCurrentOrPickDown,
