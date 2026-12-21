@@ -121,6 +121,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var tabsAiContainer: LinearLayout
     private lateinit var btnTabsSendSelectedToAi: Button
 
+    private lateinit var tvModalOverlay: FrameLayout
+    private lateinit var modalTitle: TextView
+    private lateinit var modalScroll: ScrollView
+    private lateinit var modalBody: LinearLayout
+    private lateinit var modalFooter: LinearLayout
+    private lateinit var btnCloseModal: Button
+    private var modalReturnFocusView: View? = null
+
     private lateinit var webAiPool: WebAiPoolManager
     private lateinit var browserTabs: BrowserTabManager
     private lateinit var summaryCache: SummaryCacheStore
@@ -343,6 +351,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         tabsCustomContainer = findViewById(R.id.tabsCustomContainer)
         tabsAiContainer = findViewById(R.id.tabsAiContainer)
         btnTabsSendSelectedToAi = findViewById(R.id.btnTabsSendSelectedToAi)
+
+        tvModalOverlay = findViewById(R.id.tvModalOverlay)
+        modalTitle = findViewById(R.id.modalTitle)
+        modalScroll = findViewById(R.id.modalScroll)
+        modalBody = findViewById(R.id.modalBody)
+        modalFooter = findViewById(R.id.modalFooter)
+        btnCloseModal = findViewById(R.id.btnCloseModal)
+        btnCloseModal.setOnClickListener { closeTvModal() }
 
         btnQuickSummaryBadge.setOnClickListener {
             readCurrentTranscript(sendToAiAfter = true, preset = "tldr")
@@ -1095,36 +1111,47 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private fun showBookmarksDialog() {
         val items = prefs.getBookmarks()
         if (items.isEmpty()) {
-            AlertDialog.Builder(this)
-                .setTitle("⭐ Избранное")
-                .setMessage("Список пока пуст.\n\nНажмите кнопку ⭐ на верхней панели во время просмотра видео или канала, чтобы сохранить его локально без аккаунта Google.")
-                .setPositiveButton("Сохранить текущую") { _, _ -> saveCurrentPageBookmark() }
-                .setNegativeButton("Закрыть", null)
-                .show()
+            showTvChoiceModal(
+                title = "⭐ Избранное",
+                subtitle = "Список пока пуст.\n\nНажмите кнопку ⭐ на верхней панели во время просмотра видео или канала, чтобы сохранить его локально без аккаунта Google.",
+                options = emptyList(),
+                footerActions = listOf("💾 Сохранить текущую" to {
+                    closeTvModal()
+                    saveCurrentPageBookmark()
+                })
+            )
             return
         }
-        val labels = items.map { "${it.title}\n${it.url}" }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle("⭐ Избранное (${items.size})")
-            .setItems(labels) { _, idx ->
-                val picked = items[idx]
-                switchToYouTube()
-                youtubeWebView.loadUrl(picked.url)
-                closeTvMenu()
-            }
-            .setPositiveButton("+ Сохранить текущую") { _, _ -> saveCurrentPageBookmark() }
-            .setNeutralButton("Удалить запись") { _, _ ->
-                AlertDialog.Builder(this)
-                    .setTitle("Удалить из избранного")
-                    .setItems(labels) { _, delIdx ->
-                        prefs.removeBookmark(items[delIdx].url)
-                        toast("Удалено")
-                    }
-                    .setNegativeButton("Отмена", null)
-                    .show()
-            }
-            .setNegativeButton("Закрыть", null)
-            .show()
+        val labels = items.map { "${it.title}\n${it.url}" }
+        showTvChoiceModal(
+            title = "⭐ Избранное (${items.size})",
+            options = labels.mapIndexed { idx, text ->
+                text to {
+                    closeTvModal()
+                    switchToYouTube()
+                    youtubeWebView.loadUrl(items[idx].url)
+                    closeTvMenu()
+                }
+            },
+            footerActions = listOf(
+                "+ Сохранить текущую" to {
+                    closeTvModal()
+                    saveCurrentPageBookmark()
+                },
+                "🗑 Удалить запись" to {
+                    showTvChoiceModal(
+                        title = "Удалить из избранного",
+                        options = labels.mapIndexed { delIdx, text ->
+                            "🗑 $text" to {
+                                prefs.removeBookmark(items[delIdx].url)
+                                toast("Удалено")
+                                closeTvModal()
+                            }
+                        }
+                    )
+                }
+            )
+        )
     }
 
     private fun exitVideoFullscreen() {
@@ -1225,36 +1252,34 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun showYouTubeSignInDialog() {
-        val options = arrayOf(
-            "1. Войти через ТВ-код (youtube.com/tv → yt.be/activate)",
-            "2. Вернуться на обычный YouTube",
-            "3. Импортировать cookies (.youtube.com) вручную",
-            "4. Открыть вход в системном браузере"
-        )
-        AlertDialog.Builder(this)
-            .setTitle("Вход в YouTube аккаунт")
-            .setItems(options) { _, which ->
-                when (which) {
-                    0 -> {
-                        webAiPool.hideAllTabsToBackground()
-                        youtubeWebView.visibility = View.VISIBLE
-                        youtubeWebView.settings.userAgentString = SMART_TV_UA
-                        youtubeWebView.loadUrl(YOUTUBE_TV_URL)
-                        TelemetryLogBuffer.record("AUTH", "Opened youtube.com/tv for yt.be/activate sign-in")
-                        closeTvMenu()
-                    }
-                    1 -> {
-                        returnToYouTubeHome()
-                        closeTvMenu()
-                    }
-                    2 -> showImportCookiesDialog()
-                    3 -> {
-                        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://accounts.google.com/"))) }
-                    }
+        showTvChoiceModal(
+            title = "Вход в YouTube аккаунт",
+            subtitle = "Выберите способ входа (управление стрелками Вверх/Вниз и OK):",
+            options = listOf(
+                "1. Войти через ТВ-код (youtube.com/tv → yt.be/activate)" to {
+                    closeTvModal()
+                    webAiPool.hideAllTabsToBackground()
+                    youtubeWebView.visibility = View.VISIBLE
+                    youtubeWebView.settings.userAgentString = SMART_TV_UA
+                    youtubeWebView.loadUrl(YOUTUBE_TV_URL)
+                    TelemetryLogBuffer.record("AUTH", "Opened youtube.com/tv for yt.be/activate sign-in")
+                    closeTvMenu()
+                },
+                "2. Вернуться на обычный YouTube" to {
+                    closeTvModal()
+                    returnToYouTubeHome()
+                    closeTvMenu()
+                },
+                "3. Импортировать cookies (.youtube.com) вручную" to {
+                    closeTvModal()
+                    showImportCookiesDialog()
+                },
+                "4. Открыть вход в системном браузере" to {
+                    closeTvModal()
+                    runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://accounts.google.com/"))) }
                 }
-            }
-            .setNegativeButton("Закрыть", null)
-            .show()
+            )
+        )
     }
 
     private fun showImportCookiesDialog() {
@@ -2422,40 +2447,45 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private fun showSummaryHistoryDialog() {
         val items = summaryCache.listRecent()
         if (items.isEmpty()) {
-            AlertDialog.Builder(this)
-                .setTitle("📚 История саммари")
-                .setMessage("Сохранённых конспектов пока нет.\n\nНажмите «✨ Саммари» или «✨ ИИ» на любом видео с субтитрами — готовые ответы будут автоматически сохраняться здесь для мгновенного повторного просмотра.")
-                .setNegativeButton("Закрыть", null)
-                .show()
+            showTvChoiceModal(
+                title = "📚 История саммари",
+                subtitle = "Сохранённых конспектов пока нет.\n\nНажмите «✨ Саммари» или «✨ ИИ» на любом видео с субтитрами — готовые ответы будут автоматически сохраняться здесь для мгновенного повторного просмотра.",
+                options = emptyList()
+            )
             return
         }
         val labels = items.map { entry ->
             val shortPreview = entry.text.replace(Regex("[#*]"), "").replace(Regex("\\s+"), " ").trim().take(72)
             "${entry.title}\n[${entry.providerName}] $shortPreview…"
-        }.toTypedArray()
+        }
 
-        AlertDialog.Builder(this)
-            .setTitle("📚 История саммари (${items.size})")
-            .setItems(labels) { _, idx ->
-                val picked = items[idx]
-                closeTvMenu()
-                openReader(
-                    title = "${picked.providerName}: ${picked.title}",
-                    body = picked.text,
-                    status = "Из истории (${picked.providerName}, ${picked.modeTag}) • [MM:SS] кликабельны",
-                    showSendToAi = false,
-                    showRefresh = picked.url.isNotBlank(),
-                    showChips = true,
-                    dockable = true
-                )
-            }
-            .setNeutralButton("Очистить") { _, _ ->
-                summaryCache.clear()
-                applyBadgeUi()
-                toast("История саммари очищена")
-            }
-            .setNegativeButton("Закрыть", null)
-            .show()
+        showTvChoiceModal(
+            title = "📚 История саммари (${items.size})",
+            options = labels.mapIndexed { idx, text ->
+                text to {
+                    val picked = items[idx]
+                    closeTvModal()
+                    closeTvMenu()
+                    openReader(
+                        title = "${picked.providerName}: ${picked.title}",
+                        body = picked.text,
+                        status = "Из истории (${picked.providerName}, ${picked.modeTag}) • [MM:SS] кликабельны",
+                        showSendToAi = false,
+                        showRefresh = picked.url.isNotBlank(),
+                        showChips = true,
+                        dockable = true
+                    )
+                }
+            },
+            footerActions = listOf(
+                "🗑 Очистить" to {
+                    summaryCache.clear()
+                    applyBadgeUi()
+                    toast("История саммари очищена")
+                    closeTvModal()
+                }
+            )
+        )
     }
 
     private fun showAiProviderDialog() {
@@ -2467,30 +2497,38 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 append(p.name)
                 if (!p.isApi && loaded.contains(p.id)) append(" [в памяти]")
             }
-        }.toTypedArray()
+        }
 
-        AlertDialog.Builder(this)
-            .setTitle("Провайдер ИИ")
-            .setItems(labels) { _, which ->
-                val picked = providers[which]
-                prefs.selectedProviderId = picked.id
-                updateMenuLabels()
-                refreshMenuStatus()
-                if (!picked.isApi) {
-                    AlertDialog.Builder(this)
-                        .setTitle(picked.name)
-                        .setMessage("Выбран как активный ИИ. Открыть его вкладку на экран (для входа или диалога)?")
-                        .setPositiveButton("Открыть вкладку") { _, _ ->
-                            youtubeWebView.visibility = View.INVISIBLE
-                            webAiPool.showProviderTab(picked)
-                            closeTvMenu()
-                        }
-                        .setNegativeButton("Оставить в фоне", null)
-                        .show()
+        showTvChoiceModal(
+            title = "Провайдер ИИ",
+            options = labels.mapIndexed { which, text ->
+                text to {
+                    val picked = providers[which]
+                    prefs.selectedProviderId = picked.id
+                    updateMenuLabels()
+                    refreshMenuStatus()
+                    if (!picked.isApi) {
+                        showTvChoiceModal(
+                            title = picked.name,
+                            subtitle = "Выбран как активный ИИ. Открыть его вкладку на экран (для входа или диалога)?",
+                            options = listOf(
+                                "🚀 Открыть вкладку на экран" to {
+                                    closeTvModal()
+                                    youtubeWebView.visibility = View.INVISIBLE
+                                    webAiPool.showProviderTab(picked)
+                                    closeTvMenu()
+                                },
+                                "⏳ Оставить в фоне" to {
+                                    closeTvModal()
+                                }
+                            )
+                        )
+                    } else {
+                        closeTvModal()
+                    }
                 }
             }
-            .setNegativeButton("Закрыть", null)
-            .show()
+        )
     }
 
     private fun showTunXboxProfilesDialog() {
@@ -2511,24 +2549,30 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         }
                         val ping = if (p.pingMs > 0) " (${p.pingMs} ms)" else ""
                         "$badge${p.name} • ${p.type}$ping"
-                    }.toTypedArray()
+                    }
 
-                    AlertDialog.Builder(this@MainActivity)
-                        .setTitle("Профили TunXBox")
-                        .setItems(labels) { _, idx ->
-                            switchTunXboxProfile(profiles[idx])
+                    showTvChoiceModal(
+                        title = "Профили TunXBox",
+                        options = labels.mapIndexed { idx, text ->
+                            text to {
+                                closeTvModal()
+                                switchTunXboxProfile(profiles[idx])
+                            }
                         }
-                        .setNegativeButton("Закрыть", null)
-                        .show()
+                    )
                 },
                 onFailure = { err ->
                     TelemetryLogBuffer.record("TUNXBOX", "Profiles error: ${err.message}", isError = true)
-                    AlertDialog.Builder(this@MainActivity)
-                        .setTitle("TunXBox недоступен")
-                        .setMessage(err.message ?: "Не удалось подключиться к ${prefs.tunXboxBaseUrl}")
-                        .setPositiveButton("Настройки") { _, _ -> showSettingsDialog() }
-                        .setNegativeButton("Закрыть", null)
-                        .show()
+                    showTvChoiceModal(
+                        title = "TunXBox недоступен",
+                        subtitle = err.message ?: "Не удалось подключиться к ${prefs.tunXboxBaseUrl}",
+                        options = listOf(
+                            "⚙️ Открыть Настройки" to {
+                                closeTvModal()
+                                showSettingsDialog()
+                            }
+                        )
+                    )
                 }
             )
         }
@@ -2568,48 +2612,139 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun styleDialogForTv(dialog: AlertDialog) {
-        val dm = resources.displayMetrics
-        val padH = (16 * dm.density).toInt()
-        val padV = (10 * dm.density).toInt()
-        val marginH = (6 * dm.density).toInt()
-        dialog.window?.setBackgroundDrawableResource(R.color.tv_surface)
-        dialog.listView?.let { lv ->
-            lv.selector = ContextCompat.getDrawable(this, R.drawable.tv_button_bg)
-            lv.setBackgroundColor(ContextCompat.getColor(this, R.color.tv_surface))
-        }
-        listOf(
-            AlertDialog.BUTTON_POSITIVE,
-            AlertDialog.BUTTON_NEUTRAL,
-            AlertDialog.BUTTON_NEGATIVE
-        ).forEach { which ->
-            dialog.getButton(which)?.let { btn ->
-                btn.setBackgroundResource(R.drawable.tv_button_bg)
-                btn.setTextColor(ContextCompat.getColor(this, R.color.tv_text_primary))
-                btn.isAllCaps = false
-                btn.isFocusable = true
-                btn.setPadding(padH, padV, padH, padV)
-                (btn.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
-                    lp.marginStart = marginH
-                    lp.marginEnd = marginH
-                    btn.layoutParams = lp
-                }
-            }
+    private fun createModalButton(label: String, onClick: () -> Unit): Button {
+        val dp = resources.displayMetrics.density
+        return Button(this).apply {
+            id = View.generateViewId()
+            text = label
+            isAllCaps = false
+            textSize = 13.5f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tv_text_primary))
+            setBackgroundResource(R.drawable.tv_button_bg)
+            isFocusable = true
+            isFocusableInTouchMode = false
+            setPadding((14 * dp).toInt(), (11 * dp).toInt(), (14 * dp).toInt(), (11 * dp).toInt())
+            setOnClickListener { onClick() }
         }
     }
 
+    private fun openTvModal(
+        title: String,
+        bodyViews: List<View>,
+        focusChain: List<View>,
+        footerButtons: List<Button>,
+        initialFocus: View? = focusChain.firstOrNull() ?: footerButtons.firstOrNull()
+    ) {
+        if (tvModalOverlay.visibility != View.VISIBLE) {
+            modalReturnFocusView = window?.decorView?.findFocus() ?: currentFocus
+        }
+        val dp = resources.displayMetrics.density
+        modalTitle.text = title
+        modalBody.removeAllViews()
+        bodyViews.forEach { modalBody.addView(it) }
+
+        modalFooter.removeAllViews()
+        footerButtons.forEachIndexed { idx, btn ->
+            if (btn.id == View.NO_ID) btn.id = View.generateViewId()
+            btn.layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                if (idx < footerButtons.size - 1) marginEnd = (8 * dp).toInt()
+            }
+            modalFooter.addView(btn)
+        }
+
+        // Wire explicit bidirectional D-Pad chain so ScrollView never traps focus before footer buttons
+        val chain = focusChain.filter { it.isFocusable }.onEach { v ->
+            if (v.id == View.NO_ID) v.id = View.generateViewId()
+        }
+        if (btnCloseModal.id == View.NO_ID) btnCloseModal.id = View.generateViewId()
+        if (chain.isNotEmpty()) {
+            btnCloseModal.nextFocusDownId = chain.first().id
+            chain.first().nextFocusUpId = btnCloseModal.id
+            for (i in 0 until chain.size - 1) {
+                chain[i].nextFocusDownId = chain[i + 1].id
+                chain[i + 1].nextFocusUpId = chain[i].id
+            }
+        }
+        if (footerButtons.isNotEmpty()) {
+            val firstFooter = footerButtons.first()
+            val upTargetId = chain.lastOrNull()?.id ?: btnCloseModal.id
+            chain.lastOrNull()?.nextFocusDownId = firstFooter.id
+            if (chain.isEmpty()) btnCloseModal.nextFocusDownId = firstFooter.id
+            footerButtons.forEachIndexed { i, btn ->
+                btn.nextFocusUpId = upTargetId
+                if (i > 0) btn.nextFocusLeftId = footerButtons[i - 1].id
+                if (i < footerButtons.size - 1) btn.nextFocusRightId = footerButtons[i + 1].id
+            }
+        }
+
+        tvModalOverlay.visibility = View.VISIBLE
+        modalScroll.scrollTo(0, 0)
+        mainHandler.post {
+            (initialFocus ?: btnCloseModal).requestFocus()
+        }
+    }
+
+    private fun closeTvModal() {
+        if (tvModalOverlay.visibility != View.VISIBLE) return
+        tvModalOverlay.visibility = View.GONE
+        modalBody.removeAllViews()
+        modalFooter.removeAllViews()
+        val prev = modalReturnFocusView
+        modalReturnFocusView = null
+        when {
+            readerOverlay.visibility == View.VISIBLE -> btnReaderDock.requestFocus()
+            tabsOverlay.visibility == View.VISIBLE -> (prev ?: btnTabsSendSelectedToAi).requestFocus()
+            tvMenuOverlay.visibility == View.VISIBLE -> (prev ?: btnCycleNavMode).requestFocus()
+            else -> activeWebView().requestFocus()
+        }
+    }
+
+    private fun showTvChoiceModal(
+        title: String,
+        subtitle: String = "",
+        options: List<Pair<String, () -> Unit>>,
+        footerActions: List<Pair<String, () -> Unit>> = emptyList()
+    ) {
+        val dp = resources.displayMetrics.density
+        val bodyViews = mutableListOf<View>()
+        val focusables = mutableListOf<View>()
+        if (subtitle.isNotBlank()) {
+            bodyViews += TextView(this).apply {
+                text = subtitle
+                textSize = 13.5f
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tv_text_secondary))
+                setPadding(0, 0, 0, (10 * dp).toInt())
+            }
+        }
+        options.forEach { (label, action) ->
+            val btn = createModalButton(label, action).apply {
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = (8 * dp).toInt() }
+            }
+            bodyViews += btn
+            focusables += btn
+        }
+        val footerBtns = footerActions.map { (label, action) -> createModalButton(label, action) } +
+            listOf(createModalButton("Закрыть") { closeTvModal() })
+        openTvModal(
+            title = title,
+            bodyViews = bodyViews,
+            focusChain = focusables,
+            footerButtons = footerBtns,
+            initialFocus = focusables.firstOrNull() ?: footerBtns.firstOrNull()
+        )
+    }
+
     private fun showSettingsDialog() {
-        val dm = resources.displayMetrics
-        val dp = dm.density
-        val scroll = ScrollView(this).apply {
-            setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.tv_bg))
-            isFocusable = false
-        }
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding((20 * dp).toInt(), (16 * dp).toInt(), (20 * dp).toInt(), (12 * dp).toInt())
-        }
-        scroll.addView(container)
+        val dp = resources.displayMetrics.density
+        val bodyViews = mutableListOf<View>()
+        val focusables = mutableListOf<View>()
 
         val focusTint = ColorStateList(
             arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf(android.R.attr.state_checked), intArrayOf()),
@@ -2621,16 +2756,18 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         )
 
         fun labeledInput(label: String, value: String, hintText: String = ""): EditText {
-            container.addView(TextView(this).apply {
+            bodyViews += TextView(this).apply {
                 text = label
                 textSize = 13f
                 setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tv_text_secondary))
                 setPadding(0, (4 * dp).toInt(), 0, (4 * dp).toInt())
-            })
+            }
             return EditText(this).apply {
+                id = View.generateViewId()
                 setText(value)
                 hint = hintText
                 setSingleLine(true)
+                imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_NEXT
                 textSize = 14f
                 setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tv_text_primary))
                 setHintTextColor(0xFF64748B.toInt())
@@ -2642,11 +2779,15 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { bottomMargin = (10 * dp).toInt() }
-            }.also { container.addView(it) }
+            }.also {
+                bodyViews += it
+                focusables += it
+            }
         }
 
         fun tvCheckBox(label: String, checked: Boolean): CheckBox {
             return CheckBox(this).apply {
+                id = View.generateViewId()
                 text = label
                 isChecked = checked
                 textSize = 13.5f
@@ -2659,6 +2800,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { bottomMargin = (8 * dp).toInt() }
+            }.also {
+                bodyViews += it
+                focusables += it
             }
         }
 
@@ -2678,49 +2822,46 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val cbAutoTts = tvCheckBox("Автоматически озвучивать готовый ответ ИИ (TTS)", prefs.autoReadTts)
         val cbAiPageActions = tvCheckBox("Разрешать ИИ предлагать действия на открытых страницах (по подтверждению)", prefs.aiCanProposePageActions)
         val cbDebugLan = tvCheckBox("Разрешить LAN + UDP ${LanDiscoveryBeacon.DISCOVERY_PORT} (отладка и Wi-Fi OTA)", prefs.debugAllowLan)
-        container.addView(cbTimestamps)
-        container.addView(cbAutoPrefetch)
-        container.addView(cbAutoSummarize)
-        container.addView(cbAutoTts)
-        container.addView(cbAiPageActions)
-        container.addView(cbDebugLan)
 
-        val dialog = AlertDialog.Builder(this)
-            .setTitle("Настройки TubePilot TV")
-            .setView(scroll)
-            .setPositiveButton("Сохранить") { _, _ ->
-                val lanChanged = prefs.debugAllowLan != cbDebugLan.isChecked
-                prefs.tunXboxBaseUrl = etTunUrl.text.toString().ifBlank { "http://127.0.0.1:8766" }
-                prefs.tunXboxToken = etTunToken.text.toString()
-                prefs.maxAliveWebAiTabs = etPoolLimit.text.toString().toIntOrNull() ?: prefs.maxAliveWebAiTabs
-                prefs.customWebAiUrl = etCustomWebUrl.text.toString()
-                prefs.apiBaseUrl = etApiBase.text.toString()
-                prefs.apiKey = etApiKey.text.toString()
-                prefs.apiModel = etApiModel.text.toString()
-                prefs.debugToken = etDebugToken.text.toString()
-                prefs.includeTimestamps = cbTimestamps.isChecked
-                prefs.autoPrefetchTranscript = cbAutoPrefetch.isChecked
-                prefs.autoSummarizeOnOpen = cbAutoSummarize.isChecked
-                prefs.autoReadTts = cbAutoTts.isChecked
-                prefs.aiCanProposePageActions = cbAiPageActions.isChecked
-                prefs.debugAllowLan = cbDebugLan.isChecked
-                if (lanChanged) {
-                    TelemetryKeepAliveService.restartServer(this, prefs)
-                }
-                applyBadgeUi()
-                refreshMenuStatus()
-                toast("Настройки сохранены")
+        val btnSave = createModalButton("💾 Сохранить") {
+            val lanChanged = prefs.debugAllowLan != cbDebugLan.isChecked
+            prefs.tunXboxBaseUrl = etTunUrl.text.toString().ifBlank { "http://127.0.0.1:8766" }
+            prefs.tunXboxToken = etTunToken.text.toString()
+            prefs.maxAliveWebAiTabs = etPoolLimit.text.toString().toIntOrNull() ?: prefs.maxAliveWebAiTabs
+            prefs.customWebAiUrl = etCustomWebUrl.text.toString()
+            prefs.apiBaseUrl = etApiBase.text.toString()
+            prefs.apiKey = etApiKey.text.toString()
+            prefs.apiModel = etApiModel.text.toString()
+            prefs.debugToken = etDebugToken.text.toString()
+            prefs.includeTimestamps = cbTimestamps.isChecked
+            prefs.autoPrefetchTranscript = cbAutoPrefetch.isChecked
+            prefs.autoSummarizeOnOpen = cbAutoSummarize.isChecked
+            prefs.autoReadTts = cbAutoTts.isChecked
+            prefs.aiCanProposePageActions = cbAiPageActions.isChecked
+            prefs.debugAllowLan = cbDebugLan.isChecked
+            if (lanChanged) {
+                TelemetryKeepAliveService.restartServer(this, prefs)
             }
-            .setNeutralButton("Копировать OTA-токен") { _, _ ->
-                val tok = etDebugToken.text.toString().trim().ifBlank { currentDebugToken }
-                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                cm?.setPrimaryClip(ClipData.newPlainText("TubePilot OTA Token", tok))
-                toast("Токен :8778 скопирован в буфер обмена")
-            }
-            .setNegativeButton("Отмена", null)
-            .show()
-        styleDialogForTv(dialog)
-        etTunUrl.requestFocus()
+            applyBadgeUi()
+            refreshMenuStatus()
+            closeTvModal()
+            toast("Настройки сохранены")
+        }
+        val btnCopyToken = createModalButton("📋 Копировать OTA") {
+            val tok = etDebugToken.text.toString().trim().ifBlank { currentDebugToken }
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            cm?.setPrimaryClip(ClipData.newPlainText("TubePilot OTA Token", tok))
+            toast("Токен :8778 скопирован в буфер обмена")
+        }
+        val btnCancel = createModalButton("Отмена") { closeTvModal() }
+
+        openTvModal(
+            title = "Настройки TubePilot TV",
+            bodyViews = bodyViews,
+            focusChain = focusables,
+            footerButtons = listOf(btnSave, btnCopyToken, btnCancel),
+            initialFocus = etTunUrl
+        )
     }
 
     private fun isDescendantOf(view: View?, ancestor: View): Boolean {
@@ -2775,6 +2916,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         if (code == KeyEvent.KEYCODE_MENU && event.action == KeyEvent.ACTION_UP) {
             when {
+                tvModalOverlay.visibility == View.VISIBLE -> closeTvModal()
                 readerOverlay.visibility == View.VISIBLE -> closeReader()
                 tabsOverlay.visibility == View.VISIBLE -> closeTabsHub()
                 tvMenuOverlay.visibility == View.VISIBLE -> closeTvMenu()
@@ -2790,7 +2932,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             return true
         }
 
-        if (readerOverlay.visibility == View.VISIBLE ||
+        if (tvModalOverlay.visibility == View.VISIBLE ||
+            readerOverlay.visibility == View.VISIBLE ||
             tabsOverlay.visibility == View.VISIBLE ||
             tvMenuOverlay.visibility == View.VISIBLE
         ) {
@@ -2974,6 +3117,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun handleBackNavigation() {
+        if (tvModalOverlay.visibility == View.VISIBLE) {
+            lastBackPressMs = 0L
+            closeTvModal()
+            return
+        }
         if (readerOverlay.visibility == View.VISIBLE) {
             lastBackPressMs = 0L
             closeReader()
@@ -3059,6 +3207,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 put("showTopToolbar", prefs.showTopToolbar)
                 put("uaString", wv.settings.userAgentString)
                 put("menuOpen", tvMenuOverlay.visibility == View.VISIBLE)
+                put("modalOpen", tvModalOverlay.visibility == View.VISIBLE)
                 put("readerOpen", readerOverlay.visibility == View.VISIBLE)
                 put("focusedInToolbar", isFocusInNativeBar())
                 put("quickBadgeText", if (btnQuickSummaryBadge.visibility == View.VISIBLE) btnQuickSummaryBadge.text.toString() else "")
@@ -3241,6 +3390,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     "return_youtube" -> switchToYouTube()
                     "unload_ai" -> webAiPool.unloadInactiveTabs()
                     "open_settings" -> showSettingsDialog()
+                    "open_signin" -> showYouTubeSignInDialog()
                 }
             }
             return JSONObject().put("ok", true).put("action", action)
