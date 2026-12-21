@@ -85,6 +85,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var rootContainer: FrameLayout
     private lateinit var topToolbar: HorizontalScrollView
     private lateinit var tvModeBar: LinearLayout
+    private lateinit var btnExtractTvCode: Button
+    private lateinit var btnExitTvMode: Button
     private lateinit var poolContainer: FrameLayout
     private lateinit var youtubeWebView: WebView
     private lateinit var fullscreenContainer: FrameLayout
@@ -413,8 +415,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             showOpenUrlDialog(defaultNewTab = true)
         }
 
-        findViewById<Button>(R.id.btnExtractTvCode).setOnClickListener { extractTvActivationCode() }
-        findViewById<Button>(R.id.btnExitTvMode).setOnClickListener {
+        btnExtractTvCode = findViewById(R.id.btnExtractTvCode)
+        btnExitTvMode = findViewById(R.id.btnExitTvMode)
+        btnExtractTvCode.setOnClickListener { extractTvActivationCode() }
+        btnExitTvMode.setOnClickListener {
             prefs.uaProfile = UaProfile.AUTO
             youtubeWebView.settings.userAgentString = resolveYouTubeUserAgent()
             youtubeWebView.loadUrl(YOUTUBE_HOME)
@@ -987,6 +991,28 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private fun updateTvModeBarForUrl(url: String) {
         val isTvPage = url.contains("youtube.com/tv") && webAiPool.visibleProviderId == null
         tvModeBar.visibility = if (isTvPage && customView == null) View.VISIBLE else View.GONE
+        if (isTvPage && customView == null) {
+            refreshTvCodeButtonVisibility()
+            mainHandler.postDelayed({ refreshTvCodeButtonVisibility() }, 1_100L)
+        }
+    }
+
+    private fun refreshTvCodeButtonVisibility() {
+        val curUrl = youtubeWebView.url.orEmpty()
+        if (!curUrl.contains("youtube.com/tv") || tvModeBar.visibility != View.VISIBLE) return
+        val js = """
+            (function(){
+              var txt = (document.body && document.body.innerText) || '';
+              var hasCode = /yt\.be\/activate/i.test(txt) || /\b[A-Z0-9]{3,4}[-\s][A-Z0-9]{3,4}[-\s][A-Z0-9]{3,4}\b/.test(txt);
+              var hasId = !!(localStorage.getItem('yt.leanback.default::last-identity-used') || '').trim();
+              var hasSignInPrompt = /войти в аккаунт|войти\b|sign in/i.test(txt);
+              return (hasCode || (!hasId && hasSignInPrompt)) ? '1' : '0';
+            })()
+        """.trimIndent()
+        youtubeWebView.evaluateJavascript(js) { raw ->
+            val showCode = raw?.contains("1") == true
+            btnExtractTvCode.visibility = if (showCode) View.VISIBLE else View.GONE
+        }
     }
 
     private fun checkGoogleLoginBlock(view: WebView?, currentUrl: String) {
@@ -2887,7 +2913,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private fun focusTopNativeBar() {
         val target: View? = when {
             topToolbar.visibility == View.VISIBLE -> tbSummarize
-            tvModeBar.visibility == View.VISIBLE -> findViewById<Button>(R.id.btnExtractTvCode)
+            tvModeBar.visibility == View.VISIBLE -> if (btnExtractTvCode.visibility == View.VISIBLE) btnExtractTvCode else btnExitTvMode
             btnQuickSummaryBadge.visibility == View.VISIBLE -> btnQuickSummaryBadge
             else -> null
         }

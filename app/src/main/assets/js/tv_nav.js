@@ -1,10 +1,11 @@
 (function () {
   "use strict";
-  if (window.__tubePilotNav && window.__tubePilotNav.version === 4) return;
+  if (window.__tubePilotNav && window.__tubePilotNav.version === 5) return;
 
   const RING_ID = "__tubepilot_focus_ring";
   let currentEl = null;
   let lastWakeTs = 0;
+  let settleTimer = 0;
 
   function ensureRing() {
     let ring = document.getElementById(RING_ID);
@@ -13,10 +14,11 @@
       ring.id = RING_ID;
       ring.style.cssText = [
         "position:fixed",
+        "box-sizing:border-box",
         "z-index:2147483646",
         "pointer-events:none",
         "border:3px solid #FACC15",
-        "box-shadow:0 0 0 2px rgba(15,23,42,0.92)",
+        "box-shadow:0 0 0 1px rgba(15,23,42,0.9)",
         "border-radius:8px",
         "transition:none",
         "will-change:left,top,width,height",
@@ -203,8 +205,10 @@
     const tx = candRect.left + candRect.width / 2;
     const ty = candRect.top + candRect.height / 2;
     switch (dir) {
-      case "left": return tx - cx < -8;
-      case "right": return tx - cx > 8;
+      case "left":
+        return tx - cx < -8 && candRect.left < curRect.left - 10;
+      case "right":
+        return tx - cx > 8 && candRect.right > curRect.right + 10;
       case "up": return ty - cy < -8;
       case "down": return ty - cy > 8;
       default: return false;
@@ -219,16 +223,16 @@
     let overlapBonus = 0;
     if (dir === "left" || dir === "right") {
       primary = Math.abs(dx);
-      cross = Math.abs(dy);
+      cross = Math.abs(dy) * 3.0;
       const ovY = Math.min(curRect.bottom, candRect.bottom) - Math.max(curRect.top, candRect.top);
-      if (ovY > 0) overlapBonus = -Math.min(200, ovY * 1.5);
+      if (ovY > 0) overlapBonus = -Math.min(240, ovY * 2.0);
     } else {
       primary = Math.abs(dy);
-      cross = Math.abs(dx);
+      cross = Math.abs(dx) * 2.2;
       const ovX = Math.min(curRect.right, candRect.right) - Math.max(curRect.left, candRect.left);
       if (ovX > 0) overlapBonus = -Math.min(200, ovX * 1.5);
     }
-    return primary + cross * 2.2 + overlapBonus;
+    return primary + cross + overlapBonus;
   }
 
   function canScrollUp() {
@@ -313,13 +317,21 @@
       const r = currentEl.getBoundingClientRect();
       if (r.top < 16 || r.bottom > window.innerHeight - 16) {
         try {
-          currentEl.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+          currentEl.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
         } catch (_) {
           try { currentEl.scrollIntoView(false); } catch (_) {}
         }
       }
       try { currentEl.focus({ preventScroll: true }); } catch (_) {}
       drawRingFor(currentEl);
+      if (settleTimer) clearTimeout(settleTimer);
+      const targetRef = currentEl;
+      settleTimer = setTimeout(() => {
+        settleTimer = 0;
+        if (currentEl === targetRef && currentEl.isConnected) {
+          drawRingFor(currentEl);
+        }
+      }, 200);
       const tag = (currentEl.tagName || "").toLowerCase();
       const isInput = tag === "input" || tag === "textarea" || currentEl.isContentEditable;
       const label = (currentEl.innerText || currentEl.getAttribute("aria-label") || currentEl.getAttribute("title") || "")
@@ -509,7 +521,7 @@
   }, { passive: true });
 
   window.__tubePilotNav = {
-    version: 4,
+    version: 5,
     move,
     activate,
     focusCurrentOrPickDown,
