@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  if (window.__tubePilotNav && window.__tubePilotNav.version >= 16) return;
+  if (window.__tubePilotNav && window.__tubePilotNav.version >= 18) return;
 
   if (!document.getElementById("__tp_tv_focus_reset")) {
     try {
@@ -29,8 +29,8 @@
         "box-sizing:border-box",
         "z-index:2147483646",
         "pointer-events:none",
-        "border:3px solid #FACC15",
-        "box-shadow:0 0 0 1px rgba(15,23,42,0.9)",
+        "border:2.5px solid #E2E8F0",
+        "box-shadow:0 0 0 1px rgba(15,23,42,0.85), 0 0 8px rgba(226,232,240,0.32)",
         "border-radius:8px",
         "transition:none",
         "will-change:left,top,width,height",
@@ -99,13 +99,40 @@
 
   function wakeUpYouTubePlayerControls() {
     const now = Date.now();
-    if (now - lastWakeTs < 1200) return;
+    if (now - lastWakeTs < 900) return;
     lastWakeTs = now;
     const player = document.querySelector(".html5-video-player");
-    if (!player) return;
-    try {
-      if (typeof player.wakeUpControls === "function") player.wakeUpControls();
-    } catch (_) {}
+    if (player) {
+      try {
+        if (typeof player.wakeUpControls === "function") player.wakeUpControls();
+      } catch (_) {}
+      if (player.classList && player.classList.contains("ytp-autohide")) {
+        try {
+          const pr = player.getBoundingClientRect();
+          player.dispatchEvent(new MouseEvent("mousemove", {
+            bubbles: true,
+            clientX: Math.max(10, pr.left + pr.width / 2),
+            clientY: Math.max(10, pr.top + pr.height * 0.8)
+          }));
+        } catch (_) {}
+      }
+    }
+    // Mobile YouTube (m.youtube.com/watch): reveal CC/settings/fullscreen controls overlay
+    if (location.hostname.indexOf("m.youtube.com") !== -1 && location.pathname.indexOf("/watch") === 0) {
+      const ccBtn = document.querySelector("button.ytmClosedCaptioningButtonButton");
+      const ccVisible = ccBtn && ccBtn.getBoundingClientRect().width > 12;
+      if (!ccVisible) {
+        const a11yWake = document.querySelector("button.ytmA11yStylesHiddenButton");
+        if (a11yWake) {
+          try { a11yWake.click(); } catch (_) {}
+        } else {
+          const po = document.getElementById("player-control-overlay");
+          if (po && po.classList && !po.classList.contains("new-controls")) {
+            try { po.click(); } catch (_) {}
+          }
+        }
+      }
+    }
   }
 
   function isElementVisibleFast(el, ariaCache, styleCache) {
@@ -205,6 +232,14 @@
       "ytm-video-with-context-renderer a.media-item-thumbnail-container",
       "ytm-rich-item-renderer a.media-item-thumbnail-container",
       "ytm-compact-video-renderer a",
+      "button.ytp-subtitles-button",
+      "button.ytp-settings-button",
+      "button.ytp-fullscreen-button",
+      "button.ytmClosedCaptioningButtonButton",
+      "button.player-settings-icon",
+      "button.fullscreen-icon",
+      "button.ytwAutonavToggleButtonHost",
+      "button.player-control-play-pause-icon",
       "yt-chip-cloud-chip-renderer",
       "yt-searchbox input[name='search_query']",
       "yt-searchbox button.ytSearchboxComponentSearchButton",
@@ -346,13 +381,16 @@
   }
 
   function canScrollUp() {
-    return (window.scrollY || window.pageYOffset || 0) > 6;
+    const se = document.scrollingElement || document.documentElement || document.body;
+    const y = Math.max(window.scrollY || 0, window.pageYOffset || 0, se ? se.scrollTop : 0);
+    return y > 14;
   }
 
   function canScrollDown() {
-    const doc = document.documentElement || document.body;
-    const maxY = (doc ? doc.scrollHeight : 0) - window.innerHeight;
-    return (window.scrollY || window.pageYOffset || 0) < maxY - 6;
+    const se = document.scrollingElement || document.documentElement || document.body;
+    const y = Math.max(window.scrollY || 0, window.pageYOffset || 0, se ? se.scrollTop : 0);
+    const maxY = (se ? se.scrollHeight : 0) - window.innerHeight;
+    return y < maxY - 10;
   }
 
   function ensureTvWatchControlsVisible() {
@@ -792,6 +830,10 @@
       "ytd-engagement-panel-section-list-renderer[visibility='ENGAGEMENT_PANEL_VISIBILITY_EXPANDED'] #visibility-button button",
       "ytm-engagement-panel-section-list-renderer button[aria-label*='Закрыть' i]",
       "ytm-engagement-panel-section-list-renderer button[aria-label*='Close' i]",
+      "ytm-bottom-sheet-renderer button[aria-label*='Закрыть' i]",
+      "ytm-bottom-sheet-renderer button[aria-label*='Close' i]",
+      "ytm-menu-popup-renderer button[aria-label*='Закрыть' i]",
+      "ytm-menu-popup-renderer button[aria-label*='Close' i]",
       "tp-yt-paper-dialog:not([aria-hidden='true']) button[aria-label*='Закрыть' i]",
       "tp-yt-paper-dialog:not([aria-hidden='true']) button[aria-label*='Close' i]",
       "[role='dialog'] button[aria-label*='Закрыть' i]",
@@ -800,8 +842,16 @@
     for (let i = 0; i < closeSelectors.length; i++) {
       const sel = closeSelectors[i];
       const btn = document.querySelector(sel);
-      if (btn && isVisibleOverlay(btn.closest("ytd-engagement-panel-section-list-renderer, ytm-engagement-panel-section-list-renderer, tp-yt-paper-dialog, [role='dialog']") || btn)) {
+      if (btn && isVisibleOverlay(btn.closest("ytd-engagement-panel-section-list-renderer, ytm-engagement-panel-section-list-renderer, ytm-bottom-sheet-renderer, ytm-menu-popup-renderer, tp-yt-paper-dialog, [role='dialog']") || btn)) {
         try { btn.click(); return JSON.stringify({ dismissed: true, what: sel }); } catch (_) {}
+      }
+    }
+
+    const mobileSheet = document.querySelector("bottom-sheet-container .bottom-sheet-content, ytm-bottom-sheet-renderer, ytm-menu-popup-renderer");
+    if (mobileSheet && isVisibleOverlay(mobileSheet)) {
+      const backdrop = document.querySelector(".bottom-sheet-backdrop, tp-yt-iron-overlay-backdrop.opened");
+      if (backdrop) {
+        try { backdrop.click(); return JSON.stringify({ dismissed: true, what: "mobile_sheet_backdrop" }); } catch (_) {}
       }
     }
 
@@ -955,7 +1005,7 @@
   }, 700);
 
   window.__tubePilotNav = {
-    version: 17,
+    version: 18,
     move,
     activate,
     focusCurrentOrPickDown,

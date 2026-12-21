@@ -4,7 +4,8 @@
     <color name="tv_surface">#161B22</color>
     <color name="tv_surface_elevated">#21262D</color>
     <color name="tv_accent">#3B82F6</color>
-    <color name="tv_focus">#FACC15</color>
+    <color name="tv_focus">#93C5FD</color>
+    <color name="tv_focus_ring">#E2E8F0</color>
     <color name="tv_text_primary">#F8FAFC</color>
     <color name="tv_text_secondary">#94A3B8</color>
     <color name="tv_success">#22C55E</color>
