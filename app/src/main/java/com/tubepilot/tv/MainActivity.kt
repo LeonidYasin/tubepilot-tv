@@ -3149,6 +3149,24 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun tryMoveNativeFocus(code: Int): Boolean {
+        val dir = when (code) {
+            KeyEvent.KEYCODE_DPAD_UP -> View.FOCUS_UP
+            KeyEvent.KEYCODE_DPAD_DOWN -> View.FOCUS_DOWN
+            KeyEvent.KEYCODE_DPAD_LEFT -> View.FOCUS_LEFT
+            KeyEvent.KEYCODE_DPAD_RIGHT -> View.FOCUS_RIGHT
+            else -> 0
+        }
+        if (dir == 0) return false
+        val focused = window?.decorView?.findFocus() ?: currentFocus
+        val root = window?.decorView as? ViewGroup
+        val next = focused?.focusSearch(dir)
+            ?: if (focused != null && root != null) {
+                android.view.FocusFinder.getInstance().findNextFocus(root, focused, dir)
+            } else null
+        return next != null && next !== focused && next.requestFocus(dir)
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val code = event.keyCode
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
@@ -3179,26 +3197,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             tvMenuOverlay.visibility == View.VISIBLE
         ) {
             if (super.dispatchKeyEvent(event)) return true
-            if (event.action == KeyEvent.ACTION_DOWN) {
-                val dir = when (code) {
-                    KeyEvent.KEYCODE_DPAD_UP -> View.FOCUS_UP
-                    KeyEvent.KEYCODE_DPAD_DOWN -> View.FOCUS_DOWN
-                    KeyEvent.KEYCODE_DPAD_LEFT -> View.FOCUS_LEFT
-                    KeyEvent.KEYCODE_DPAD_RIGHT -> View.FOCUS_RIGHT
-                    else -> 0
-                }
-                if (dir != 0) {
-                    val focused = window?.decorView?.findFocus() ?: currentFocus
-                    val root = window?.decorView as? ViewGroup
-                    val next = focused?.focusSearch(dir)
-                        ?: if (focused != null && root != null) {
-                            android.view.FocusFinder.getInstance().findNextFocus(root, focused, dir)
-                        } else null
-                    if (next != null && next !== focused && next.requestFocus(dir)) {
-                        return true
-                    }
-                }
-            }
+            if (event.action == KeyEvent.ACTION_DOWN && tryMoveNativeFocus(code)) return true
             return false
         }
 
@@ -3224,7 +3223,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    return super.dispatchKeyEvent(event)
+                    if (super.dispatchKeyEvent(event)) return true
+                    if (event.action == KeyEvent.ACTION_DOWN && tryMoveNativeFocus(code)) return true
+                    return false
                 }
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
                     if (event.action == KeyEvent.ACTION_DOWN) {
@@ -3437,6 +3438,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             if (activeWv.canGoBack()) {
                 lastBackPressMs = 0L
                 activeWv.goBack()
+                return@evaluateJavascript
+            }
+            if (activeWv.url.orEmpty().contains("youtube.com/tv#/watch")) {
+                lastBackPressMs = 0L
+                activeWv.evaluateJavascript("history.back()", null)
                 return@evaluateJavascript
             }
             if (!isMainYouTubeVisible()) {

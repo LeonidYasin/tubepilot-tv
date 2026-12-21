@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  if (window.__tubePilotNav && window.__tubePilotNav.version === 5) return;
+  if (window.__tubePilotNav && window.__tubePilotNav.version === 6) return;
 
   const RING_ID = "__tubepilot_focus_ring";
   let currentEl = null;
@@ -67,6 +67,13 @@
     if (!el || el.id === RING_ID) return false;
     if (el.disabled || el.getAttribute("aria-disabled") === "true") return false;
 
+    const isTvGuide = el.tagName === "YTLR-GUIDE-ENTRY-RENDERER" ||
+      (el.closest && !!el.closest("ytlr-guide-entry-renderer"));
+    if (isTvGuide) {
+      const st = window.getComputedStyle(el);
+      return st.display !== "none" && st.visibility !== "hidden";
+    }
+
     // Fast native Chromium C++ visibility check avoids thousands of getComputedStyle calls
     if (typeof el.checkVisibility === "function") {
       if (!el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) {
@@ -124,6 +131,10 @@
       "yt-chip-cloud-chip-renderer",
       "ytlr-tile-renderer",
       "ytlr-guide-entry-renderer",
+      "ytlr-button-renderer",
+      "ytlr-captions-button",
+      "yt-button-container",
+      "ytlr-progress-bar",
       "ytlr-button",
       "ytlr-text-box",
       "[hybridnavfocusable='true']",
@@ -164,7 +175,7 @@
 
       // Collapse duplicate links/buttons inside one YouTube card or Leanback item into a single focus stop
       const card = el.closest && el.closest(
-        "ytd-rich-item-renderer, ytd-grid-video-renderer, ytd-compact-video-renderer, ytd-video-renderer, ytm-video-with-context-renderer, ytm-rich-item-renderer, ytm-compact-video-renderer, ytlr-tile-renderer, ytlr-guide-entry-renderer"
+        "ytd-rich-item-renderer, ytd-grid-video-renderer, ytd-compact-video-renderer, ytd-video-renderer, ytm-video-with-context-renderer, ytm-rich-item-renderer, ytm-compact-video-renderer, ytlr-tile-renderer, ytlr-guide-entry-renderer, ytlr-button-renderer, ytlr-captions-button"
       );
       if (card) {
         const isYtlrSelf = (el === card);
@@ -245,7 +256,38 @@
     return (window.scrollY || window.pageYOffset || 0) < maxY - 6;
   }
 
+  function ensureTvWatchControlsVisible() {
+    if (location.href.indexOf("youtube.com/tv#/watch") === -1) return false;
+    const ctrl = document.querySelector("ytlr-progress-bar, yt-button-container, ytlr-button-renderer");
+    if (ctrl) {
+      const r = ctrl.getBoundingClientRect();
+      if (r.width > 12 && r.height > 12) return false;
+    }
+    const watchRoot = document.querySelector("ytlr-watch-default");
+    const vid = document.querySelector("video");
+    try {
+      if (watchRoot) watchRoot.click();
+      else if (vid) vid.click();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   function move(dir) {
+    if (ensureTvWatchControlsVisible()) {
+      // Let YouTube TV OSD controls appear first instead of jumping straight to bottom bar
+      setTimeout(() => {
+        const playBtn = document.querySelector("yt-button-container[aria-label*='Воспроизвести' i], yt-button-container[aria-label*='Пауза' i], yt-button-container[aria-label*='Play' i], yt-button-container[aria-label*='Pause' i]") ||
+          document.querySelector("yt-button-container, ytlr-progress-bar");
+        if (playBtn) {
+          currentEl = playBtn;
+          try { playBtn.focus({ preventScroll: true }); } catch (_) {}
+          drawRingFor(playBtn);
+        }
+      }, 120);
+      return JSON.stringify({ ok: true, hitTopEdge: false, hitBottomEdge: false, wokeControls: true });
+    }
     const items = collectCandidates();
     if (!items.length) {
       if (dir === "up" && !canScrollUp()) {
@@ -521,7 +563,7 @@
   }, { passive: true });
 
   window.__tubePilotNav = {
-    version: 5,
+    version: 6,
     move,
     activate,
     focusCurrentOrPickDown,
