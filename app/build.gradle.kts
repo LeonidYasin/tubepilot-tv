@@ -14,8 +14,8 @@ android {
         applicationId = "com.tubepilot.tv"
         minSdk = 21
         targetSdk = 35
-        versionCode = 38
-        versionName = "0.14.17"
+        versionCode = 39
+        versionName = "0.15.0"
     }
 
     buildTypes {
@@ -64,6 +64,9 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:5.0.0-alpha.3")
     implementation("org.nanohttpd:nanohttpd:2.3.1")
     implementation("com.google.zxing:core:3.3.3")
+    implementation("androidx.media3:media3-exoplayer:1.4.1")
+    implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20231013")
 }

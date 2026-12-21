@@ -28,6 +28,7 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.PixelCopy
+import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
@@ -50,7 +51,9 @@ import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
@@ -106,11 +109,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var mainWorkspace: LinearLayout
     private lateinit var topToolbar: HorizontalScrollView
     private lateinit var tbTvCode: Button
+    private lateinit var tbNativePlayer: Button
     private lateinit var tbToggleUa: Button
     private lateinit var tbExitTvMode: Button
     private lateinit var poolContainer: FrameLayout
     private lateinit var youtubeWebView: WebView
     private lateinit var fullscreenContainer: FrameLayout
+    private lateinit var nativePlayerContainer: FrameLayout
+    private lateinit var nativePlayer: NativeVideoPlayerController
     private lateinit var cursorOverlay: CursorOverlayView
     private lateinit var hudPill: TextView
     private lateinit var btnQuickSummaryBadge: Button
@@ -121,6 +127,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var btnToggleToolbar: Button
     private lateinit var btnToggleUa: Button
     private lateinit var btnToggleTheme: Button
+    private lateinit var btnToggleNativePlayer: Button
     private lateinit var btnPlayerSpeed: Button
     private lateinit var btnSelectAiProvider: Button
     private lateinit var tbSummarize: Button
@@ -170,10 +177,20 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val transcriptCallbacks = ConcurrentHashMap<String, CompletableDeferred<JSONObject>>()
+    private val streamCallbacks = ConcurrentHashMap<String, CompletableDeferred<String>>()
+    private val streamHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .build()
+    }
     private val seq = AtomicLong(1L)
 
     private var customView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
+    private var nativeLaunchJob: Job? = null
+    private var activeNativeLaunchVideoId: String = ""
+    private var suppressedNativeVideoId: String = ""
 
     private var tts: TextToSpeech? = null
     private var ttsReady = false
@@ -434,9 +451,12 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun isNativePlayerVisible(): Boolean =
+        ::nativePlayerContainer.isInitialized && nativePlayerContainer.visibility == View.VISIBLE
+
     private fun applySafeAreaInsets() {
         val controller = WindowInsetsControllerCompat(window, rootContainer)
-        if (customView != null) {
+        if (customView != null || isNativePlayerVisible()) {
             rootContainer.setPadding(0, 0, 0, 0)
             controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             controller.hide(WindowInsetsCompat.Type.systemBars())
@@ -453,6 +473,54 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         poolContainer = findViewById(R.id.poolContainer)
         youtubeWebView = findViewById(R.id.youtubeWebView)
         fullscreenContainer = findViewById(R.id.fullscreenContainer)
+        nativePlayerContainer = findViewById(R.id.nativePlayerContainer)
+        nativePlayer = NativeVideoPlayerController(
+            context = this,
+            container = nativePlayerContainer,
+            surfaceFrame = findViewById(R.id.nativeSurfaceFrame),
+            surfaceView = findViewById(R.id.nativeSurfaceView),
+            osdContainer = findViewById(R.id.nativeOsdContainer),
+            bufferPill = findViewById(R.id.nativeBufferPill),
+            bufferText = findViewById(R.id.tvNativeBuffer),
+            bufferSpinner = findViewById(R.id.nativeBufferSpinner),
+            seekFlashPill = findViewById(R.id.tvNativeSeekFlash),
+            tvTitle = findViewById(R.id.tvNativeTitle),
+            tvStats = findViewById(R.id.tvNativeStats),
+            seekBar = findViewById(R.id.nativeSeekBar),
+            tvTime = findViewById(R.id.tvNativeTime),
+            btnPlayPause = findViewById(R.id.btnNativePlayPause),
+            btnSpeed = findViewById(R.id.btnNativeSpeed),
+            btnQuality = findViewById(R.id.btnNativeQuality),
+            onVisibilityChanged = { visible ->
+                applySafeAreaInsets()
+                applyToolbarUi()
+                syncOverlayFocusContainment()
+                if (visible) {
+                    cursorOverlay.visibility = View.GONE
+                    cursorOverlay.cursorEnabled = false
+                    youtubeWebView.visibility = View.GONE
+                } else {
+                    if (isMainYouTubeVisible() && customView == null) {
+                        youtubeWebView.visibility = View.VISIBLE
+                    }
+                    applyNavModeUi()
+                }
+            },
+            onFallbackToWeb = { _, posMs, reason ->
+                if (isMainYouTubeVisible()) {
+                    youtubeWebView.visibility = View.VISIBLE
+                }
+                val sec = (posMs / 1000L).toInt()
+                youtubeWebView.evaluateJavascript(
+                    "(function(){var v=document.querySelector('video');if(v){v.muted=false;if($sec>0)v.currentTime=$sec;try{v.play();}catch(e){}}})()",
+                    null
+                )
+                toast("Переключено на WebView-плеер" + if (!reason.isNullOrBlank()) " ($reason)" else "")
+            },
+            onRequestQualityMenu = { variants, current, onPick ->
+                showNativeQualityPicker(variants, current, onPick)
+            }
+        )
         cursorOverlay = findViewById(R.id.cursorOverlay)
         hudPill = findViewById(R.id.hudPill)
         btnQuickSummaryBadge = findViewById(R.id.btnQuickSummaryBadge)
@@ -463,6 +531,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         btnToggleToolbar = findViewById(R.id.btnToggleToolbar)
         btnToggleUa = findViewById(R.id.btnToggleUa)
         btnToggleTheme = findViewById(R.id.btnToggleTheme)
+        btnToggleNativePlayer = findViewById(R.id.btnToggleNativePlayer)
         btnPlayerSpeed = findViewById(R.id.btnPlayerSpeed)
         btnSelectAiProvider = findViewById(R.id.btnSelectAiProvider)
         tbSummarize = findViewById(R.id.tbSummarize)
@@ -558,8 +627,67 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         tbTvCode = findViewById(R.id.tbTvCode)
+        tbNativePlayer = findViewById(R.id.tbNativePlayer)
         tbToggleUa = findViewById(R.id.tbToggleUa)
         tbExitTvMode = findViewById(R.id.tbExitTvMode)
+        tbNativePlayer.setOnClickListener {
+            val vid = extractVideoIdFromUrl(youtubeWebView.url.orEmpty())
+            if (vid.isNotBlank()) {
+                suppressedNativeVideoId = ""
+                launchNativePlayerForVideo(vid, force = true)
+            } else {
+                toast("Откройте видео на YouTube")
+            }
+        }
+        findViewById<Button>(R.id.btnNativeRew).setOnClickListener {
+            nativePlayer.seekBy(-10_000L)
+            nativePlayer.showOsdAndScheduleHide(focusPlay = false)
+        }
+        findViewById<Button>(R.id.btnNativeFwd).setOnClickListener {
+            nativePlayer.seekBy(10_000L)
+            nativePlayer.showOsdAndScheduleHide(focusPlay = false)
+        }
+        findViewById<Button>(R.id.btnNativeTranscript).setOnClickListener {
+            readCurrentTranscript(sendToAiAfter = false)
+        }
+        findViewById<Button>(R.id.btnNativeSummarize).setOnClickListener {
+            readCurrentTranscript(sendToAiAfter = true)
+        }
+        findViewById<Button>(R.id.btnNativeSwitchWeb).setOnClickListener {
+            prefs.nativePlayerEnabled = false
+            updateMenuLabels()
+            val posMs = closeNativePlayer(suppressCurrent = true)
+            val sec = (posMs / 1000L).toInt()
+            youtubeWebView.evaluateJavascript(
+                "(function(){var v=document.querySelector('video');if(v){v.muted=false;if($sec>0)v.currentTime=$sec;try{v.play();}catch(e){}}})()",
+                null
+            )
+            toast("Включён WebView-плеер")
+        }
+        findViewById<Button>(R.id.btnNativeClose).setOnClickListener {
+            closeNativePlayer(suppressCurrent = true)
+        }
+        findViewById<Button>(R.id.btnNativeComments).setOnClickListener {
+            closeNativePlayer(suppressCurrent = true)
+        }
+        btnToggleNativePlayer.setOnClickListener {
+            prefs.nativePlayerEnabled = !prefs.nativePlayerEnabled
+            updateMenuLabels()
+            toast(
+                if (prefs.nativePlayerEnabled) {
+                    "Нативный SurfaceView плеер включён (0 потерь кадров)"
+                } else {
+                    "Нативный плеер выключен (используется WebView)"
+                }
+            )
+            if (prefs.nativePlayerEnabled) {
+                val vid = extractVideoIdFromUrl(youtubeWebView.url.orEmpty())
+                if (vid.isNotBlank() && isMainYouTubeVisible() && tvMenuOverlay.visibility != View.VISIBLE) {
+                    suppressedNativeVideoId = ""
+                    launchNativePlayerForVideo(vid, force = true)
+                }
+            }
+        }
         tbToggleUa.setOnClickListener {
             val curIsMobile = (resolveYouTubeUserAgent() == MOBILE_ANDROID_UA)
             prefs.uaProfile = if (curIsMobile) UaProfile.DESKTOP else UaProfile.MOBILE
@@ -762,6 +890,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             showAiProviderDialog()
             return
         }
+        if (isNativePlayerVisible()) closeNativePlayer(suppressCurrent = false)
         browserTabs.hideAllTabs()
         youtubeWebView.visibility = View.INVISIBLE
         webAiPool.showProviderTab(provider)
@@ -771,6 +900,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun openNewBrowserTab(url: String) {
+        if (isNativePlayerVisible()) closeNativePlayer(suppressCurrent = false)
         webAiPool.hideAllTabsToBackground()
         youtubeWebView.visibility = View.INVISIBLE
         val ua = resolveYouTubeUserAgent().let { if (it == SMART_TV_UA) DESKTOP_CHROME_UA else it }
@@ -781,6 +911,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun switchToCustomTab(tabId: String) {
+        if (isNativePlayerVisible()) closeNativePlayer(suppressCurrent = false)
         webAiPool.hideAllTabsToBackground()
         youtubeWebView.visibility = View.INVISIBLE
         if (!browserTabs.showTab(tabId)) {
@@ -793,6 +924,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun returnToYouTubeHome() {
+        if (isNativePlayerVisible()) closeNativePlayer(suppressCurrent = false)
+        suppressedNativeVideoId = ""
         webAiPool.hideAllTabsToBackground()
         browserTabs.hideAllTabs()
         youtubeWebView.visibility = View.VISIBLE
@@ -807,6 +940,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun openTvMode() {
+        if (isNativePlayerVisible()) closeNativePlayer(suppressCurrent = false)
         webAiPool.hideAllTabsToBackground()
         browserTabs.hideAllTabs()
         youtubeWebView.visibility = View.VISIBLE
@@ -1073,9 +1207,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun applyToolbarUi() {
-        val visible = prefs.showTopToolbar && customView == null
+        val inFull = customView != null || isNativePlayerVisible()
+        val visible = prefs.showTopToolbar && !inFull
         topToolbar.visibility = if (visible) View.VISIBLE else View.GONE
-        hudPill.visibility = if (!visible && customView == null) View.VISIBLE else View.GONE
+        hudPill.visibility = if (!visible && !inFull) View.VISIBLE else View.GONE
         val totalExtraTabs = browserTabs.count() + webAiPool.loadedProviderIds().size
         tbAiTab.text = when {
             webAiPool.visibleProviderId != null -> "🗂 ИИ"
@@ -1181,6 +1316,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 view?.evaluateJavascript(navJs, null)
                 view?.evaluateJavascript(extractorJs, null)
                 schedulePrefetchIfVideo(current)
+                maybeAutoLaunchNativePlayer(current)
                 if (current.contains("accounts.google.com") || current.contains("/signin")) {
                     checkGoogleLoginBlock(view, current)
                     if (current.contains("/signin/rejected")) {
@@ -1202,6 +1338,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 val current = url.orEmpty()
                 updateTvModeBarForUrl(current)
                 schedulePrefetchIfVideo(current)
+                maybeAutoLaunchNativePlayer(current)
                 if (current.contains("accounts.google.com") || current.contains("/signin")) {
                     checkGoogleLoginBlock(view, current)
                     if (current.contains("/signin/rejected")) {
@@ -1290,14 +1427,16 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun updateTvModeBarForUrl(url: String) {
-        val onMainYouTube = isMainYouTubeVisible() && customView == null
+        val onMainYouTube = isMainYouTubeVisible() && customView == null && !isNativePlayerVisible()
         val isTvPage = onMainYouTube && url.contains("youtube.com/tv")
         if (!onMainYouTube) {
+            tbNativePlayer.visibility = View.GONE
             tbToggleUa.visibility = View.GONE
             tbExitTvMode.visibility = View.GONE
             tbTvCode.visibility = View.GONE
             return
         }
+        tbNativePlayer.visibility = if (!isTvPage && isYouTubeVideoUrl(url)) View.VISIBLE else View.GONE
         tbExitTvMode.visibility = View.VISIBLE
         if (isTvPage) {
             tbToggleUa.visibility = View.GONE
@@ -1535,8 +1674,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun applyNavModeUi() {
         val mode = prefs.navMode
-        cursorOverlay.visibility = if (mode == NavMode.CURSOR) View.VISIBLE else View.GONE
+        cursorOverlay.visibility = if (mode == NavMode.CURSOR && !isNativePlayerVisible()) View.VISIBLE else View.GONE
         cursorOverlay.cursorEnabled = (mode == NavMode.CURSOR &&
+            !isNativePlayerVisible() &&
             tvMenuOverlay.visibility != View.VISIBLE &&
             tabsOverlay.visibility != View.VISIBLE &&
             readerOverlay.visibility != View.VISIBLE)
@@ -1559,6 +1699,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             ThemeMode.DARK -> "🌙 Тема: Тёмная"
             ThemeMode.LIGHT -> "☀️ Тема: Светлая"
             ThemeMode.AUTO -> "🌗 Тема: Системная"
+        }
+        btnToggleNativePlayer.text = if (prefs.nativePlayerEnabled) {
+            "🚀 Плеер: Нативный SurfaceView (0 потерь)"
+        } else {
+            "🌐 Плеер: WebView (встроенный)"
         }
         val provider = WebAiProviderRegistry.getById(prefs.selectedProviderId, prefs.customWebAiUrl)
         btnSelectAiProvider.text = "🤖 ИИ / Открыть вкладку: ${provider.name}"
@@ -1627,7 +1772,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             readerOverlay.visibility != View.VISIBLE &&
             tvModalOverlay.visibility != View.VISIBLE
         ) {
-            restoreFocusTarget(prev, activeWebView())
+            if (isNativePlayerVisible()) {
+                nativePlayer.showOsdAndScheduleHide(focusPlay = true)
+            } else {
+                restoreFocusTarget(prev, activeWebView())
+            }
         }
     }
 
@@ -2242,6 +2391,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun seekYouTubeTo(seconds: Int) {
         val safeSec = seconds.coerceAtLeast(0)
+        if (isNativePlayerVisible()) {
+            nativePlayer.seekToMs(safeSec * 1000L)
+            val mins = safeSec / 60
+            val secs = safeSec % 60
+            toast(String.format(Locale.US, "Перемотка к %d:%02d", mins, secs))
+            return
+        }
         val js = """
             (function(){
               var v = document.querySelector('video');
@@ -2257,6 +2413,155 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val mins = safeSec / 60
         val secs = safeSec % 60
         toast(String.format(Locale.US, "Перемотка к %d:%02d", mins, secs))
+    }
+
+    private fun maybeAutoLaunchNativePlayer(rawUrl: String) {
+        if (!prefs.nativePlayerEnabled) return
+        if (!isMainYouTubeVisible() || rawUrl.contains("youtube.com/tv") || rawUrl.contains("youtube.com/shorts/")) return
+        val videoId = extractVideoIdFromUrl(rawUrl)
+        if (videoId.isBlank()) {
+            if (isNativePlayerVisible()) closeNativePlayer(suppressCurrent = false)
+            suppressedNativeVideoId = ""
+            return
+        }
+        if (videoId == suppressedNativeVideoId) return
+        if (isNativePlayerVisible() && nativePlayer.activeVideoId == videoId) return
+        if (videoId == activeNativeLaunchVideoId) return
+        launchNativePlayerForVideo(videoId, force = false)
+    }
+
+    private fun pauseBackgroundWebVideo() {
+        val js = """
+            (function(){
+              var v = document.querySelector('video');
+              if (!v) return;
+              try { v.muted = true; v.pause(); } catch(e) {}
+            })()
+        """.trimIndent()
+        youtubeWebView.evaluateJavascript(js, null)
+    }
+
+    private fun launchNativePlayerForVideo(videoId: String, force: Boolean) {
+        if (videoId.isBlank()) return
+        if (!force && (videoId == suppressedNativeVideoId || videoId == activeNativeLaunchVideoId)) return
+        if (isNativePlayerVisible() && nativePlayer.activeVideoId == videoId && !force) return
+
+        nativeLaunchJob?.cancel()
+        activeNativeLaunchVideoId = videoId
+        if (force && !isMainYouTubeVisible()) {
+            switchToYouTube()
+        }
+        pauseBackgroundWebVideo()
+        nativePlayer.showLoading("Загрузка HD потока ($videoId)…")
+
+        nativeLaunchJob = lifecycleScope.launch {
+            // Grab current web video position (e.g. &t=82s) if already initialized
+            val posSecDeferred = CompletableDeferred<Long>()
+            mainHandler.post {
+                youtubeWebView.evaluateJavascript(
+                    "(function(){var v=document.querySelector('video'); if(v){v.muted=true;v.pause();return Math.floor(v.currentTime||0);} return 0;})()"
+                ) { raw ->
+                    val sec = raw?.trim()?.trim('"')?.toLongOrNull() ?: 0L
+                    posSecDeferred.complete(sec.coerceAtLeast(0L))
+                }
+            }
+            val startPosMs = (withTimeoutOrNull(900L) { posSecDeferred.await() } ?: 0L) * 1000L
+
+            val cookies = runCatching { CookieManager.getInstance().getCookie("https://www.youtube.com") }.getOrNull()
+            val okRes = withContext(Dispatchers.IO) {
+                YouTubeStreamResolver.fetchFromInnertube(
+                    httpClient = streamHttpClient,
+                    videoId = videoId,
+                    cookies = cookies,
+                    preferredMaxHeight = prefs.nativePreferredHeight
+                )
+            }
+            var resolved = okRes.getOrNull()?.takeIf { it.isPlayable }
+            if (resolved == null) {
+                // Fallback: query InnerTube from WebView Chromium context (shares full TLS/visitor state)
+                val reqId = "st_${seq.getAndIncrement()}"
+                val deferred = CompletableDeferred<String>()
+                streamCallbacks[reqId] = deferred
+                mainHandler.post {
+                    youtubeWebView.evaluateJavascript(YouTubeStreamResolver.buildWebViewPlayerFetchJs(reqId, videoId), null)
+                }
+                val rawJson = withTimeoutOrNull(6_000L) { deferred.await() }.orEmpty()
+                streamCallbacks.remove(reqId)
+                if (rawJson.isNotBlank()) {
+                    resolved = YouTubeStreamResolver.parsePlayerResponse(videoId, rawJson, prefs.nativePreferredHeight)
+                        ?.takeIf { it.isPlayable }
+                }
+            }
+
+            if (activeNativeLaunchVideoId != videoId) return@launch
+            activeNativeLaunchVideoId = ""
+
+            if (resolved == null) {
+                TelemetryLogBuffer.record("EXO", "Fallback to WebView for $videoId (${okRes.exceptionOrNull()?.message ?: "no stream"})")
+                suppressedNativeVideoId = videoId
+                nativePlayer.close(notifyFallback = true, reason = "поток недоступен")
+                return@launch
+            }
+
+            if (customView != null) {
+                exitVideoFullscreen()
+            }
+            pauseBackgroundWebVideo()
+            mainHandler.postDelayed({ if (isNativePlayerVisible()) pauseBackgroundWebVideo() }, 800L)
+            mainHandler.postDelayed({ if (isNativePlayerVisible()) pauseBackgroundWebVideo() }, 1800L)
+            nativePlayer.playStreams(resolved, startPositionMs = startPosMs, speed = 1.0f)
+        }
+    }
+
+    private fun closeNativePlayer(suppressCurrent: Boolean, fallbackToWeb: Boolean = false): Long {
+        nativeLaunchJob?.cancel()
+        val launchingId = activeNativeLaunchVideoId
+        activeNativeLaunchVideoId = ""
+        val activeId = nativePlayer.activeVideoId.ifBlank { launchingId }
+        if (suppressCurrent && activeId.isNotBlank()) {
+            suppressedNativeVideoId = activeId
+        }
+        val posMs = nativePlayer.close(notifyFallback = fallbackToWeb)
+        if (!fallbackToWeb && posMs > 0L) {
+            val sec = (posMs / 1000L).toInt()
+            youtubeWebView.evaluateJavascript(
+                "(function(){var v=document.querySelector('video');if(v){v.muted=false;v.currentTime=$sec;v.pause();}})()",
+                null
+            )
+        }
+        return posMs
+    }
+
+    private fun showNativeQualityPicker(
+        variants: List<YouTubeStreamResolver.VideoVariant>,
+        current: YouTubeStreamResolver.VideoVariant?,
+        onPick: (YouTubeStreamResolver.VideoVariant) -> Unit
+    ) {
+        val options = variants.map { v ->
+            val mark = if (current?.itag == v.itag) "✓ " else ""
+            "$mark${v.label} (${v.width}×${v.height})" to {
+                prefs.nativePreferredHeight = v.height
+                onPick(v)
+                toast("Качество: ${v.label}")
+                closeTvModal()
+            }
+        }
+        showTvChoiceModal(
+            title = "Качество видео (SurfaceView)",
+            subtitle = "Выберите аппаратный видеопоток H.264 / MP4:",
+            options = options
+        )
+    }
+
+    private fun getDisplayRefreshRateHz(): Float {
+        return runCatching {
+            val disp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display else @Suppress("DEPRECATION") windowManager.defaultDisplay
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && disp != null) {
+                disp.mode.refreshRate
+            } else {
+                disp?.refreshRate ?: 60f
+            }
+        }.getOrDefault(60f)
     }
 
     private fun setFormattedReaderText(rawText: String, formatMarkdown: Boolean = true) {
@@ -4005,12 +4310,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         tabsOverlay.visibility == View.VISIBLE -> tabsOverlay
         readerOverlay.visibility == View.VISIBLE -> readerOverlay
         tvMenuOverlay.visibility == View.VISIBLE -> tvMenuOverlay
+        isNativePlayerVisible() -> nativePlayerContainer
         else -> null
     }
 
     private fun syncOverlayFocusContainment() {
         val top = activeOverlayRoot()
-        val layers: List<ViewGroup> = listOf(mainWorkspace, tvMenuOverlay, readerOverlay, tabsOverlay, tvModalOverlay)
+        val layers: List<ViewGroup> = listOf(mainWorkspace, nativePlayerContainer, tvMenuOverlay, readerOverlay, tabsOverlay, tvModalOverlay)
         layers.forEach { layer ->
             val allowed = (top == null && layer === mainWorkspace) || (layer === top)
             layer.descendantFocusability = if (allowed) {
@@ -4085,6 +4391,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             if (event.action == KeyEvent.ACTION_UP) {
                 handleBackNavigation()
             }
+            return true
+        }
+
+        if (activeOverlayRoot() === nativePlayerContainer && nativePlayer.handleKeyEvent(event)) {
             return true
         }
 
@@ -4319,6 +4629,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             closeTvMenu()
             return
         }
+        if (isNativePlayerVisible()) {
+            lastBackPressMs = 0L
+            closeNativePlayer(suppressCurrent = true)
+            return
+        }
         if (customView != null) {
             lastBackPressMs = 0L
             exitVideoFullscreen()
@@ -4514,7 +4829,21 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 put("focusedLabel", focusedText)
                 put("quickBadgeText", if (btnQuickSummaryBadge.visibility == View.VISIBLE) btnQuickSummaryBadge.text.toString() else "")
                 put("timestampsChipsCount", readerTimestampsRow.childCount)
-                put("fullscreen", customView != null)
+                put("fullscreen", customView != null || isNativePlayerVisible())
+                put("displayRefreshRateHz", getDisplayRefreshRateHz().toDouble())
+                val np = nativePlayer.getTelemetrySnapshot()
+                put("nativePlayerEnabled", prefs.nativePlayerEnabled)
+                put("nativePlayerActive", np.active)
+                put("nativeVideoId", np.videoId)
+                put("nativeResolution", np.resolution)
+                put("nativeCodec", np.codec)
+                put("nativeDecoder", np.decoderName)
+                put("nativeTotalFrames", np.totalFrames)
+                put("nativeDroppedFrames", np.droppedFrames)
+                put("nativeSpeed", np.speed.toDouble())
+                put("nativePositionMs", np.positionMs)
+                put("nativeDurationMs", np.durationMs)
+                put("nativeState", np.state)
                 put("webViewPackage", wvPkg ?: "unknown")
                 put("webAiPool", webAiPool.activeTabSummary())
                 put("tunXboxSummary", lastTunXboxSummary)
@@ -4886,6 +5215,23 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     "open_settings" -> showSettingsDialog()
                     "open_signin" -> showYouTubeSignInDialog()
                     "open_qr_login" -> showQrCookieLoginModal()
+                    "play_native" -> {
+                        val vid = req.optString("videoId", "").ifBlank {
+                            extractVideoIdFromUrl(youtubeWebView.url.orEmpty())
+                        }
+                        if (vid.isNotBlank()) {
+                            suppressedNativeVideoId = ""
+                            launchNativePlayerForVideo(vid, force = true)
+                        }
+                    }
+                    "close_native" -> closeNativePlayer(suppressCurrent = true)
+                    "native_seek" -> nativePlayer.seekToMs(req.optLong("positionMs", 0L))
+                    "native_speed" -> nativePlayer.setSpeed(req.optDouble("speed", 1.0).toFloat())
+                    "native_quality" -> nativePlayer.selectHeight(req.optInt("height", 1080))
+                    "set_native_player" -> {
+                        prefs.nativePlayerEnabled = req.optBoolean("enabled", true)
+                        updateMenuLabels()
+                    }
                 }
             }
             return JSONObject().put("ok", true).put("action", action)
@@ -4971,6 +5317,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     override fun onPause() {
         super.onPause()
         CookieManager.getInstance().flush()
+        if (::nativePlayer.isInitialized && isNativePlayerVisible()) {
+            nativePlayer.onHostPause()
+        }
         youtubeWebView.onPause()
     }
 
@@ -4981,6 +5330,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     override fun onDestroy() {
         mainHandler.removeCallbacksAndMessages(null)
+        nativeLaunchJob?.cancel()
+        if (::nativePlayer.isInitialized) {
+            nativePlayer.close(notifyFallback = false)
+        }
         stopTelemetryServer()
         activeAiJob?.cancel()
         tts?.stop()
@@ -4997,6 +5350,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             val parsed = runCatching { JSONObject(jsonPayload) }.getOrNull()
                 ?: JSONObject().put("ok", false).put("error", "Invalid transcript JSON")
             transcriptCallbacks.remove(requestId)?.complete(parsed)
+        }
+
+        @JavascriptInterface
+        fun onPlayerStreamResult(requestId: String, jsonPayload: String) {
+            streamCallbacks.remove(requestId)?.complete(jsonPayload)
         }
 
         @JavascriptInterface

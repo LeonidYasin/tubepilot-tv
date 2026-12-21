@@ -247,4 +247,75 @@ class CoreLogicTest {
         val extracted = ThemeCookieHelper.extractPrefCookieValue("SID=abc; PREF=$updatedDark; HSID=xyz")
         assertEquals(updatedDark, extracted)
     }
+
+    @Test
+    fun streamResolverSelectsH2641080p60AndAudioCleanly() {
+        val sampleJson = """
+            {
+              "playabilityStatus": { "status": "OK" },
+              "videoDetails": { "title": "Test Video", "lengthSeconds": "120" },
+              "streamingData": {
+                "adaptiveFormats": [
+                  {
+                    "itag": 315,
+                    "url": "https://example.com/4k_vp9",
+                    "mimeType": "video/webm; codecs=\"vp9\"",
+                    "width": 3840, "height": 2160, "fps": 60, "bitrate": 15000000
+                  },
+                  {
+                    "itag": 303,
+                    "url": "https://example.com/1080_vp9",
+                    "mimeType": "video/webm; codecs=\"vp9\"",
+                    "width": 1920, "height": 1080, "fps": 60, "bitrate": 5000000
+                  },
+                  {
+                    "itag": 299,
+                    "url": "https://example.com/1080_avc",
+                    "mimeType": "video/mp4; codecs=\"avc1.64002a\"",
+                    "width": 1920, "height": 1080, "fps": 60, "bitrate": 4200000
+                  },
+                  {
+                    "itag": 136,
+                    "url": "https://example.com/720_avc",
+                    "mimeType": "video/mp4; codecs=\"avc1.4d401f\"",
+                    "width": 1280, "height": 720, "fps": 30, "bitrate": 2100000
+                  },
+                  {
+                    "itag": 140,
+                    "url": "https://example.com/audio_aac",
+                    "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"",
+                    "bitrate": 128000
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        val parsed = YouTubeStreamResolver.parsePlayerResponse("vid123", sampleJson, preferredMaxHeight = 1080)
+        assertTrue(parsed != null)
+        assertTrue(parsed!!.isPlayable)
+        assertEquals(299, parsed.selectedVideo?.itag)
+        assertEquals(140, parsed.audio?.itag)
+        assertEquals("1080p60 H.264", parsed.selectedVideo?.label)
+
+        val picked720 = YouTubeStreamResolver.chooseBestVariant(parsed.videoVariants, 720)
+        assertEquals(136, picked720?.itag)
+    }
+
+    @Test
+    fun streamResolverSupportsHlsFallbackWhenAdaptiveUrlsMissing() {
+        val sampleJson = """
+            {
+              "playabilityStatus": { "status": "OK" },
+              "videoDetails": { "title": "Live Stream", "lengthSeconds": "0" },
+              "streamingData": {
+                "hlsManifestUrl": "https://manifest.googlevideo.com/api/manifest/hls_variant/playlist.m3u8",
+                "adaptiveFormats": []
+              }
+            }
+        """.trimIndent()
+        val parsed = YouTubeStreamResolver.parsePlayerResponse("live1", sampleJson)
+        assertTrue(parsed != null)
+        assertTrue(parsed!!.isPlayable)
+        assertEquals("https://manifest.googlevideo.com/api/manifest/hls_variant/playlist.m3u8", parsed.hlsManifestUrl)
+    }
 }

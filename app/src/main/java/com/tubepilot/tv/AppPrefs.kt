@@ -101,6 +101,14 @@ class AppPrefs(context: Context) {
         get() = ThemeMode.fromId(prefs.getString("theme_mode", ThemeMode.DARK.id))
         set(value) = prefs.edit().putString("theme_mode", value.id).apply()
 
+    var nativePlayerEnabled: Boolean
+        get() = prefs.getBoolean("native_player_enabled", true)
+        set(value) = prefs.edit().putBoolean("native_player_enabled", value).apply()
+
+    var nativePreferredHeight: Int
+        get() = prefs.getInt("native_preferred_height", 1080)
+        set(value) = prefs.edit().putInt("native_preferred_height", value).apply()
+
     var showTopToolbar: Boolean
         get() = prefs.getBoolean("show_top_toolbar", true)
         set(value) = prefs.edit().putBoolean("show_top_toolbar", value).apply()

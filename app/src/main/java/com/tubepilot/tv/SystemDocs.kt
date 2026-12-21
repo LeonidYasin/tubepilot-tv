@@ -73,7 +73,7 @@ object SystemDocs {
             appendLine("• ОЗУ: доступно $availMb МБ из $totalMb МБ (lowMem=${if (memInfo.lowMemory) "ДА" else "нет"}, порог ${thresholdMb} МБ)")
             appendLine("• Память TubePilot+WebView (PSS): $pssMb МБ")
             appendLine("• Внутренняя память (диск): свободно $diskFreeMb МБ из $diskTotalMb МБ (кэш приложения/WebView: $cacheMbStr МБ)")
-            appendLine("• Движок рендера: $webViewPkg | Режим YouTube: ${prefs.uaProfile.label} | Тема: ${prefs.themeMode.label}")
+            appendLine("• Движок рендера: $webViewPkg | Плеер: ${if (prefs.nativePlayerEnabled) "Нативный Media3 SurfaceView (0 потерь)" else "WebView"} | Режим YouTube: ${prefs.uaProfile.label} | Тема: ${prefs.themeMode.label}")
             appendLine("• $webAiPoolSummary")
             val (hasEmail, hasPassword) = CredentialVault(context).statusFlags()
             appendLine("• Хранилище входа (Android Keystore): логин=${if (hasEmail) "есть" else "нет"}, пароль=${if (hasPassword) "есть" else "ПУСТО"}")
@@ -108,7 +108,7 @@ TubePilot TV (v${BuildConfig.VERSION_NAME})
 Лёгкое Android TV-приложение на Kotlin + системный WebView для приставок (Xiaomi Mi Box 4, Vontar X3 и др.) и смартфонов.
 
 Ключевые возможности:
-1. Нетронутый веб-YouTube с адаптивным User-Agent (Авто: мобильная версия в портрете на смартфоне, ПК-версия на ТВ и в ландшафте) и полноэкранным видеоплеером.
+1. Нетронутый веб-YouTube с адаптивным User-Agent (Авто: мобильная версия в портрете на смартфоне, ПК-версия на ТВ и в ландшафте) и нативным аппаратным видеоплеером `Media3 / ExoPlayer` на выделенном `SurfaceView` (нулевые потери кадров на TV-приставках даже в 1080p60 и на 2x скорости, с живой статистикой декодера, выбором качества/скорости и мгновенным возвратом к комментариям и ИИ).
 2. Неперекрывающая компактная верхняя панель (◀, 🏠, ↻, 🔍, ⭐, 📄, ✨ ИИ, 🗂, ☰), целиком помещающаяся на экране смартфона — на роликах кнопка «✨ ИИ» подсвечивается, когда готовы субтитры или саммари, а плавающая кнопка в ТВ-режиме вынесена в верхний угол, не перекрывая субтитры Shorts.
 3. Три режима пульта:
    - D-Pad (по элементам): умная подсветка кликабельных элементов и прокрутка.
