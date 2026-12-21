@@ -859,18 +859,32 @@
         video.currentTime = Math.max(0, video.currentTime - 10);
         break;
       case "toggleFullscreen": {
-        const fsBtn = document.querySelector(".ytp-fullscreen-button, button[aria-label*='Fullscreen' i], button[aria-label*='Весь экран' i]");
-        if (fsBtn && window.TubePilotNative && typeof window.TubePilotNative.tapNormalizedPoint === "function") {
-          wakeUpYouTubePlayerControls();
-          const r = fsBtn.getBoundingClientRect();
-          if (r.width > 4 && r.height > 4) {
-            window.TubePilotNative.tapNormalizedPoint((r.left + r.width / 2) / window.innerWidth, (r.top + r.height / 2) / window.innerHeight);
-            break;
+        const tapFsBtn = () => {
+          const fsBtn = document.querySelector(".ytp-fullscreen-button, button[aria-label*='Fullscreen' i], button[aria-label*='Весь экран' i]");
+          if (!fsBtn) {
+            if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+            else if (video.requestFullscreen) video.requestFullscreen().catch(() => {});
+            return;
           }
-        }
-        if (fsBtn) fsBtn.click();
-        else if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-        else if (video.requestFullscreen) video.requestFullscreen().catch(() => {});
+          let r = fsBtn.getBoundingClientRect();
+          const vw = (document.documentElement && document.documentElement.clientWidth) || window.innerWidth || 1;
+          const vh = (document.documentElement && document.documentElement.clientHeight) || window.innerHeight || 1;
+          if (!document.fullscreenElement && (r.top < 0 || r.bottom > vh)) {
+            window.scrollTo(0, 0);
+            r = fsBtn.getBoundingClientRect();
+          }
+          if (r.width > 4 && r.height > 4 && r.left >= 0 && r.top >= 0 && r.right <= vw && r.bottom <= vh &&
+              window.TubePilotNative && typeof window.TubePilotNative.tapNormalizedPoint === "function") {
+            window.TubePilotNative.tapNormalizedPoint((r.left + r.width / 2) / vw, (r.top + r.height / 2) / vh);
+          } else {
+            fsBtn.click();
+          }
+        };
+        const player = document.querySelector(".html5-video-player");
+        const wasHidden = player && player.classList.contains("ytp-autohide");
+        wakeUpYouTubePlayerControls();
+        if (wasHidden) setTimeout(tapFsBtn, 85);
+        else tapFsBtn();
         break;
       }
       case "toggleMute":
@@ -941,7 +955,7 @@
   }, 700);
 
   window.__tubePilotNav = {
-    version: 16,
+    version: 17,
     move,
     activate,
     focusCurrentOrPickDown,

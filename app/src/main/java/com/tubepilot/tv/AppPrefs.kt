@@ -102,7 +102,7 @@ class AppPrefs(context: Context) {
         set(value) = prefs.edit().putString("theme_mode", value.id).apply()
 
     var nativePlayerEnabled: Boolean
-        get() = prefs.getBoolean("native_player_enabled", true)
+        get() = prefs.getBoolean("native_player_enabled", false)
         set(value) = prefs.edit().putBoolean("native_player_enabled", value).apply()
 
     var nativePreferredHeight: Int

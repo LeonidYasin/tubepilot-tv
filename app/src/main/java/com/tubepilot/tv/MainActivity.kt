@@ -1294,13 +1294,16 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                               var origMc = navigator.mediaCapabilities.decodingInfo.bind(navigator.mediaCapabilities);
                               navigator.mediaCapabilities.decodingInfo = function(cfg){
                                 var ct = (cfg && cfg.video && cfg.video.contentType) || '';
-                                if (/vp9|vp09|vp8|av01|av1/i.test(ct)) return Promise.resolve({supported:false, smooth:false, powerEfficient:false});
+                                var fr = (cfg && cfg.video && cfg.video.framerate) ? Number(cfg.video.framerate) : 0;
+                                if (/vp9|vp09|vp8|av01|av1/i.test(ct) || fr > 32) {
+                                  return Promise.resolve({supported:false, smooth:false, powerEfficient:false});
+                                }
                                 return origMc(cfg);
                               };
                             }
                             var st = document.createElement('style');
                             st.id = '__tp_tv_perf_css';
-                            st.textContent = '#cinematics, #cinematics-container, ytd-watch-flexy #cinematics canvas { display: none !important; } *:focus, *:focus-visible { outline: none !important; }';
+                            st.textContent = '#cinematics, #cinematics-container, ytd-watch-flexy #cinematics canvas, ytd-moving-thumbnail-renderer, ytd-watch-flexy[fullscreen] #secondary, ytd-watch-flexy[fullscreen] #below, ytd-watch-flexy[fullscreen] #masthead-container, ytd-watch-flexy[fullscreen] ytd-miniplayer, ytd-watch-flexy #chat-container { display: none !important; } *:focus, *:focus-visible { outline: none !important; }';
                             (document.head || document.documentElement).appendChild(st);
                           } catch(_) {}
                         })()
@@ -1702,9 +1705,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             ThemeMode.AUTO -> "🌗 Тема: Системная"
         }
         btnToggleNativePlayer.text = if (prefs.nativePlayerEnabled) {
-            "🚀 Плеер: Нативный SurfaceView (0 потерь)"
+            "🧪 Плеер: Эксперим. SurfaceView (HLS / превью)"
         } else {
-            "🌐 Плеер: WebView (встроенный)"
+            "🎬 Плеер: WebView H.264 + Fullscreen (стабильный)"
         }
         val provider = WebAiProviderRegistry.getById(prefs.selectedProviderId, prefs.customWebAiUrl)
         btnSelectAiProvider.text = "🤖 ИИ / Открыть вкладку: ${provider.name}"

@@ -1077,7 +1077,7 @@
                     android:focusable="true"
                     android:gravity="start|center_vertical"
                     android:padding="11dp"
-                    android:text="🚀 Плеер: Нативный SurfaceView (0 потерь кадров)"
+                    android:text="🎬 Плеер: WebView H.264 + Fullscreen"
                     android:textAllCaps="false"
                     android:textColor="@color/tv_text_primary"
                     android:textSize="14sp" />
