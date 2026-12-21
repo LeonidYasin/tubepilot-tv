@@ -18,6 +18,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
 import android.text.method.LinkMovementMethod
 import android.view.Gravity
@@ -25,10 +26,12 @@ import android.view.KeyEvent
 import android.view.PixelCopy
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -47,6 +50,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
@@ -185,6 +189,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private var spatialMoveBusyUntilMs: Long = 0L
     private var longPressMenuTriggered = false
     private var googleBlockDialogShownForUrl: String = ""
+    private var pendingWebPermissionRequest: PermissionRequest? = null
+    private var activeVoiceInputTarget: EditText? = null
     private var sysInsetLeft = 0
     private var sysInsetTop = 0
     private var sysInsetRight = 0
@@ -240,6 +246,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         )
 
         cursorOverlay.targetWebViewProvider = { activeWebView() }
+        cursorOverlay.onAfterTap = { wv ->
+            wv.evaluateJavascript("window.__tubePilotNav ? window.__tubePilotNav.isActiveInputFocused() : false") { res ->
+                if (res == "true") {
+                    showSoftKeyboardFor(wv)
+                }
+            }
+        }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 handleBackNavigation()
@@ -294,10 +307,88 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         youtubeWebView.settings.textZoom = 100
     }
 
+    private fun showSoftKeyboardFor(target: View) {
+        target.requestFocus()
+        mainHandler.postDelayed({
+            if (!target.isAttachedToWindow) return@postDelayed
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return@postDelayed
+            if (!imm.showSoftInput(target, InputMethodManager.SHOW_IMPLICIT)) {
+                imm.showSoftInput(target, InputMethodManager.SHOW_FORCED)
+            }
+        }, 60L)
+    }
+
+    private fun hideSoftKeyboard(target: View? = window?.decorView) {
+        val token = target?.windowToken ?: window?.decorView?.windowToken ?: return
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        imm?.hideSoftInputFromWindow(token, 0)
+    }
+
+    private val voiceSearchLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val spoken = result.data
+            ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+            ?.firstOrNull()
+            ?.trim()
+            .orEmpty()
+        val et = activeVoiceInputTarget
+        activeVoiceInputTarget = null
+        if (spoken.isEmpty()) return@registerForActivityResult
+        if (et != null && tvModalOverlay.visibility == View.VISIBLE && et.isAttachedToWindow) {
+            et.setText(spoken)
+            et.setSelection(spoken.length)
+            closeTvModal()
+            closeTvMenu()
+            switchToYouTube()
+            youtubeWebView.loadUrl(SearchUrlResolver.resolve(spoken, SearchTarget.YOUTUBE))
+        } else {
+            switchToYouTube()
+            youtubeWebView.loadUrl(SearchUrlResolver.resolve(spoken, SearchTarget.YOUTUBE))
+        }
+    }
+
+    private fun launchVoiceSearch(targetInput: EditText? = null) {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Скажите запрос для YouTube...")
+        }
+        if (intent.resolveActivity(packageManager) != null) {
+            activeVoiceInputTarget = targetInput
+            runCatching { voiceSearchLauncher.launch(intent) }
+                .onFailure {
+                    activeVoiceInputTarget = null
+                    toast("Не удалось открыть голосовой ввод: ${it.message}")
+                }
+        } else {
+            toast("На этой прошивке нет системного голосового ввода — используйте «⌨️ С телефона по QR»")
+        }
+    }
+
     private fun requestNotificationPermissionIfNeeded() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                 ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 101)
+            }
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 102) {
+            val req = pendingWebPermissionRequest
+            pendingWebPermissionRequest = null
+            val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+            if (req != null) {
+                if (granted && PermissionRequest.RESOURCE_AUDIO_CAPTURE in req.resources) {
+                    req.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+                } else {
+                    req.deny()
+                }
             }
         }
     }
@@ -1024,6 +1115,21 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         youtubeWebView.webChromeClient = object : WebChromeClient() {
             override fun getDefaultVideoPoster(): Bitmap {
                 return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+            }
+
+            override fun onPermissionRequest(request: PermissionRequest?) {
+                val req = request ?: return
+                if (PermissionRequest.RESOURCE_AUDIO_CAPTURE in req.resources) {
+                    if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                        req.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+                    } else {
+                        pendingWebPermissionRequest?.deny()
+                        pendingWebPermissionRequest = req
+                        ActivityCompat.requestPermissions(this@MainActivity, arrayOf(Manifest.permission.RECORD_AUDIO), 102)
+                    }
+                } else {
+                    req.deny()
+                }
             }
 
             override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
@@ -3007,6 +3113,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             id = View.generateViewId()
             hint = "Запрос для Google / YouTube или адрес (site.com)"
             setSingleLine(true)
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
             textSize = 14f
             setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tv_text_primary))
             setHintTextColor(0xFF64748B.toInt())
@@ -3018,6 +3125,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = (10 * dp).toInt() }
+            setOnClickListener { showSoftKeyboardFor(this) }
         }
         bodyViews += input
         focusables += input
@@ -3099,6 +3207,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
         val btnYt = createModalButton("▶ В YouTube") {
             val raw = input.text.toString().trim()
+            hideSoftKeyboard(input)
             closeTvModal()
             if (raw.isNotEmpty()) {
                 closeTvMenu()
@@ -3106,12 +3215,33 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 youtubeWebView.loadUrl(SearchUrlResolver.resolve(raw, SearchTarget.YOUTUBE))
             }
         }
+        val btnVoice = createModalButton("🎙 Голос") {
+            hideSoftKeyboard(input)
+            launchVoiceSearch(input)
+        }
+        val btnQrType = createModalButton("⌨️ QR") {
+            hideSoftKeyboard(input)
+            showRemotePhoneInputModal()
+        }
         val btnCancel = createModalButton("Отмена") { closeTvModal() }
 
+        input.setOnEditorActionListener { _, actionId, keyEvent ->
+            if (actionId == EditorInfo.IME_ACTION_SEARCH ||
+                actionId == EditorInfo.IME_ACTION_GO ||
+                actionId == EditorInfo.IME_ACTION_DONE ||
+                (keyEvent != null && keyEvent.keyCode == KeyEvent.KEYCODE_ENTER && keyEvent.action == KeyEvent.ACTION_UP)
+            ) {
+                btnYt.performClick()
+                true
+            } else {
+                false
+            }
+        }
+
         val footer = if (defaultNewTab) {
-            listOf(btnGoogle, btnUrlOrTab, btnYt, btnCancel)
+            listOf(btnGoogle, btnUrlOrTab, btnYt, btnVoice, btnCancel)
         } else {
-            listOf(btnGoogle, btnYt, btnUrlOrTab, btnCancel)
+            listOf(btnYt, btnGoogle, btnVoice, btnQrType, btnCancel)
         }
         openTvModal(
             title = if (defaultNewTab) "Новая вкладка: Google или URL" else "Поиск (Google / YouTube) или URL",
@@ -3407,17 +3537,25 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             chain[i].nextFocusDownId = chain[i + 1].id
             chain[i + 1].nextFocusUpId = chain[i].id
         }
-        // Let DPAD_DOWN / DPAD_UP step through single-line EditTexts in 1 press instead of stopping at line end
-        chain.filterIsInstance<EditText>().filter { it.maxLines == 1 }.forEach { et ->
-            et.setOnKeyListener { v, keyCode, event ->
-                if (event.action == KeyEvent.ACTION_DOWN) {
-                    val targetId = when (keyCode) {
-                        KeyEvent.KEYCODE_DPAD_DOWN -> v.nextFocusDownId
-                        KeyEvent.KEYCODE_DPAD_UP -> v.nextFocusUpId
-                        else -> View.NO_ID
+        // Let DPAD_DOWN / DPAD_UP step through single-line EditTexts in 1 press instead of stopping at line end,
+        // and let DPAD_CENTER open software keyboard reliably on TV remotes
+        chain.filterIsInstance<EditText>().forEach { et ->
+            et.setOnClickListener { showSoftKeyboardFor(et) }
+            et.setOnKeyListener { v, keyCode, keyEvent ->
+                if (keyEvent.action == KeyEvent.ACTION_DOWN) {
+                    if (et.maxLines == 1) {
+                        val targetId = when (keyCode) {
+                            KeyEvent.KEYCODE_DPAD_DOWN -> v.nextFocusDownId
+                            KeyEvent.KEYCODE_DPAD_UP -> v.nextFocusUpId
+                            else -> View.NO_ID
+                        }
+                        if (targetId != View.NO_ID) {
+                            tvModalOverlay.findViewById<View>(targetId)?.requestFocus()
+                            return@setOnKeyListener true
+                        }
                     }
-                    if (targetId != View.NO_ID) {
-                        tvModalOverlay.findViewById<View>(targetId)?.requestFocus()
+                    if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER) {
+                        showSoftKeyboardFor(et)
                         return@setOnKeyListener true
                     }
                 }
@@ -3453,6 +3591,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun closeTvModal() {
         if (tvModalOverlay.visibility != View.VISIBLE) return
+        hideSoftKeyboard(tvModalOverlay)
         tvModalOverlay.visibility = View.GONE
         modalBody.removeAllViews()
         modalFooter.removeAllViews()
@@ -3920,9 +4059,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         JSONObject(s)
                     }.getOrNull()
                     if (parsed?.optBoolean("isInput", false) == true) {
-                        wv.requestFocus()
-                        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-                        imm?.showSoftInput(wv, InputMethodManager.SHOW_IMPLICIT)
+                        showSoftKeyboardFor(wv)
                     }
                 }
             }
@@ -4027,6 +4164,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             val dismissed = runCatching { JSONObject(unwrapped).optBoolean("dismissed", false) }.getOrDefault(false)
             if (dismissed) {
                 lastBackPressMs = 0L
+                hideSoftKeyboard(activeWv)
                 TelemetryLogBuffer.record("KEY", "BACK dismissed web overlay ($unwrapped)")
                 return@evaluateJavascript
             }
@@ -4580,6 +4718,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 if (prefs.navMode == NavMode.SPATIAL && topToolbar.visibility == View.VISIBLE && customView == null) {
                     focusTopNativeBar()
                 }
+            }
+        }
+
+        @JavascriptInterface
+        fun startVoiceSearch() {
+            mainHandler.post {
+                launchVoiceSearch(null)
             }
         }
     }

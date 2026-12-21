@@ -38,6 +38,7 @@ class CursorOverlayView @JvmOverloads constructor(
         }
 
     var targetWebViewProvider: (() -> WebView?)? = null
+    var onAfterTap: ((WebView) -> Unit)? = null
 
     private var cursorX: Float = -1f
     private var cursorY: Float = -1f
@@ -197,10 +198,12 @@ class CursorOverlayView @JvmOverloads constructor(
         val up = MotionEvent.obtain(downTime, downTime + 45L, MotionEvent.ACTION_UP, targetX, targetY, 0).apply {
             source = InputDevice.SOURCE_TOUCHSCREEN
         }
+        webView.requestFocus()
         webView.dispatchTouchEvent(down)
         webView.dispatchTouchEvent(up)
         down.recycle()
         up.recycle()
+        handler.postDelayed({ onAfterTap?.invoke(webView) }, 120L)
     }
 
     override fun onDraw(canvas: Canvas) {

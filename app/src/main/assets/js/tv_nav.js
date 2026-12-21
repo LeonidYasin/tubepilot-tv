@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  if (window.__tubePilotNav && window.__tubePilotNav.version === 9) return;
+  if (window.__tubePilotNav && window.__tubePilotNav.version === 10) return;
 
   const RING_ID = "__tubepilot_focus_ring";
   let currentEl = null;
@@ -39,7 +39,24 @@
     if (ring) ring.style.display = "none";
   }
 
+  function isTvWatchOsdHidden() {
+    if (location.href.indexOf("youtube.com/tv#/watch") === -1) return false;
+    const wd = document.querySelector("ytlr-watch-default");
+    if (!wd) return false;
+    if (wd.classList.contains("w5tnte")) return true;
+    const hasVisibleCtrl = Array.from(wd.querySelectorAll("yt-button-container, ytlr-progress-bar")).some((el) => {
+      const st = window.getComputedStyle(el);
+      const r = el.getBoundingClientRect();
+      return r.width > 8 && r.height > 8 && st.visibility !== "hidden" && st.display !== "none" && parseFloat(st.opacity || "1") >= 0.05;
+    });
+    return !hasVisibleCtrl;
+  }
+
   function drawRingFor(el) {
+    if (isTvWatchOsdHidden()) {
+      clearFocusRing();
+      return;
+    }
     if (!el || !el.isConnected) {
       clearFocusRing();
       return;
@@ -134,6 +151,13 @@
       "ytm-rich-item-renderer a.media-item-thumbnail-container",
       "ytm-compact-video-renderer a",
       "yt-chip-cloud-chip-renderer",
+      "yt-searchbox input[name='search_query']",
+      "yt-searchbox button.ytSearchboxComponentSearchButton",
+      "ytd-searchbox input#search",
+      "#search-icon-legacy",
+      "#voice-search-button button",
+      "button[aria-label*='Голосовой поиск' i]",
+      "button[aria-label*='Voice' i]",
       "ytlr-tile-renderer",
       "ytlr-guide-entry-renderer",
       "ytlr-button-renderer",
@@ -564,7 +588,9 @@
     if (form && typeof form.submit === "function") {
       try { form.submit(); return true; } catch (_) {}
     }
-    const searchBtn = document.querySelector("#search-icon-legacy, button[aria-label*='Search' i], button[aria-label*='Поиск' i]");
+    const searchBtn = document.querySelector(
+      "#search-icon-legacy, button.ytSearchboxComponentSearchButton, yt-searchbox button[aria-label*='Search' i], yt-searchbox button[aria-label*='Поиск' i], button[aria-label*='Search' i], button[aria-label*='Поиск' i]"
+    );
     if (searchBtn) {
       try { searchBtn.click(); return true; } catch (_) {}
     }
@@ -593,6 +619,14 @@
 
     const tag = (currentEl.tagName || "").toLowerCase();
     const isInput = tag === "input" || tag === "textarea" || currentEl.isContentEditable;
+    const isVoiceBtn = !!(currentEl.id === "voice-search-button" ||
+      (currentEl.closest && currentEl.closest("#voice-search-button")) ||
+      /голосовой поиск|voice search/i.test(currentEl.getAttribute("aria-label") || ""));
+    if (isVoiceBtn && window.TubePilotNative && typeof window.TubePilotNative.startVoiceSearch === "function") {
+      try { window.TubePilotNative.startVoiceSearch(); } catch (_) {}
+      drawRingFor(currentEl);
+      return JSON.stringify({ ok: true, tag, isInput: false, voice: true });
+    }
     try { currentEl.focus(); } catch (_) {}
     if (tag === "video") {
       if (currentEl.paused) currentEl.play().catch(() => {});
@@ -621,12 +655,20 @@
       return JSON.stringify({ dismissed: true, what: "fullscreen" });
     }
 
-    if (isActiveInputFocused()) {
-      try { document.activeElement.blur(); } catch (_) {}
-      const dd = document.querySelector(".gstl_50, .sbdd_a, ytd-searchbox[has-focus]");
-      if (dd) {
-        try { document.body.click(); } catch (_) {}
-      }
+    const searchDd = document.querySelector(".gstl_50, .sbdd_a, .ytSearchboxComponentSuggestionsContainer, [role='listbox']");
+    const searchDdVis = searchDd && isVisibleOverlay(searchDd);
+    const inSearchBox = !!(document.activeElement && document.activeElement.closest &&
+      document.activeElement.closest("yt-searchbox, ytd-searchbox, .ytSearchboxComponentSuggestionsContainer, [role='listbox']"));
+    if (isActiveInputFocused() || searchDdVis || inSearchBox) {
+      try { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); } catch (_) {}
+      try {
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, which: 27, bubbles: true }));
+        document.dispatchEvent(new KeyboardEvent("keyup", { key: "Escape", code: "Escape", keyCode: 27, which: 27, bubbles: true }));
+      } catch (_) {}
+      try {
+        const neutral = document.querySelector("ytd-topbar-logo-renderer, #logo, ytm-home-logo") || document.body;
+        if (neutral && neutral.click) neutral.click();
+      } catch (_) {}
       return JSON.stringify({ dismissed: true, what: "input_blur" });
     }
 
@@ -726,8 +768,37 @@
     });
   }, { passive: true });
 
+  document.addEventListener("click", (ev) => {
+    if (!ev.isTrusted) return;
+    const tgt = ev.target && ev.target.closest
+      ? ev.target.closest("#voice-search-button, button[aria-label*='Голосовой поиск' i], button[aria-label*='Voice search' i]")
+      : null;
+    if (tgt && window.TubePilotNative && typeof window.TubePilotNative.startVoiceSearch === "function") {
+      ev.preventDefault();
+      ev.stopPropagation();
+      try { window.TubePilotNative.startVoiceSearch(); } catch (_) {}
+    }
+  }, true);
+
+  setInterval(() => {
+    const ring = document.getElementById(RING_ID);
+    if (!ring || ring.style.display === "none") return;
+    if (isTvWatchOsdHidden()) {
+      clearFocusRing();
+      return;
+    }
+    if (document.fullscreenElement ||
+      (location.pathname.indexOf("/watch") === 0 && currentEl && currentEl.closest && currentEl.closest(".html5-video-player.ytp-autohide"))) {
+      clearFocusRing();
+      return;
+    }
+    if (!isYoutubeTvPage() && (!currentEl || !currentEl.isConnected)) {
+      clearFocusRing();
+    }
+  }, 300);
+
   window.__tubePilotNav = {
-    version: 9,
+    version: 10,
     move,
     activate,
     focusCurrentOrPickDown,
