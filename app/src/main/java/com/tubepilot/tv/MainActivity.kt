@@ -103,6 +103,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var mainWorkspace: LinearLayout
     private lateinit var topToolbar: HorizontalScrollView
     private lateinit var tbTvCode: Button
+    private lateinit var tbToggleUa: Button
     private lateinit var tbExitTvMode: Button
     private lateinit var poolContainer: FrameLayout
     private lateinit var youtubeWebView: WebView
@@ -364,13 +365,23 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
         if (intent.resolveActivity(packageManager) != null) {
             activeVoiceInputTarget = targetInput
+            TelemetryLogBuffer.record("VOICE", "Launching system ACTION_RECOGNIZE_SPEECH")
             runCatching { voiceSearchLauncher.launch(intent) }
                 .onFailure {
                     activeVoiceInputTarget = null
+                    TelemetryLogBuffer.record("VOICE", "Speech intent failed: ${it.message}", isError = true)
                     toast("Не удалось открыть голосовой ввод: ${it.message}")
                 }
         } else {
-            toast("На этой прошивке нет системного голосового ввода — используйте «⌨️ С телефона по QR»")
+            TelemetryLogBuffer.record("VOICE", "No ACTION_RECOGNIZE_SPEECH activity on firmware", isError = true)
+            showTvChoiceModal(
+                title = "🎙 Голосовой ввод недоступен на приставке",
+                subtitle = "На этой прошивке нет системного приложения Google SpeechRecognizer.\nВы можете сразу надиктовать запрос с микрофона клавиатуры смартфона по QR (или ввести его текстом):",
+                options = listOf(
+                    "📱 Надиктовать / ввести с телефона по QR" to { showRemotePhoneInputModal() },
+                    "🔎 Вернуться к поиску" to { closeTvModal() }
+                )
+            )
         }
     }
 
@@ -531,7 +542,18 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         tbTvCode = findViewById(R.id.tbTvCode)
+        tbToggleUa = findViewById(R.id.tbToggleUa)
         tbExitTvMode = findViewById(R.id.tbExitTvMode)
+        tbToggleUa.setOnClickListener {
+            val curIsMobile = (resolveYouTubeUserAgent() == MOBILE_ANDROID_UA)
+            prefs.uaProfile = if (curIsMobile) UaProfile.DESKTOP else UaProfile.MOBILE
+            applyYouTubeWebSettingsUa()
+            TelemetryLogBuffer.record("WEB", "TopBar toggled UA profile=${prefs.uaProfile.id}")
+            updateMenuLabels()
+            updateTvModeBarForUrl(youtubeWebView.url.orEmpty())
+            youtubeWebView.loadUrl(YOUTUBE_HOME)
+            toast(if (prefs.uaProfile == UaProfile.MOBILE) "Вид: 📱 Мобильный YouTube" else "Вид: 🖥 ПК YouTube")
+        }
         tbTvCode.setOnClickListener {
             val cur = youtubeWebView.url.orEmpty()
             if (cur.contains("youtube.com/tv")) {
@@ -1205,12 +1227,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val onMainYouTube = isMainYouTubeVisible() && customView == null
         val isTvPage = onMainYouTube && url.contains("youtube.com/tv")
         if (!onMainYouTube) {
+            tbToggleUa.visibility = View.GONE
             tbExitTvMode.visibility = View.GONE
             tbTvCode.visibility = View.GONE
             return
         }
         tbExitTvMode.visibility = View.VISIBLE
         if (isTvPage) {
+            tbToggleUa.visibility = View.GONE
             tbExitTvMode.text = "◀ Обычный YT"
             tbExitTvMode.contentDescription = "Вернуться на обычный YouTube"
             tbTvCode.text = "🔑 Код"
@@ -1218,6 +1242,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             refreshTvCodeButtonVisibility()
             mainHandler.postDelayed({ refreshTvCodeButtonVisibility() }, 1_100L)
         } else {
+            val isMob = (resolveYouTubeUserAgent() == MOBILE_ANDROID_UA)
+            tbToggleUa.text = if (isMob) "📱 Моб" else "🖥 ПК"
+            tbToggleUa.contentDescription = if (isMob) "Сейчас мобильный YouTube (нажмите для ПК-вида)" else "Сейчас ПК-вид YouTube (нажмите для мобильного)"
+            tbToggleUa.visibility = View.VISIBLE
             tbExitTvMode.text = "📺 ТВ"
             tbExitTvMode.contentDescription = "Открыть ТВ-режим (youtube.com/tv)"
             if (HistoryBackResolver.isTransientAuthUrl(url)) {

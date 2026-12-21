@@ -136,16 +136,48 @@
     return isElementVisibleFast(el, new WeakMap(), new WeakMap());
   }
 
+  function findOpenPopupMenu() {
+    const ytpSet = document.querySelector(".ytp-popup.ytp-settings-menu");
+    if (ytpSet && ytpSet.offsetWidth > 20 && ytpSet.offsetHeight > 20 &&
+      window.getComputedStyle(ytpSet).display !== "none" &&
+      ytpSet.querySelector(".ytp-menuitem, [role='menuitem'], [role='menuitemcheckbox'], [role='menuitemradio']")) {
+      return ytpSet;
+    }
+    const ironDds = document.querySelectorAll("tp-yt-iron-dropdown:not([aria-hidden='true'])");
+    for (let i = ironDds.length - 1; i >= 0; i--) {
+      const dd = ironDds[i];
+      if (dd.offsetWidth > 40 && dd.offsetHeight > 40 && window.getComputedStyle(dd).display !== "none" &&
+        dd.querySelector("ytd-menu-service-item-renderer, ytd-menu-navigation-item-renderer, tp-yt-paper-item, [role='menuitem'], a[href], button")) {
+        return dd;
+      }
+    }
+    return null;
+  }
+
   function collectCandidates() {
     if (location.pathname.indexOf("/watch") === 0) {
       wakeUpYouTubePlayerControls();
     }
 
-    const selector = [
+    const openPopup = findOpenPopupMenu();
+    const selector = openPopup ? [
+      ".ytp-menuitem",
+      "[role='menuitem']",
+      "[role='menuitemcheckbox']",
+      "[role='menuitemradio']",
+      "ytd-menu-service-item-renderer",
+      "ytd-menu-navigation-item-renderer",
+      "tp-yt-paper-item",
+      "a[href]",
+      "button"
+    ].join(",") : [
+      "a.ytLockupViewModelContentImage",
       "ytd-rich-item-renderer a#video-title-link",
       "ytd-compact-video-renderer a#video-title",
       "ytd-video-renderer a#video-title",
       "ytd-rich-item-renderer a#thumbnail",
+      "ytm-shorts-lockup-view-model a[href]",
+      "ytm-shorts-lockup-view-model-v2 a[href]",
       "ytm-video-with-context-renderer a.media-item-thumbnail-container",
       "ytm-rich-item-renderer a.media-item-thumbnail-container",
       "ytm-compact-video-renderer a",
@@ -175,13 +207,16 @@
       "[role='link']",
       "[role='tab']",
       "[role='menuitem']",
+      "[role='menuitemcheckbox']",
+      "[role='menuitemradio']",
+      ".ytp-menuitem",
       "[contenteditable='true']",
       "video"
     ].join(",");
 
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    const all = document.querySelectorAll(selector);
+    const all = (openPopup || document).querySelectorAll(selector);
     const items = [];
     const seen = new Set();
     const usedCards = new WeakSet();
@@ -201,15 +236,18 @@
 
       if (!isElementVisibleFast(el, ariaCache, styleCache)) continue;
 
-      // Collapse duplicate links/buttons inside one YouTube card or Leanback item into a single focus stop
-      const card = el.closest && el.closest(
-        "ytd-rich-item-renderer, ytd-grid-video-renderer, ytd-compact-video-renderer, ytd-video-renderer, ytm-video-with-context-renderer, ytm-rich-item-renderer, ytm-compact-video-renderer, ytlr-tile-renderer, ytlr-guide-entry-renderer, ytlr-button-renderer, ytlr-captions-button"
-      );
-      if (card) {
-        const isYtlrSelf = (el === card);
-        const isMenuBtn = !isYtlrSelf && !card.tagName.startsWith("YTLR-") &&
-          (el.tagName === "BUTTON" || /меню|actions|ещё|more|добавить|watch later/i.test(el.getAttribute("aria-label") || ""));
-        if (!isMenuBtn) {
+      // Collapse each feed/Short card into a single primary video stop (ignore secondary '...' buttons/avatars)
+      if (!openPopup) {
+        const card = el.closest && el.closest(
+          "ytd-rich-item-renderer, yt-lockup-view-model, ytd-grid-video-renderer, ytd-compact-video-renderer, ytd-video-renderer, ytm-video-with-context-renderer, ytm-rich-item-renderer, ytm-compact-video-renderer, ytm-shorts-lockup-view-model, ytm-shorts-lockup-view-model-v2, ytd-reel-item-renderer, ytlr-tile-renderer, ytlr-guide-entry-renderer, ytlr-button-renderer, ytlr-captions-button"
+        );
+        if (card) {
+          const isYtlrSelf = (el === card);
+          if (!isYtlrSelf && !card.tagName.startsWith("YTLR-")) {
+            if (el.tagName === "BUTTON" || el.getAttribute("role") === "button" || /меню|actions|ещё|more|добавить|watch later|очередь/i.test(el.getAttribute("aria-label") || "")) {
+              continue;
+            }
+          }
           if (usedCards.has(card)) continue;
           usedCards.add(card);
         }
@@ -527,7 +565,11 @@
           try { currentEl.scrollIntoView(false); } catch (_) {}
         }
       }
-      try { currentEl.focus({ preventScroll: true }); } catch (_) {}
+      const tagLow = (currentEl.tagName || "").toLowerCase();
+      const isTextEl = tagLow === "input" || tagLow === "textarea" || currentEl.isContentEditable;
+      if (!isTextEl) {
+        try { currentEl.focus({ preventScroll: true }); } catch (_) {}
+      }
       drawRingFor(currentEl);
       if (settleTimer) clearTimeout(settleTimer);
       const targetRef = currentEl;
@@ -638,6 +680,20 @@
       } catch (_) {}
     }
     drawRingFor(currentEl);
+    setTimeout(() => {
+      if (isYoutubeTvPage()) return;
+      const popup = findOpenPopupMenu();
+      if (popup) {
+        const items = collectCandidates();
+        if (items.length > 0) {
+          const curItem = items.find((it) => it.el === currentEl);
+          if (!curItem) {
+            currentEl = items[0].el;
+          }
+          drawRingFor(currentEl);
+        }
+      }
+    }, 160);
     return JSON.stringify({ ok: true, tag, isInput });
   }
 
@@ -693,6 +749,19 @@
       const btn = document.querySelector(sel);
       if (btn && isVisibleOverlay(btn.closest("ytd-engagement-panel-section-list-renderer, ytm-engagement-panel-section-list-renderer, tp-yt-paper-dialog, [role='dialog']") || btn)) {
         try { btn.click(); return JSON.stringify({ dismissed: true, what: sel }); } catch (_) {}
+      }
+    }
+
+    const ytpPopup = document.querySelector(".ytp-popup.ytp-settings-menu");
+    if (ytpPopup && isVisibleOverlay(ytpPopup)) {
+      const sBtn = document.querySelector(".ytp-settings-button");
+      if (sBtn) {
+        try {
+          sBtn.click();
+          currentEl = sBtn;
+          drawRingFor(sBtn);
+          return JSON.stringify({ dismissed: true, what: "ytp_settings" });
+        } catch (_) {}
       }
     }
 
@@ -797,7 +866,7 @@
   }, 300);
 
   window.__tubePilotNav = {
-    version: 11,
+    version: 12,
     move,
     activate,
     focusCurrentOrPickDown,
