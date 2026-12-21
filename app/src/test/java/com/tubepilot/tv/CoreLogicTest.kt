@@ -318,4 +318,13 @@ class CoreLogicTest {
         assertTrue(parsed!!.isPlayable)
         assertEquals("https://manifest.googlevideo.com/api/manifest/hls_variant/playlist.m3u8", parsed.hlsManifestUrl)
     }
+
+    @Test
+    fun chunkedDataSourceRangeMathBoundsChunksCleanly() {
+        assertEquals(267000541L, YouTubeChunkedDataSource.parseTotalLengthFromContentRange("bytes 0-4194303/267000541"))
+        assertEquals(-1L, YouTubeChunkedDataSource.parseTotalLengthFromContentRange("bytes 0-100/*"))
+        assertEquals(4194303L, YouTubeChunkedDataSource.computeChunkEnd(0L, -1L, 267000541L))
+        assertEquals(267000540L, YouTubeChunkedDataSource.computeChunkEnd(266000000L, -1L, 267000541L))
+        assertEquals(1023L, YouTubeChunkedDataSource.computeChunkEnd(0L, 1024L, 267000541L))
+    }
 }

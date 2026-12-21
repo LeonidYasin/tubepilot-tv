@@ -476,6 +476,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         nativePlayerContainer = findViewById(R.id.nativePlayerContainer)
         nativePlayer = NativeVideoPlayerController(
             context = this,
+            httpClient = streamHttpClient,
             container = nativePlayerContainer,
             surfaceFrame = findViewById(R.id.nativeSurfaceFrame),
             surfaceView = findViewById(R.id.nativeSurfaceView),

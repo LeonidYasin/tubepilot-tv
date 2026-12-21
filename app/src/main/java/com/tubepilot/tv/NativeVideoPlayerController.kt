@@ -29,6 +29,7 @@ import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import okhttp3.OkHttpClient
 import java.util.Locale
 
 /**
@@ -38,6 +39,7 @@ import java.util.Locale
 @OptIn(UnstableApi::class)
 class NativeVideoPlayerController(
     private val context: Context,
+    private val httpClient: OkHttpClient,
     private val container: FrameLayout,
     private val surfaceFrame: FrameLayout,
     private val surfaceView: SurfaceView,
@@ -508,7 +510,11 @@ class NativeVideoPlayerController(
     private fun prepareCurrentMedia(startPositionMs: Long) {
         val exo = player ?: return
         val streams = currentStreams ?: return
-        val httpFactory = DefaultHttpDataSource.Factory()
+        val chunkedFactory = YouTubeChunkedDataSource.Factory(
+            client = httpClient,
+            userAgent = YouTubeStreamResolver.IOS_USER_AGENT
+        )
+        val hlsHttpFactory = DefaultHttpDataSource.Factory()
             .setUserAgent(YouTubeStreamResolver.IOS_USER_AGENT)
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15_000)
@@ -521,18 +527,18 @@ class NativeVideoPlayerController(
 
         val mediaSource = when {
             video != null && audio != null -> {
-                val videoSrc = ProgressiveMediaSource.Factory(httpFactory)
+                val videoSrc = ProgressiveMediaSource.Factory(chunkedFactory)
                     .createMediaSource(MediaItem.fromUri(video.url))
-                val audioSrc = ProgressiveMediaSource.Factory(httpFactory)
+                val audioSrc = ProgressiveMediaSource.Factory(chunkedFactory)
                     .createMediaSource(MediaItem.fromUri(audio.url))
                 MergingMediaSource(true, true, videoSrc, audioSrc)
             }
             !hls.isNullOrBlank() -> {
-                HlsMediaSource.Factory(httpFactory)
+                HlsMediaSource.Factory(hlsHttpFactory)
                     .createMediaSource(MediaItem.fromUri(hls))
             }
             !prog.isNullOrBlank() -> {
-                ProgressiveMediaSource.Factory(httpFactory)
+                ProgressiveMediaSource.Factory(chunkedFactory)
                     .createMediaSource(MediaItem.fromUri(prog))
             }
             else -> {
