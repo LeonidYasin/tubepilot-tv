@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  if (window.__tubePilotNav && window.__tubePilotNav.version >= 18) return;
+  if (window.__tubePilotNav && window.__tubePilotNav.version >= 19) return;
 
   if (!document.getElementById("__tp_tv_focus_reset")) {
     try {
@@ -126,8 +126,8 @@
         if (a11yWake) {
           try { a11yWake.click(); } catch (_) {}
         } else {
-          const po = document.getElementById("player-control-overlay");
-          if (po && po.classList && !po.classList.contains("new-controls")) {
+          const po = document.getElementById("player-control-overlay") || document.getElementById("movie_player") || document.getElementById("player-container-id");
+          if (po) {
             try { po.click(); } catch (_) {}
           }
         }
@@ -191,7 +191,7 @@
     const ytpSet = document.querySelector(".ytp-popup.ytp-settings-menu");
     if (ytpSet && ytpSet.offsetWidth > 20 && ytpSet.offsetHeight > 20 &&
       window.getComputedStyle(ytpSet).display !== "none" &&
-      ytpSet.querySelector(".ytp-menuitem, [role='menuitem'], [role='menuitemcheckbox'], [role='menuitemradio']")) {
+      ytpSet.querySelector(".ytp-menuitem, [role='menuitem'], [role='menuitemcheckbox'], [role='menuitemradio'], button, input[type='range']")) {
       return ytpSet;
     }
     const ironDds = document.querySelectorAll("tp-yt-iron-dropdown:not([aria-hidden='true'])");
@@ -1005,7 +1005,7 @@
   }, 700);
 
   window.__tubePilotNav = {
-    version: 18,
+    version: 19,
     move,
     activate,
     focusCurrentOrPickDown,
