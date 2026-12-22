@@ -343,4 +343,64 @@ class CoreLogicTest {
         assertFalse(AdTrackBlocker.shouldBlockUrl("https://accounts.google.com/ServiceLogin"))
         assertFalse(AdTrackBlocker.shouldBlockUrl("https://www.youtube.com/watch?v=gXkdHfbLO2A"))
     }
+
+    @Test
+    fun searchUrlResolverSupportsEnginesAndDetectsRussianDomains() {
+        assertEquals("https://yandex.ru/search/?text=ozon", SearchUrlResolver.resolve("ozon", SearchTarget.YANDEX))
+        assertEquals("https://www.ozon.ru/search/?text=ssd", SearchUrlResolver.resolve("ssd", SearchTarget.OZON))
+        assertEquals("https://www.wildberries.ru/catalog/0/search.aspx?search=ssd", SearchUrlResolver.resolve("ssd", SearchTarget.WILDBERRIES))
+        assertEquals("https://www.avito.ru/all?q=mac", SearchUrlResolver.resolve("mac", SearchTarget.AVITO))
+        assertEquals("https://hh.ru/search/vacancy?text=android", SearchUrlResolver.resolve("android", SearchTarget.HH))
+        assertEquals("https://duckduckgo.com/?q=test", SearchUrlResolver.resolve("test", SearchTarget.DUCKDUCKGO))
+        assertEquals("https://ozon.ru", SearchUrlResolver.resolve("ozon.ru", SearchTarget.GOOGLE))
+
+        assertTrue(SearchUrlResolver.isRussianDomain("https://www.ozon.ru/category/123"))
+        assertTrue(SearchUrlResolver.isRussianDomain("https://cdn1.ozone.ru/img.jpg"))
+        assertTrue(SearchUrlResolver.isRussianDomain("https://id.vk.com/auth"))
+        assertFalse(SearchUrlResolver.isRussianDomain("https://www.google.com/search?q=test"))
+
+        assertEquals("ozon.ru", SearchUrlResolver.registrableDirectHost("https://www.ozon.ru/search/?text=ssd"))
+        assertEquals("hh.ru", SearchUrlResolver.registrableDirectHost("https://spb.hh.ru/vacancy/123"))
+    }
+
+    @Test
+    fun mcpProtocolHandlesInitializeToolsListAndToolCall() {
+        val stubBackend = object : TubePilotMcpProtocol.Backend {
+            override fun statusJson() = org.json.JSONObject().put("app", "TubePilot TV").put("ok", true)
+            override fun tabsJson() = org.json.JSONObject().put("ok", true).put("tabs", org.json.JSONArray())
+            override fun recentLogs(lines: Int) = org.json.JSONArray()
+            override fun openTabTool(args: org.json.JSONObject) = org.json.JSONObject().put("ok", true).put("tabId", "tab_1")
+            override fun switchTabTool(args: org.json.JSONObject) = org.json.JSONObject().put("ok", true)
+            override fun closeTabTool(args: org.json.JSONObject) = org.json.JSONObject().put("ok", true)
+            override fun navigateTool(args: org.json.JSONObject) = org.json.JSONObject().put("ok", true)
+            override fun extractPageTool(args: org.json.JSONObject) = org.json.JSONObject().put("ok", true).put("text", "ok")
+            override fun clickTool(args: org.json.JSONObject) = org.json.JSONObject().put("ok", true)
+            override fun typeTool(args: org.json.JSONObject) = org.json.JSONObject().put("ok", true)
+            override fun scrollTool(args: org.json.JSONObject) = org.json.JSONObject().put("ok", true)
+            override fun backTool(args: org.json.JSONObject) = org.json.JSONObject().put("ok", true)
+            override fun reloadTool(args: org.json.JSONObject) = org.json.JSONObject().put("ok", true)
+            override fun evalJsTool(args: org.json.JSONObject) = org.json.JSONObject().put("ok", true)
+            override fun screenshotTool() = org.json.JSONObject().put("ok", true).put(TubePilotMcpProtocol.IMAGE_PAYLOAD_KEY, "AQID")
+            override fun sendKeyTool(args: org.json.JSONObject) = org.json.JSONObject().put("ok", true)
+            override fun youtubeInfoTool(args: org.json.JSONObject) = org.json.JSONObject().put("ok", true)
+            override fun bypassVpnTool(args: org.json.JSONObject) = org.json.JSONObject().put("ok", true)
+        }
+
+        val initResp = org.json.JSONObject(TubePilotMcpProtocol.handleMcp("""{"jsonrpc":"2.0","id":1,"method":"initialize"}""", stubBackend).body)
+        assertEquals("tubepilot-tv", initResp.getJSONObject("result").getJSONObject("serverInfo").getString("name"))
+
+        val listResp = org.json.JSONObject(TubePilotMcpProtocol.handleMcp("""{"jsonrpc":"2.0","id":2,"method":"tools/list"}""", stubBackend).body)
+        val toolNames = (0 until listResp.getJSONObject("result").getJSONArray("tools").length()).map {
+            listResp.getJSONObject("result").getJSONArray("tools").getJSONObject(it).getString("name")
+        }
+        assertTrue(toolNames.contains("tubepilot_open_tab"))
+        assertTrue(toolNames.contains("tubepilot_bypass_vpn"))
+
+        val shotResp = org.json.JSONObject(
+            TubePilotMcpProtocol.handleMcp("""{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"tubepilot_screenshot","arguments":{}}}""", stubBackend).body
+        )
+        val content = shotResp.getJSONObject("result").getJSONArray("content")
+        assertEquals("image", content.getJSONObject(0).getString("type"))
+        assertEquals("AQID", content.getJSONObject(0).getString("data"))
+    }
 }

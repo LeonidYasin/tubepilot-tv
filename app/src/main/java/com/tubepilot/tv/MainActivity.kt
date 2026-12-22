@@ -23,7 +23,10 @@ import android.os.StatFs
 import android.os.SystemClock
 import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
+import android.text.Editable
+import android.text.TextWatcher
 import android.text.method.LinkMovementMethod
+import android.util.Base64
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -641,7 +644,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
         findViewById<Button>(R.id.btnTabsGoogle).setOnClickListener {
             closeTabsHub()
-            openNewBrowserTab("https://www.google.com/")
+            openNewBrowserTab("https://www.google.com/", directBypass = false)
+        }
+        findViewById<Button>(R.id.btnTabsYandex).setOnClickListener {
+            closeTabsHub()
+            openNewBrowserTab("https://ya.ru/", directBypass = true)
         }
         findViewById<Button>(R.id.btnTabsNewTab).setOnClickListener {
             closeTabsHub()
@@ -944,15 +951,82 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         updateMenuLabels()
     }
 
-    private fun openNewBrowserTab(url: String) {
+    private fun openNewBrowserTab(url: String, directBypass: Boolean? = null): BrowserTabManager.CustomTab {
         if (isNativePlayerVisible()) closeNativePlayer(suppressCurrent = false)
         webAiPool.hideAllTabsToBackground()
         youtubeWebView.visibility = View.INVISIBLE
+        val effectiveBypass = directBypass ?: SearchUrlResolver.isRussianDomain(url)
         val ua = resolveYouTubeUserAgent().let { if (it == SMART_TV_UA) DESKTOP_CHROME_UA else it }
-        browserTabs.openNewTab(url, ua, isMobile = (ua == MOBILE_ANDROID_UA))
+        val tab = browserTabs.openNewTab(url, ua, isMobile = (ua == MOBILE_ANDROID_UA), directBypass = effectiveBypass)
+        if (effectiveBypass) {
+            ensureTunXboxBypassForUrl(url, explicit = (directBypass == true))
+        }
         applyToolbarUi()
         applyNavModeUi()
         updateMenuLabels()
+        return tab
+    }
+
+    private fun ensureTunXboxBypassForUrl(url: String, explicit: Boolean = false) {
+        val host = SearchUrlResolver.registrableDirectHost(url)
+        lifecycleScope.launch {
+            val res = applyTunXboxBypassSync(
+                action = if (host.isNotBlank()) "add" else "list",
+                domains = if (host.isNotBlank()) listOf(host) else emptyList(),
+                enableRu = true
+            )
+            if (explicit) {
+                val ok = res.optBoolean("ok", false)
+                val fallback = res.optString("fallback", "")
+                val msg = when {
+                    !ok -> "⚠️ TunXBox не ответил (проверьте токен :8766): ${res.optString("error")}"
+                    fallback == "ru_protection_only" -> "🛡 TunXBox: Защита РФ активна (.ru мимо VPN)"
+                    host.isNotBlank() -> "🌐 $host направлен мимо VPN через TunXBox"
+                    else -> "🌐 Прямой доступ мимо VPN включён в TunXBox"
+                }
+                toast(msg)
+            }
+        }
+    }
+
+    private suspend fun applyTunXboxBypassSync(
+        action: String,
+        domains: List<String> = emptyList(),
+        enableRu: Boolean? = null,
+        reload: Boolean = true
+    ): JSONObject {
+        val baseUrl = prefs.tunXboxBaseUrl
+        val token = prefs.tunXboxToken
+        val normalized = domains.mapNotNull { raw ->
+            val clean = SearchUrlResolver.registrableDirectHost(raw)
+            clean.takeIf { it.isNotBlank() }
+        }.distinct()
+        val res = if (action == "enable_ru") {
+            tunXboxClient.configureRuProtection(baseUrl, token, enabled = true, reload = reload)
+        } else {
+            tunXboxClient.configureDirectDomains(
+                baseUrl = baseUrl,
+                token = token,
+                action = action,
+                domains = normalized,
+                enableRuProtection = enableRu,
+                reload = reload
+            )
+        }
+        return res.fold(
+            onSuccess = { obj ->
+                val ruOn = obj.optBoolean("ruProtection", true)
+                val count = obj.optInt("count", obj.optJSONArray("domains")?.length() ?: 0)
+                lastTunXboxSummary = "TunXBox: РФ=${if (ruOn) "прямо" else "выкл"} • Direct правил: $count"
+                TelemetryLogBuffer.record("VPN", "Direct bypass ($action): domains=$normalized ok=true")
+                obj
+            },
+            onFailure = { err ->
+                val msg = err.message ?: "TunXBox error"
+                TelemetryLogBuffer.record("VPN", "Direct bypass ($action) failed: $msg", isError = true)
+                JSONObject().put("ok", false).put("error", msg)
+            }
+        )
     }
 
     private fun switchToCustomTab(tabId: String) {
@@ -1129,7 +1203,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }
             val isCurrent = browserTabs.visibleTabId == tab.id
             val btnOpen = Button(this).apply {
-                text = (if (isCurrent) "● " else "") + "${tab.title.take(34)}"
+                val bypassPrefix = if (tab.directBypass) "🌐 " else ""
+                text = (if (isCurrent) "● " else "") + bypassPrefix + tab.title.take(32)
                 isAllCaps = false
                 textSize = 13f
                 gravity = Gravity.START or Gravity.CENTER_VERTICAL
@@ -1148,6 +1223,47 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 setOnClickListener {
                     closeTabsHub()
                     switchToCustomTab(tab.id)
+                }
+            }
+            val btnToggleDirect = Button(this).apply {
+                text = if (tab.directBypass) "🌐" else "🛡"
+                contentDescription = if (tab.directBypass) "Идёт мимо VPN (нажмите для сброса)" else "Открыть мимо VPN напрямую"
+                textSize = 13f
+                setTextColor(
+                    ContextCompat.getColor(
+                        this@MainActivity,
+                        if (tab.directBypass) R.color.tv_focus else R.color.tv_text_secondary
+                    )
+                )
+                setBackgroundResource(R.drawable.tv_button_bg)
+                isFocusable = true
+                minWidth = 0
+                minimumWidth = 0
+                setPadding(padPx, padPx, padPx, padPx)
+                layoutParams = LinearLayout.LayoutParams(
+                    (46 * dm.density).toInt(),
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                ).apply { marginEnd = gapPx }
+                setOnClickListener {
+                    val next = !tab.directBypass
+                    browserTabs.setTabDirectBypass(tab.id, next)
+                    val host = SearchUrlResolver.registrableDirectHost(tab.url)
+                    lifecycleScope.launch {
+                        val res = applyTunXboxBypassSync(
+                            action = if (next) "add" else "remove",
+                            domains = if (host.isNotBlank()) listOf(host) else emptyList(),
+                            enableRu = if (next) true else null
+                        )
+                        toast(
+                            if (res.optBoolean("ok", false)) {
+                                if (next) "🌐 $host → мимо VPN (обновляю)" else "🔒 $host → по правилам VPN"
+                            } else {
+                                "⚠️ TunXBox: ${res.optString("error")}"
+                            }
+                        )
+                        tab.webView.reload()
+                    }
+                    refreshTabsHubUi()
                 }
             }
             val btnClose = Button(this).apply {
@@ -1180,6 +1296,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }
             row.addView(cbTab)
             row.addView(btnOpen)
+            row.addView(btnToggleDirect)
             row.addView(btnClose)
             tabsCustomContainer.addView(row)
         }
@@ -3814,7 +3931,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         val input = EditText(this).apply {
             id = View.generateViewId()
-            hint = "Запрос для Google / YouTube или адрес (site.com)"
+            hint = "Запрос (Google / Яндекс / Ozon / WB / YouTube) или URL (site.ru)"
             setSingleLine(true)
             imeOptions = EditorInfo.IME_ACTION_SEARCH
             textSize = 14f
@@ -3827,11 +3944,39 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = (10 * dp).toInt() }
+            ).apply { bottomMargin = (8 * dp).toInt() }
             setOnClickListener { showSoftKeyboardFor(this) }
         }
         bodyViews += input
         focusables += input
+
+        var userTouchedBypassCheck = false
+        val cbDirectBypass = CheckBox(this).apply {
+            id = View.generateViewId()
+            text = "🌐 Мимо VPN напрямую (TunXBox Защита РФ / прямое правило)"
+            isChecked = false
+            textSize = 12.5f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tv_text_primary))
+            setBackgroundResource(R.drawable.tv_button_bg)
+            setPadding((10 * dp).toInt(), (8 * dp).toInt(), (10 * dp).toInt(), (8 * dp).toInt())
+            isFocusable = true
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (8 * dp).toInt() }
+            setOnClickListener { userTouchedBypassCheck = true }
+        }
+        input.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                if (!userTouchedBypassCheck) {
+                    cbDirectBypass.isChecked = SearchUrlResolver.isRussianDomain(s?.toString().orEmpty())
+                }
+            }
+        })
+        bodyViews += cbDirectBypass
+        focusables += cbDirectBypass
 
         bodyViews += TextView(this).apply {
             text = "Быстрый переход (в отдельной вкладке):"
@@ -3841,16 +3986,18 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         val quickLinks = listOf(
-            "G Google" to "https://www.google.com/",
-            "Perplexity" to "https://www.perplexity.ai/",
-            "DeepSeek" to "https://chat.deepseek.com/",
-            "Claude" to "https://claude.ai/new",
-            "ChatGPT" to "https://chatgpt.com/",
-            "Gemini" to "https://gemini.google.com/app",
-            "Avito" to "https://www.avito.ru/",
-            "Ozon" to "https://www.ozon.ru/",
-            "Reddit" to "https://www.reddit.com/",
-            "Wikipedia" to "https://ru.wikipedia.org/"
+            Triple("G Google", "https://www.google.com/", false),
+            Triple("Я Яндекс", "https://ya.ru/", true),
+            Triple("DuckDuckGo", "https://duckduckgo.com/", false),
+            Triple("Ozon", "https://www.ozon.ru/", true),
+            Triple("Wildberries", "https://www.wildberries.ru/", true),
+            Triple("Avito", "https://www.avito.ru/", true),
+            Triple("hh.ru", "https://hh.ru/", true),
+            Triple("DeepSeek", "https://chat.deepseek.com/", false),
+            Triple("Claude", "https://claude.ai/new", false),
+            Triple("ChatGPT", "https://chatgpt.com/", false),
+            Triple("Gemini", "https://gemini.google.com/app", false),
+            Triple("Perplexity", "https://www.perplexity.ai/", false)
         )
         val quickRowContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -3859,9 +4006,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
         }
-        // Build 2 clean rows of quick-launch TV-focusable buttons (vertical chain links row1[0] <-> row2[0])
+        // Build 3 clean rows of 4 TV-focusable buttons (vertical chain links across rows)
         val rowLists = mutableListOf<List<Button>>()
-        quickLinks.chunked(5).forEach { chunk ->
+        quickLinks.chunked(4).forEach { chunk ->
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 layoutParams = LinearLayout.LayoutParams(
@@ -3870,13 +4017,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 ).apply { bottomMargin = (6 * dp).toInt() }
             }
             val rowBtns = mutableListOf<Button>()
-            chunk.forEachIndexed { idx, (title, url) ->
+            chunk.forEachIndexed { idx, (title, url, directRu) ->
                 val chip = createModalButton(title) {
                     closeTvModal()
                     closeTvMenu()
-                    openNewBrowserTab(url)
+                    openNewBrowserTab(url, directBypass = cbDirectBypass.isChecked || directRu)
                 }.apply {
-                    textSize = 12.5f
+                    textSize = 12f
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                         if (idx < chunk.size - 1) marginEnd = (6 * dp).toInt()
                     }
@@ -3891,24 +4038,33 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             rowLists += rowBtns
             quickRowContainer.addView(row)
         }
-        rowLists.firstOrNull()?.firstOrNull()?.let { focusables += it }
-        if (rowLists.size > 1) rowLists[1].firstOrNull()?.let { focusables += it }
+        rowLists.forEach { r -> r.firstOrNull()?.let { focusables += it } }
         bodyViews += quickRowContainer
 
+        val btnYandex = createModalButton("Я Яндекс") {
+            val raw = input.text.toString().trim()
+            val target = SearchUrlResolver.resolve(raw, SearchTarget.YANDEX)
+            val bypass = cbDirectBypass.isChecked || SearchUrlResolver.isRussianDomain(target)
+            closeTvModal()
+            closeTvMenu()
+            openNewBrowserTab(target, directBypass = bypass)
+        }
         val btnGoogle = createModalButton("G Google") {
             val raw = input.text.toString().trim()
             val target = SearchUrlResolver.resolve(raw, SearchTarget.GOOGLE)
             closeTvModal()
             closeTvMenu()
-            openNewBrowserTab(target)
+            openNewBrowserTab(target, directBypass = cbDirectBypass.isChecked)
         }
-        val btnUrlOrTab = createModalButton("+ Вкладка (URL)") {
+        val btnUrlOrTab = createModalButton("+ URL") {
             val raw = input.text.toString().trim()
+            val target = SearchUrlResolver.resolve(raw, SearchTarget.DIRECT_URL)
+            val bypass = cbDirectBypass.isChecked || SearchUrlResolver.isRussianDomain(target)
             closeTvModal()
             closeTvMenu()
-            openNewBrowserTab(SearchUrlResolver.resolve(raw, SearchTarget.DIRECT_URL))
+            openNewBrowserTab(target, directBypass = bypass)
         }
-        val btnYt = createModalButton("▶ В YouTube") {
+        val btnYt = createModalButton("▶ YouTube") {
             val raw = input.text.toString().trim()
             hideSoftKeyboard(input)
             closeTvModal()
@@ -3934,7 +4090,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 actionId == EditorInfo.IME_ACTION_DONE ||
                 (keyEvent != null && keyEvent.keyCode == KeyEvent.KEYCODE_ENTER && keyEvent.action == KeyEvent.ACTION_UP)
             ) {
-                btnYt.performClick()
+                if (defaultNewTab) btnGoogle.performClick() else btnYt.performClick()
                 true
             } else {
                 false
@@ -3942,12 +4098,12 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         val footer = if (defaultNewTab) {
-            listOf(btnGoogle, btnUrlOrTab, btnYt, btnVoice, btnCancel)
+            listOf(btnGoogle, btnYandex, btnUrlOrTab, btnYt, btnVoice, btnCancel)
         } else {
-            listOf(btnYt, btnGoogle, btnVoice, btnQrType, btnCancel)
+            listOf(btnYt, btnGoogle, btnYandex, btnVoice, btnQrType, btnCancel)
         }
         openTvModal(
-            title = if (defaultNewTab) "Новая вкладка: Google или URL" else "Поиск (Google / YouTube) или URL",
+            title = if (defaultNewTab) "Новая вкладка: поиск или URL" else "Поиск (YouTube / Google / Яндекс / URL)",
             bodyViews = bodyViews,
             focusChain = focusables,
             footerButtons = footer,
@@ -5131,6 +5287,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         .put("kind", "browser")
                         .put("title", tab.title)
                         .put("url", tab.url)
+                        .put("directBypass", tab.directBypass)
                         .put("visible", browserTabs.visibleTabId == tab.id)
                 )
             }
@@ -5432,13 +5589,16 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     "summary_history" -> showSummaryHistoryDialog()
                     "open_tabs_hub" -> openTabsHub()
                     "open_tab" -> {
-                        val url = SearchUrlResolver.resolve(req.optString("url", "https://www.google.com/"), SearchTarget.DIRECT_URL)
-                        openNewBrowserTab(url)
+                        val engine = SearchTarget.fromId(req.optString("engine", "direct_url"))
+                        val rawInput = req.optString("url", req.optString("query", "https://www.google.com/"))
+                        val url = SearchUrlResolver.resolve(rawInput, engine)
+                        val directBypass = if (req.has("direct_bypass")) req.optBoolean("direct_bypass", false) else null
+                        openNewBrowserTab(url, directBypass = directBypass)
                     }
                     "search_google" -> {
                         val q = req.optString("query", "")
                         val url = SearchUrlResolver.resolve(q, SearchTarget.GOOGLE)
-                        openNewBrowserTab(url)
+                        openNewBrowserTab(url, directBypass = false)
                     }
                     "close_tab" -> {
                         val tid = req.optString("tabId", "")
@@ -5542,6 +5702,300 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             bmp.compress(Bitmap.CompressFormat.PNG, 90, out)
             bmp.recycle()
             return out.toByteArray()
+        }
+
+        override fun handleMcp(rawBody: String): TubePilotMcpProtocol.HttpResponseData {
+            return TubePilotMcpProtocol.handleMcp(rawBody, mcpBackend)
+        }
+
+        private val mcpBackend = object : TubePilotMcpProtocol.Backend {
+            override fun statusJson(): JSONObject = getStatusJson()
+            override fun tabsJson(): JSONObject = getTabsJson()
+            override fun recentLogs(lines: Int): org.json.JSONArray = TelemetryLogBuffer.recent(lines)
+
+            override fun openTabTool(args: JSONObject): JSONObject {
+                val queryOrUrl = args.optString("url_or_query", "").trim()
+                if (queryOrUrl.isBlank()) return JSONObject().put("ok", false).put("error", "Missing url_or_query")
+                val engine = SearchTarget.fromId(args.optString("engine", "direct_url"))
+                val targetUrl = SearchUrlResolver.resolve(queryOrUrl, engine)
+                val hasDirect = args.has("direct_bypass")
+                val directBypass = if (hasDirect) args.optBoolean("direct_bypass", false) else SearchUrlResolver.isRussianDomain(targetUrl)
+                val waitMs = (args.optDouble("wait_sec", 5.0) * 1000.0).toLong().coerceIn(0L, 20_000L)
+
+                var bypassRes: JSONObject? = null
+                if (directBypass) {
+                    val host = SearchUrlResolver.registrableDirectHost(targetUrl)
+                    bypassRes = runBlocking {
+                        applyTunXboxBypassSync(
+                            action = if (host.isNotBlank()) "add" else "list",
+                            domains = if (host.isNotBlank()) listOf(host) else emptyList(),
+                            enableRu = true
+                        )
+                    }
+                }
+
+                val tabDeferred = CompletableDeferred<Pair<BrowserTabManager.CustomTab, CompletableDeferred<Boolean>>>()
+                mainHandler.post {
+                    val tab = openNewBrowserTab(targetUrl, directBypass = directBypass)
+                    val waiter = browserTabs.prepareLoadWaiter(tab.id)
+                    tabDeferred.complete(tab to waiter)
+                }
+                val (tab, waiter) = runBlocking { tabDeferred.await() }
+                if (waitMs > 0) {
+                    runBlocking { withTimeoutOrNull(waitMs) { waiter.await() } }
+                }
+                val finalInfo = runOnMainBlocking {
+                    JSONObject()
+                        .put("ok", true)
+                        .put("tabId", tab.id)
+                        .put("url", tab.webView.url ?: tab.url)
+                        .put("title", tab.webView.title ?: tab.title)
+                        .put("directBypass", tab.directBypass)
+                }
+                if (bypassRes != null) finalInfo.put("bypassResult", bypassRes)
+                return finalInfo
+            }
+
+            override fun switchTabTool(args: JSONObject): JSONObject {
+                val tid = args.optString("tab_id", "").trim()
+                if (tid.isBlank()) return JSONObject().put("ok", false).put("error", "Missing tab_id")
+                val ok = runOnMainBlocking {
+                    when {
+                        tid == "youtube" -> { switchToYouTube(); true }
+                        browserTabs.getTab(tid) != null -> { switchToCustomTab(tid); true }
+                        WebAiProviderRegistry.all.any { it.id == tid } -> {
+                            switchToProviderTab(WebAiProviderRegistry.getById(tid, prefs.customWebAiUrl))
+                            true
+                        }
+                        else -> false
+                    }
+                }
+                return if (ok) {
+                    JSONObject().put("ok", true).put("tabId", tid)
+                } else {
+                    JSONObject().put("ok", false).put("error", "Unknown tab_id: $tid")
+                }
+            }
+
+            override fun closeTabTool(args: JSONObject): JSONObject {
+                val tid = args.optString("tab_id", "").trim()
+                if (tid.isBlank()) return JSONObject().put("ok", false).put("error", "Missing tab_id")
+                val closed = runOnMainBlocking {
+                    selectedTabIdsForAi -= tid
+                    val wasVisible = browserTabs.visibleTabId == tid
+                    val ok = browserTabs.closeTab(tid)
+                    if (ok && wasVisible) switchToYouTube()
+                    ok
+                }
+                return JSONObject().put("ok", closed).put("tabId", tid)
+            }
+
+            override fun navigateTool(args: JSONObject): JSONObject {
+                val queryOrUrl = args.optString("url_or_query", "").trim()
+                if (queryOrUrl.isBlank()) return JSONObject().put("ok", false).put("error", "Missing url_or_query")
+                val tabId = args.optString("tab_id", "").takeIf { it.isNotBlank() }
+                val engine = SearchTarget.fromId(args.optString("engine", "direct_url"))
+                val targetUrl = SearchUrlResolver.resolve(queryOrUrl, engine)
+                val hasDirect = args.has("direct_bypass")
+                val directBypass = if (hasDirect) args.optBoolean("direct_bypass", false) else SearchUrlResolver.isRussianDomain(targetUrl)
+                val waitMs = (args.optDouble("wait_sec", 5.0) * 1000.0).toLong().coerceIn(0L, 20_000L)
+
+                var bypassRes: JSONObject? = null
+                if (directBypass) {
+                    val host = SearchUrlResolver.registrableDirectHost(targetUrl)
+                    bypassRes = runBlocking {
+                        applyTunXboxBypassSync(
+                            action = if (host.isNotBlank()) "add" else "list",
+                            domains = if (host.isNotBlank()) listOf(host) else emptyList(),
+                            enableRu = true
+                        )
+                    }
+                }
+
+                val waiter = runOnMainBlocking {
+                    val wv = resolveTabWebView(tabId)
+                    val resolvedTabId = tabId ?: (webAiPool.visibleProviderId ?: browserTabs.visibleTabId ?: "youtube")
+                    if (browserTabs.getTab(resolvedTabId) != null) {
+                        browserTabs.setTabDirectBypass(resolvedTabId, directBypass)
+                    }
+                    val w = if (browserTabs.getTab(resolvedTabId) != null) {
+                        browserTabs.prepareLoadWaiter(resolvedTabId)
+                    } else null
+                    wv.loadUrl(targetUrl)
+                    w
+                }
+                if (waiter != null && waitMs > 0) {
+                    runBlocking { withTimeoutOrNull(waitMs) { waiter.await() } }
+                } else if (waitMs > 0) {
+                    Thread.sleep(minOf(waitMs, 2500L))
+                }
+                return runOnMainBlocking {
+                    val wv = resolveTabWebView(tabId)
+                    JSONObject()
+                        .put("ok", true)
+                        .put("url", wv.url ?: targetUrl)
+                        .put("title", wv.title.orEmpty())
+                        .put("directBypass", directBypass)
+                        .apply { if (bypassRes != null) put("bypassResult", bypassRes) }
+                }
+            }
+
+            override fun extractPageTool(args: JSONObject): JSONObject {
+                val tabId = args.optString("tab_id", "").takeIf { it.isNotBlank() }
+                val maxChars = args.optInt("max_chars", 14_000).coerceIn(500, 45_000)
+                val maxElements = args.optInt("max_elements", 60).coerceIn(5, 150)
+                evalJs(pageReaderJs, tabId)
+                val res = evalJs(
+                    "window.__tubePilotPageReader ? window.__tubePilotPageReader.readPage($maxChars, $maxElements) : JSON.stringify({ok:false,error:'pageReader unavailable'})",
+                    tabId
+                )
+                val parsed = runCatching { JSONObject(res.optString("result", "")) }.getOrNull()
+                return parsed ?: res
+            }
+
+            private fun runPageAction(tabId: String?, actionObj: JSONObject): JSONObject {
+                evalJs(pageReaderJs, tabId)
+                val res = evalJs(
+                    "window.__tubePilotPageReader ? window.__tubePilotPageReader.executeAction(${actionObj}) : JSON.stringify({ok:false,error:'pageReader unavailable'})",
+                    tabId
+                )
+                val parsed = runCatching { JSONObject(res.optString("result", "")) }.getOrNull()
+                return parsed ?: res
+            }
+
+            override fun clickTool(args: JSONObject): JSONObject {
+                val tabId = args.optString("tab_id", "").takeIf { it.isNotBlank() }
+                val payload = JSONObject().put("op", "click")
+                if (args.has("el")) payload.put("el", args.optInt("el"))
+                if (args.has("selector")) payload.put("selector", args.optString("selector"))
+                if (args.has("text")) payload.put("text", args.optString("text"))
+                return runPageAction(tabId, payload)
+            }
+
+            override fun typeTool(args: JSONObject): JSONObject {
+                val tabId = args.optString("tab_id", "").takeIf { it.isNotBlank() }
+                val payload = JSONObject()
+                    .put("op", "type")
+                    .put("text", args.optString("text", ""))
+                    .put("submit", args.optBoolean("submit", false))
+                if (args.has("el")) payload.put("el", args.optInt("el"))
+                if (args.has("selector")) payload.put("selector", args.optString("selector"))
+                return runPageAction(tabId, payload)
+            }
+
+            override fun scrollTool(args: JSONObject): JSONObject {
+                val tabId = args.optString("tab_id", "").takeIf { it.isNotBlank() }
+                val payload = JSONObject()
+                    .put("op", "scroll")
+                    .put("dir", args.optString("dir", "down"))
+                if (args.has("pixels")) payload.put("pixels", args.optInt("pixels"))
+                if (args.has("selector")) payload.put("selector", args.optString("selector"))
+                return runPageAction(tabId, payload)
+            }
+
+            override fun backTool(args: JSONObject): JSONObject {
+                val tabId = args.optString("tab_id", "").takeIf { it.isNotBlank() }
+                return runOnMainBlocking {
+                    val wv = resolveTabWebView(tabId)
+                    val couldGoBack = wv.canGoBack()
+                    if (couldGoBack) wv.goBack()
+                    JSONObject().put("ok", true).put("wentBack", couldGoBack).put("url", wv.url.orEmpty())
+                }
+            }
+
+            override fun reloadTool(args: JSONObject): JSONObject {
+                val tabId = args.optString("tab_id", "").takeIf { it.isNotBlank() }
+                return runOnMainBlocking {
+                    val wv = resolveTabWebView(tabId)
+                    wv.reload()
+                    JSONObject().put("ok", true).put("url", wv.url.orEmpty())
+                }
+            }
+
+            override fun evalJsTool(args: JSONObject): JSONObject {
+                val js = args.optString("js", "")
+                val tabId = args.optString("tab_id", "").takeIf { it.isNotBlank() }
+                return if (js.isBlank()) {
+                    JSONObject().put("ok", false).put("error", "Missing js")
+                } else {
+                    evalJs(js, tabId)
+                }
+            }
+
+            override fun screenshotTool(): JSONObject {
+                val png = captureScreenshotPng()
+                if (png == null || png.isEmpty()) {
+                    return JSONObject().put("ok", false).put("error", "Screenshot capture unavailable")
+                }
+                return JSONObject()
+                    .put("ok", true)
+                    .put("bytes", png.size)
+                    .put("mimeType", "image/png")
+                    .put(TubePilotMcpProtocol.IMAGE_PAYLOAD_KEY, Base64.encodeToString(png, Base64.NO_WRAP))
+            }
+
+            override fun sendKeyTool(args: JSONObject): JSONObject {
+                val k = args.optString("key", "").uppercase()
+                val keyCode = when (k) {
+                    "UP", "DPAD_UP" -> KeyEvent.KEYCODE_DPAD_UP
+                    "DOWN", "DPAD_DOWN" -> KeyEvent.KEYCODE_DPAD_DOWN
+                    "LEFT", "DPAD_LEFT" -> KeyEvent.KEYCODE_DPAD_LEFT
+                    "RIGHT", "DPAD_RIGHT" -> KeyEvent.KEYCODE_DPAD_RIGHT
+                    "OK", "CENTER", "DPAD_CENTER" -> KeyEvent.KEYCODE_DPAD_CENTER
+                    "ENTER" -> KeyEvent.KEYCODE_ENTER
+                    "MENU" -> KeyEvent.KEYCODE_MENU
+                    "BACK" -> KeyEvent.KEYCODE_BACK
+                    else -> return JSONObject().put("ok", false).put("error", "Unknown key: $k")
+                }
+                return dispatchRemoteKey(keyCode)
+            }
+
+            override fun youtubeInfoTool(args: JSONObject): JSONObject {
+                val kind = args.optString("kind", "transcript").lowercase()
+                val ts = args.optBoolean("include_timestamps", prefs.includeTimestamps)
+                val reqId = "mcp_yt_${seq.getAndIncrement()}"
+                val deferred = CompletableDeferred<JSONObject>()
+                transcriptCallbacks[reqId] = deferred
+                mainHandler.post {
+                    youtubeWebView.evaluateJavascript(extractorJs, null)
+                    val callJs = if (kind == "description_comments") {
+                        "window.__tubePilotExtractor.runYouTubeDescriptionAndComments(${JSONObject.quote(reqId)});"
+                    } else {
+                        "window.__tubePilotExtractor.runYouTubeTranscript(${JSONObject.quote(reqId)}, $ts, true);"
+                    }
+                    youtubeWebView.evaluateJavascript(callJs, null)
+                }
+                val res = runBlocking { withTimeoutOrNull(20_000L) { deferred.await() } }
+                transcriptCallbacks.remove(reqId)
+                return res ?: JSONObject().put("ok", false).put("error", "YouTube extraction timeout")
+            }
+
+            override fun bypassVpnTool(args: JSONObject): JSONObject {
+                val action = args.optString("action", "status").lowercase()
+                val arr = args.optJSONArray("domains")
+                val domains = (0 until (arr?.length() ?: 0)).mapNotNull { i -> arr?.optString(i) }
+                val reload = args.optBoolean("reload", true)
+                return runBlocking {
+                    when (action) {
+                        "status" -> {
+                            val listRes = applyTunXboxBypassSync("list", emptyList(), reload = false)
+                            val stRes = tunXboxClient.fetchStatus(prefs.tunXboxBaseUrl, prefs.tunXboxToken)
+                            val obj = JSONObject()
+                                .put("ok", listRes.optBoolean("ok", false) || stRes.isSuccess)
+                                .put("tunXboxBaseUrl", prefs.tunXboxBaseUrl)
+                                .put("domains", listRes.optJSONArray("domains") ?: org.json.JSONArray())
+                            stRes.getOrNull()?.let { st ->
+                                obj.put("vpnState", st.vpnState)
+                                    .put("activeProfile", st.activeProfileName)
+                                    .put("remoteControlEnabled", st.remoteControlEnabled)
+                            }
+                            obj
+                        }
+                        "enable_ru" -> applyTunXboxBypassSync("enable_ru", emptyList(), enableRu = true, reload = reload)
+                        else -> applyTunXboxBypassSync(action, domains, enableRu = if (action == "add" || action == "set") true else null, reload = reload)
+                    }
+                }
+            }
         }
 
         private fun <T> runOnMainBlocking(block: () -> T): T {

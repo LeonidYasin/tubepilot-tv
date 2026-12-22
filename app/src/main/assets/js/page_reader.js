@@ -85,6 +85,9 @@
       ok: true,
       url: window.location.href || '',
       title: document.title || '',
+      scrollY: Math.round(window.scrollY || 0),
+      scrollHeight: Math.round((document.documentElement && document.documentElement.scrollHeight) || 0),
+      innerHeight: Math.round(window.innerHeight || 0),
       text: extractReadableText(maxChars || 45000),
       elements: els,
       elementsMap: mapLines
@@ -106,7 +109,7 @@
       } else {
         el.value = text;
       }
-      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, data: text, inputType: 'insertText' }));
       el.dispatchEvent(new Event('change', { bubbles: true }));
       return true;
     } catch (e) {
@@ -125,6 +128,20 @@
         if (bySel) return bySel;
       } catch (_) {}
     }
+    if (action.text) {
+      var needle = String(action.text).trim().toLowerCase();
+      if (needle) {
+        var nodes = Array.from(document.querySelectorAll(
+          'a[href], button, [role="button"], [role="link"], [role="tab"], input[type="submit"], input[type="button"], [role="menuitem"]'
+        ));
+        var hit = nodes.find(function (n) {
+          if (!isVisible(n)) return false;
+          var label = cleanLabel(n.innerText || n.value || n.getAttribute('aria-label') || n.getAttribute('title') || '').toLowerCase();
+          return label.indexOf(needle) !== -1;
+        });
+        if (hit) return hit;
+      }
+    }
     return null;
   }
 
@@ -133,9 +150,28 @@
       var op = String((action && action.op) || '').toLowerCase();
       if (op === 'scroll') {
         var dir = String(action.dir || 'down').toLowerCase();
-        var dy = dir === 'up' ? -Math.round(window.innerHeight * 0.75) : Math.round(window.innerHeight * 0.75);
-        window.scrollBy({ top: dy, behavior: 'smooth' });
-        return JSON.stringify({ ok: true, op: op, detail: 'scroll ' + dir });
+        var px = Number(action.pixels || 0);
+        if (dir === 'top') {
+          window.scrollTo({ top: 0, behavior: 'auto' });
+        } else if (dir === 'bottom') {
+          window.scrollTo({ top: (document.documentElement && document.documentElement.scrollHeight) || 99999, behavior: 'auto' });
+        } else {
+          var delta = px !== 0 ? px : Math.round(window.innerHeight * 0.78);
+          var dy = dir === 'up' ? -Math.abs(delta) : Math.abs(delta);
+          if (action.selector) {
+            var sc = document.querySelector(action.selector);
+            if (sc) sc.scrollBy({ top: dy, behavior: 'auto' });
+            else window.scrollBy({ top: dy, behavior: 'auto' });
+          } else {
+            window.scrollBy({ top: dy, behavior: 'auto' });
+          }
+        }
+        return JSON.stringify({
+          ok: true,
+          op: op,
+          scrollY: Math.round(window.scrollY || 0),
+          scrollHeight: Math.round((document.documentElement && document.documentElement.scrollHeight) || 0)
+        });
       }
       if (op === 'open' && action.url) {
         window.location.href = String(action.url);
@@ -146,21 +182,39 @@
         return JSON.stringify({ ok: true, op: op, detail: 'history.back' });
       }
       var target = findTarget(action || {});
+      if (!target && op === 'type') {
+        var ae = document.activeElement;
+        if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable)) {
+          target = ae;
+        }
+      }
       if (!target) {
-        return JSON.stringify({ ok: false, op: op, error: 'Элемент #' + (action.el || '?') + ' не найден на странице' });
+        return JSON.stringify({ ok: false, op: op, error: 'Элемент не найден (' + (action.el || action.selector || action.text || '?') + ')' });
       }
       target.scrollIntoView({ behavior: 'auto', block: 'center' });
       if (op === 'click') {
         target.click();
-        return JSON.stringify({ ok: true, op: op, detail: 'click #' + (action.el || '') });
+        return JSON.stringify({
+          ok: true,
+          op: op,
+          text: cleanLabel(target.innerText || target.getAttribute('aria-label') || '').slice(0, 80),
+          detail: 'click ' + (action.el || action.selector || action.text || '')
+        });
       }
       if (op === 'type') {
         var okType = setNativeValue(target, String(action.text || ''));
         if (action.submit) {
           target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+          target.dispatchEvent(new KeyboardEvent('keypress', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
           target.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+          var form = target.closest ? target.closest('form') : null;
+          if (form && typeof form.requestSubmit === 'function') {
+            try { form.requestSubmit(); } catch (_) {}
+          } else if (form && typeof form.submit === 'function') {
+            try { form.submit(); } catch (_) {}
+          }
         }
-        return JSON.stringify({ ok: okType, op: op, detail: 'type #' + (action.el || '') });
+        return JSON.stringify({ ok: okType, op: op, detail: 'type ' + (action.el || action.selector || 'active') });
       }
       return JSON.stringify({ ok: false, op: op, error: 'Неизвестная операция: ' + op });
     } catch (e) {

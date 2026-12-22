@@ -1,0 +1,287 @@
+#!/usr/bin/env python3
+"""
+CLI & MCP client for TubePilot TV (smartphone 127.0.0.1:8778 and LAN TV box :8778).
+Works smoothly for both Antigravity, OpenCode, and shell workflows.
+"""
+import argparse
+import base64
+import json
+import os
+import socket
+import sys
+import urllib.error
+import urllib.request
+
+DEFAULT_PHONE_URL = "http://127.0.0.1:8778"
+DEFAULT_TV_URL = "http://192.168.0.101:8778"
+DEFAULT_TV_TOKEN = "2"
+DISCOVERY_GROUP = "224.0.0.168"
+DISCOVERY_PORT = 8779
+
+
+def discover_tv(timeout_sec: float = 2.0):
+    found = []
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+    sock.settimeout(timeout_sec)
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        probe = json.dumps({"probe": "tubepilot-tv"}).encode("utf-8")
+        for target in ("255.255.255.255", DISCOVERY_GROUP):
+            try:
+                sock.sendto(probe, (target, DISCOVERY_PORT))
+            except OSError:
+                pass
+        while True:
+            try:
+                data, addr = sock.recvfrom(4096)
+                obj = json.loads(data.decode("utf-8"))
+                obj.setdefault("ip", addr[0])
+                found.append(obj)
+            except socket.timeout:
+                break
+            except Exception:
+                break
+    finally:
+        sock.close()
+    return found
+
+
+def call_mcp(base_url: str, token: str, tool_name: str, arguments: dict):
+    url = base_url.rstrip("/") + "/mcp"
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    payload = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": tool_name, "arguments": arguments},
+    }
+    req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            env = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode("utf-8", errors="replace")
+        raise SystemExit(f"HTTP {e.code} from {url}: {raw}")
+    except Exception as e:
+        raise SystemExit(f"Connection failed ({url}): {e}")
+
+    if "error" in env:
+        raise SystemExit(f"MCP error: {env['error']}")
+    res = env.get("result", {})
+    content = res.get("content", [])
+    out = {}
+    for item in content:
+        if item.get("type") == "text":
+            try:
+                out.update(json.loads(item.get("text", "{}")))
+            except Exception:
+                out["text"] = item.get("text")
+        elif item.get("type") == "image":
+            out["_image_base64"] = item.get("data")
+            out["mimeType"] = item.get("mimeType")
+    if res.get("isError"):
+        print(json.dumps(out, ensure_ascii=False, indent=2), file=sys.stderr)
+        sys.exit(1)
+    return out
+
+
+def main():
+    p = argparse.ArgumentParser(prog="tubepilot", description="TubePilot TV browser & VPN bypass CLI")
+    p.add_argument("--phone", action="store_true", help=f"Target phone localhost ({DEFAULT_PHONE_URL})")
+    p.add_argument("--tv", action="store_true", help=f"Target Mi Box TV ({DEFAULT_TV_URL})")
+    p.add_argument("--url", default=os.environ.get("TUBEPILOT_URL", ""), help="Explicit base URL")
+    p.add_argument("--token", default=os.environ.get("TUBEPILOT_TOKEN", ""), help="Bearer token")
+    p.add_argument("--discover", action="store_true", help="Discover LAN TubePilot instances on UDP 8779")
+
+    sub = p.add_subparsers(dest="cmd")
+
+    sub.add_parser("status", help="Show app & TunXBox status")
+    sub.add_parser("tabs", help="List open tabs")
+
+    sp_open = sub.add_parser("open", help="Open URL or search query in a new tab")
+    sp_open.add_argument("target", help="URL or query")
+    sp_open.add_argument("--engine", default="direct_url", help="google|yandex|duckduckgo|bing|youtube|ozon|wildberries|avito|hh|direct_url")
+    sp_open.add_argument("--direct", action="store_true", help="Route directly bypassing VPN via TunXBox")
+    sp_open.add_argument("--wait", type=float, default=5.0)
+
+    sp_search = sub.add_parser("search", help="Search in engine (google|yandex|ddg|youtube|ozon|wb|avito|hh)")
+    sp_search.add_argument("engine", help="Search engine or marketplace")
+    sp_search.add_argument("query", nargs="+")
+    sp_search.add_argument("--direct", action="store_true")
+
+    sp_nav = sub.add_parser("nav", help="Navigate active or specific tab")
+    sp_nav.add_argument("target")
+    sp_nav.add_argument("--engine", default="direct_url")
+    sp_nav.add_argument("--tab", default="")
+    sp_nav.add_argument("--direct", action="store_true")
+
+    sp_sw = sub.add_parser("switch", help="Switch tab")
+    sp_sw.add_argument("tab_id")
+
+    sp_cl = sub.add_parser("close", help="Close custom tab")
+    sp_cl.add_argument("tab_id")
+
+    sp_ext = sub.add_parser("extract", help="Extract readable text + indexed interactive elements")
+    sp_ext.add_argument("--tab", default="")
+    sp_ext.add_argument("--max-chars", type=int, default=14000)
+    sp_ext.add_argument("--max-elements", type=int, default=60)
+
+    sp_click = sub.add_parser("click", help="Click element by index, --selector, or --text")
+    sp_click.add_argument("target", nargs="?", default="")
+    sp_click.add_argument("--tab", default="")
+    sp_click.add_argument("--selector", default="")
+    sp_click.add_argument("--text", default="")
+
+    sp_type = sub.add_parser("type", help="Type text into input element")
+    sp_type.add_argument("text")
+    sp_type.add_argument("--tab", default="")
+    sp_type.add_argument("--el", type=int, default=0)
+    sp_type.add_argument("--selector", default="")
+    sp_type.add_argument("--submit", action="store_true")
+
+    sp_scr = sub.add_parser("scroll", help="Scroll page")
+    sp_scr.add_argument("dir", nargs="?", default="down")
+    sp_scr.add_argument("--tab", default="")
+    sp_scr.add_argument("--pixels", type=int, default=0)
+    sp_scr.add_argument("--selector", default="")
+
+    sp_back = sub.add_parser("back", help="Navigate back")
+    sp_back.add_argument("--tab", default="")
+
+    sp_rel = sub.add_parser("reload", help="Reload tab")
+    sp_rel.add_argument("--tab", default="")
+
+    sp_ev = sub.add_parser("eval", help="Evaluate JS in tab")
+    sp_ev.add_argument("js")
+    sp_ev.add_argument("--tab", default="")
+
+    sp_shot = sub.add_parser("screenshot", help="Save PNG screenshot")
+    sp_shot.add_argument("output", nargs="?", default="tubepilot_shot.png")
+
+    sp_key = sub.add_parser("key", help="Send TV remote key")
+    sp_key.add_argument("key_name")
+
+    sp_yt = sub.add_parser("yt", help="Extract YouTube transcript or description_comments")
+    sp_yt.add_argument("kind", choices=["transcript", "description_comments"])
+    sp_yt.add_argument("--no-ts", action="store_true")
+
+    sp_bp = sub.add_parser("bypass", help="Manage direct VPN bypass via TunXBox")
+    sp_bp.add_argument("action", choices=["status", "list", "add", "remove", "set", "clear", "enable_ru"])
+    sp_bp.add_argument("domains", nargs="*")
+
+    sp_mcp = sub.add_parser("mcp", help="Call raw MCP tool name with JSON args")
+    sp_mcp.add_argument("tool")
+    sp_mcp.add_argument("json_args", nargs="?", default="{}")
+
+    args = p.parse_args()
+    if args.discover:
+        print(json.dumps(discover_tv(), ensure_ascii=False, indent=2))
+        return
+    if not args.cmd:
+        p.print_help()
+        return
+
+    base_url = args.url
+    token = args.token
+    if not base_url:
+        if args.tv:
+            base_url = DEFAULT_TV_URL
+            token = token or DEFAULT_TV_TOKEN
+        else:
+            base_url = DEFAULT_PHONE_URL
+
+    if args.cmd == "status":
+        res = call_mcp(base_url, token, "tubepilot_status", {})
+    elif args.cmd == "tabs":
+        res = call_mcp(base_url, token, "tubepilot_list_tabs", {})
+    elif args.cmd == "open":
+        payload = {"url_or_query": args.target, "engine": args.engine, "wait_sec": args.wait}
+        if args.direct:
+            payload["direct_bypass"] = True
+        res = call_mcp(base_url, token, "tubepilot_open_tab", payload)
+    elif args.cmd == "search":
+        payload = {"url_or_query": " ".join(args.query), "engine": args.engine}
+        if args.direct:
+            payload["direct_bypass"] = True
+        res = call_mcp(base_url, token, "tubepilot_open_tab", payload)
+    elif args.cmd == "nav":
+        payload = {"url_or_query": args.target, "engine": args.engine}
+        if args.tab:
+            payload["tab_id"] = args.tab
+        if args.direct:
+            payload["direct_bypass"] = True
+        res = call_mcp(base_url, token, "tubepilot_navigate", payload)
+    elif args.cmd == "switch":
+        res = call_mcp(base_url, token, "tubepilot_switch_tab", {"tab_id": args.tab_id})
+    elif args.cmd == "close":
+        res = call_mcp(base_url, token, "tubepilot_close_tab", {"tab_id": args.tab_id})
+    elif args.cmd == "extract":
+        payload = {"max_chars": args.max_chars, "max_elements": args.max_elements}
+        if args.tab:
+            payload["tab_id"] = args.tab
+        res = call_mcp(base_url, token, "tubepilot_extract_page", payload)
+    elif args.cmd == "click":
+        payload = {}
+        if args.tab:
+            payload["tab_id"] = args.tab
+        if args.selector:
+            payload["selector"] = args.selector
+        elif args.text:
+            payload["text"] = args.text
+        elif args.target.isdigit():
+            payload["el"] = int(args.target)
+        elif args.target:
+            payload["text"] = args.target
+        res = call_mcp(base_url, token, "tubepilot_click", payload)
+    elif args.cmd == "type":
+        payload = {"text": args.text, "submit": args.submit}
+        if args.tab:
+            payload["tab_id"] = args.tab
+        if args.el:
+            payload["el"] = args.el
+        if args.selector:
+            payload["selector"] = args.selector
+        res = call_mcp(base_url, token, "tubepilot_type", payload)
+    elif args.cmd == "scroll":
+        payload = {"dir": args.dir}
+        if args.tab:
+            payload["tab_id"] = args.tab
+        if args.pixels:
+            payload["pixels"] = args.pixels
+        if args.selector:
+            payload["selector"] = args.selector
+        res = call_mcp(base_url, token, "tubepilot_scroll", payload)
+    elif args.cmd == "back":
+        res = call_mcp(base_url, token, "tubepilot_back", {"tab_id": args.tab} if args.tab else {})
+    elif args.cmd == "reload":
+        res = call_mcp(base_url, token, "tubepilot_reload", {"tab_id": args.tab} if args.tab else {})
+    elif args.cmd == "eval":
+        payload = {"js": args.js}
+        if args.tab:
+            payload["tab_id"] = args.tab
+        res = call_mcp(base_url, token, "tubepilot_eval_js", payload)
+    elif args.cmd == "screenshot":
+        res = call_mcp(base_url, token, "tubepilot_screenshot", {})
+        img_b64 = res.pop("_image_base64", None)
+        if img_b64:
+            with open(args.output, "wb") as f:
+                f.write(base64.b64decode(img_b64))
+            res["saved"] = os.path.abspath(args.output)
+    elif args.cmd == "key":
+        res = call_mcp(base_url, token, "tubepilot_send_key", {"key": args.key_name})
+    elif args.cmd == "yt":
+        res = call_mcp(base_url, token, "tubepilot_youtube_info", {"kind": args.kind, "include_timestamps": not args.no_ts})
+    elif args.cmd == "bypass":
+        res = call_mcp(base_url, token, "tubepilot_bypass_vpn", {"action": args.action, "domains": args.domains})
+    elif args.cmd == "mcp":
+        res = call_mcp(base_url, token, args.tool, json.loads(args.json_args))
+    else:
+        res = {}
+
+    print(json.dumps(res, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()

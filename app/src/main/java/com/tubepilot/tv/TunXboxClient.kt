@@ -111,6 +111,98 @@ class TunXboxClient(
             }
         }
 
+    suspend fun callMcpTool(baseUrl: String, token: String, toolName: String, args: JSONObject): Result<JSONObject> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val rpc = JSONObject()
+                    .put("jsonrpc", "2.0")
+                    .put("id", 1)
+                    .put("method", "tools/call")
+                    .put(
+                        "params",
+                        JSONObject()
+                            .put("name", toolName)
+                            .put("arguments", args)
+                    )
+                    .toString()
+                val raw = post(baseUrl, "/mcp", token, rpc)
+                val envelope = JSONObject(raw)
+                if (envelope.has("error")) {
+                    error(envelope.optJSONObject("error")?.optString("message") ?: "TunXBox MCP error")
+                }
+                val result = envelope.optJSONObject("result") ?: JSONObject()
+                val isError = result.optBoolean("isError", false)
+                val content = result.optJSONArray("content")
+                val text = (0 until (content?.length() ?: 0))
+                    .mapNotNull { content?.optJSONObject(it) }
+                    .firstOrNull { it.optString("type") == "text" }
+                    ?.optString("text")
+                    .orEmpty()
+                val parsed = runCatching { JSONObject(text) }.getOrNull() ?: JSONObject().put("text", text)
+                if (isError) {
+                    error(parsed.optString("error").ifBlank { text.ifBlank { "TunXBox MCP tool error" } })
+                }
+                parsed
+            }
+        }
+
+    suspend fun configureRuProtection(
+        baseUrl: String,
+        token: String,
+        enabled: Boolean,
+        reload: Boolean = true
+    ): Result<JSONObject> = callMcpTool(
+        baseUrl,
+        token,
+        "configure_ru_protection",
+        JSONObject()
+            .put("enabled", enabled)
+            .put("reload", reload)
+    )
+
+    suspend fun configureDirectDomains(
+        baseUrl: String,
+        token: String,
+        action: String,
+        domains: List<String> = emptyList(),
+        enableRuProtection: Boolean? = null,
+        reload: Boolean = true
+    ): Result<JSONObject> = withContext(Dispatchers.IO) {
+        runCatching {
+            val payload = JSONObject()
+                .put("action", action)
+                .put("domains", org.json.JSONArray(domains))
+                .put("reload", reload)
+            if (enableRuProtection != null) {
+                payload.put("enable_ru_protection", enableRuProtection)
+            }
+            val directRes = runCatching {
+                JSONObject(post(baseUrl, "/api/v1/actions/direct_domains", token, payload.toString()))
+            }
+            if (directRes.isSuccess) {
+                directRes.getOrThrow()
+            } else {
+                val msg = directRes.exceptionOrNull()?.message.orEmpty()
+                // Fallback gracefully on TunXBox builds without /actions/direct_domains: ensure RU protection is ON
+                if (msg.contains("HTTP 404") || msg.contains("Not found", ignoreCase = true)) {
+                    val ruArgs = JSONObject().put("reload", reload)
+                    if (enableRuProtection != false) {
+                        ruArgs.put("enabled", true)
+                    }
+                    val ruRes = callMcpTool(baseUrl, token, "configure_ru_protection", ruArgs).getOrThrow()
+                    JSONObject()
+                        .put("ok", true)
+                        .put("fallback", "ru_protection_only")
+                        .put("ruProtection", ruRes.optBoolean("ruProtection", true))
+                        .put("reloaded", ruRes.optBoolean("reloaded", false))
+                        .put("domains", org.json.JSONArray(domains))
+                } else {
+                    throw directRes.exceptionOrNull()!!
+                }
+            }
+        }
+    }
+
     private fun get(baseUrl: String, path: String, token: String): String {
         val url = "${baseUrl.trimEnd('/')}$path"
         val builder = Request.Builder().url(url).get()

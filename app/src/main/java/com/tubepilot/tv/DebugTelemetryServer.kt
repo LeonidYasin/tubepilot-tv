@@ -31,6 +31,7 @@ class DebugTelemetryServer(
         fun performAction(req: JSONObject): JSONObject
         fun importCookies(url: String, cookies: List<String>): JSONObject
         fun captureScreenshotPng(): ByteArray?
+        fun handleMcp(rawBody: String): TubePilotMcpProtocol.HttpResponseData
     }
 
     override fun serve(session: IHTTPSession): Response {
@@ -101,8 +102,16 @@ class DebugTelemetryServer(
                 uri == "/" && method == "GET" -> newFixedLengthResponse(
                     Response.Status.OK,
                     "text/plain; charset=utf-8",
-                    "TubePilot TV Telemetry :$listeningPort\nEndpoints: /api/v1/health, /api/v1/status, /api/v1/tabs, /api/v1/logs, /api/v1/screenshot, /api/v1/snapshot?tabId=..., /api/v1/ui_audit, POST /api/v1/eval, POST /api/v1/key, POST /api/v1/action, POST /api/v1/update/apk"
+                    "TubePilot TV Telemetry :$listeningPort\nEndpoints: POST /mcp, /api/v1/health, /api/v1/status, /api/v1/tabs, /api/v1/logs, /api/v1/screenshot, /api/v1/snapshot?tabId=..., /api/v1/ui_audit, POST /api/v1/eval, POST /api/v1/key, POST /api/v1/action, POST /api/v1/update/apk"
                 )
+                uri == "/mcp" && method == "POST" -> {
+                    val mcpResp = backend.handleMcp(body)
+                    newFixedLengthResponse(
+                        Response.Status.lookup(mcpResp.status) ?: Response.Status.OK,
+                        mcpResp.contentType,
+                        mcpResp.body
+                    )
+                }
                 uri == "/api/v1/status" && method == "GET" -> jsonOk(backend.getStatusJson())
                 uri == "/api/v1/tabs" && method == "GET" -> jsonOk(backend.getTabsJson())
                 uri == "/api/v1/logs" && method == "GET" -> {

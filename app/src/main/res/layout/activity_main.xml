@@ -1614,15 +1614,30 @@
                         android:textSize="13sp" />
 
                     <androidx.appcompat.widget.AppCompatButton
-                        android:id="@+id/btnTabsNewTab"
+                        android:id="@+id/btnTabsYandex"
                         android:layout_width="0dp"
                         android:layout_height="40dp"
-                        android:layout_weight="1.2"
+                        android:layout_marginEnd="6dp"
+                        android:layout_weight="1.15"
                         android:background="@drawable/tv_button_bg"
                         android:focusable="true"
                         android:minHeight="0dp"
                         android:padding="6dp"
-                        android:text="+ Новая (URL)"
+                        android:text="🌐 Яндекс"
+                        android:textAllCaps="false"
+                        android:textColor="@color/tv_text_primary"
+                        android:textSize="13sp" />
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/btnTabsNewTab"
+                        android:layout_width="0dp"
+                        android:layout_height="40dp"
+                        android:layout_weight="1.1"
+                        android:background="@drawable/tv_button_bg"
+                        android:focusable="true"
+                        android:minHeight="0dp"
+                        android:padding="6dp"
+                        android:text="+ Новая"
                         android:textAllCaps="false"
                         android:textColor="@color/tv_focus"
                         android:textSize="13sp" />

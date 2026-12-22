@@ -1,0 +1,338 @@
+package com.tubepilot.tv
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Pure JVM Streamable HTTP MCP (JSON-RPC 2.0) protocol handler for TubePilot TV (:8778/mcp).
+ * Enables Antigravity, OpenCode, and MCP-compatible agents to browse Google/Yandex/marketplaces/YouTube,
+ * inspect/extract DOM elements, click/type/scroll across tabs, and manage TunXBox direct VPN bypass rules.
+ */
+object TubePilotMcpProtocol {
+    const val MCP_PROTOCOL_VERSION = "2024-11-05"
+    const val IMAGE_PAYLOAD_KEY = "_mcp_image_base64"
+
+    data class HttpResponseData(
+        val status: Int,
+        val contentType: String,
+        val body: String
+    )
+
+    interface Backend {
+        fun statusJson(): JSONObject
+        fun tabsJson(): JSONObject
+        fun recentLogs(lines: Int): JSONArray
+        fun openTabTool(args: JSONObject): JSONObject
+        fun switchTabTool(args: JSONObject): JSONObject
+        fun closeTabTool(args: JSONObject): JSONObject
+        fun navigateTool(args: JSONObject): JSONObject
+        fun extractPageTool(args: JSONObject): JSONObject
+        fun clickTool(args: JSONObject): JSONObject
+        fun typeTool(args: JSONObject): JSONObject
+        fun scrollTool(args: JSONObject): JSONObject
+        fun backTool(args: JSONObject): JSONObject
+        fun reloadTool(args: JSONObject): JSONObject
+        fun evalJsTool(args: JSONObject): JSONObject
+        fun screenshotTool(): JSONObject
+        fun sendKeyTool(args: JSONObject): JSONObject
+        fun youtubeInfoTool(args: JSONObject): JSONObject
+        fun bypassVpnTool(args: JSONObject): JSONObject
+    }
+
+    fun handleMcp(rawBody: String, backend: Backend): HttpResponseData {
+        val req = runCatching { JSONObject(rawBody) }.getOrNull()
+            ?: return jsonOk(mcpError(JSONObject.NULL, -32700, "Parse error"))
+        val id = if (req.has("id")) req.get("id") else null
+        val method = req.optString("method", "")
+        if (method.isBlank()) {
+            return jsonOk(mcpError(id ?: JSONObject.NULL, -32600, "Invalid Request"))
+        }
+        val params = req.optJSONObject("params") ?: JSONObject()
+        if (id == null && method.startsWith("notifications/")) {
+            return HttpResponseData(202, "application/json; charset=utf-8", "")
+        }
+        val responseId = id ?: JSONObject.NULL
+        val result: JSONObject = when (method) {
+            "initialize" -> JSONObject()
+                .put("protocolVersion", MCP_PROTOCOL_VERSION)
+                .put("serverInfo", JSONObject().put("name", "tubepilot-tv").put("version", "1.0.0"))
+                .put(
+                    "capabilities",
+                    JSONObject()
+                        .put("tools", JSONObject().put("listChanged", false))
+                        .put("resources", JSONObject().put("subscribe", false).put("listChanged", false))
+                )
+            "ping" -> JSONObject()
+            "tools/list" -> JSONObject().put("tools", toolDefinitions())
+            "resources/list" -> JSONObject().put("resources", resourceDefinitions())
+            "resources/read" -> {
+                val rUri = params.optString("uri", "")
+                val content = when (rUri) {
+                    "tubepilot://status" -> backend.statusJson().toString(2)
+                    "tubepilot://tabs" -> backend.tabsJson().toString(2)
+                    "tubepilot://logs" -> JSONObject().put("logs", backend.recentLogs(120)).toString(2)
+                    else -> return jsonOk(mcpError(responseId, -32602, "Unknown resource: $rUri"))
+                }
+                JSONObject().put(
+                    "contents",
+                    JSONArray().put(
+                        JSONObject()
+                            .put("uri", rUri)
+                            .put("mimeType", "application/json")
+                            .put("text", content)
+                    )
+                )
+            }
+            "tools/call" -> return jsonOk(handleToolCall(responseId, params, backend))
+            else -> return jsonOk(mcpError(responseId, -32601, "Method not found: $method"))
+        }
+        return jsonOk(JSONObject().put("jsonrpc", "2.0").put("id", responseId).put("result", result))
+    }
+
+    private fun handleToolCall(id: Any, params: JSONObject, backend: Backend): JSONObject {
+        val name = params.optString("name", "")
+        val args = params.optJSONObject("arguments") ?: JSONObject()
+        val payload = try {
+            when (name) {
+                "tubepilot_status" -> backend.statusJson()
+                "tubepilot_list_tabs" -> backend.tabsJson()
+                "tubepilot_open_tab" -> backend.openTabTool(args)
+                "tubepilot_switch_tab" -> backend.switchTabTool(args)
+                "tubepilot_close_tab" -> backend.closeTabTool(args)
+                "tubepilot_navigate" -> backend.navigateTool(args)
+                "tubepilot_extract_page" -> backend.extractPageTool(args)
+                "tubepilot_click" -> backend.clickTool(args)
+                "tubepilot_type" -> backend.typeTool(args)
+                "tubepilot_scroll" -> backend.scrollTool(args)
+                "tubepilot_back" -> backend.backTool(args)
+                "tubepilot_reload" -> backend.reloadTool(args)
+                "tubepilot_eval_js" -> backend.evalJsTool(args)
+                "tubepilot_screenshot" -> backend.screenshotTool()
+                "tubepilot_send_key" -> backend.sendKeyTool(args)
+                "tubepilot_youtube_info" -> backend.youtubeInfoTool(args)
+                "tubepilot_bypass_vpn" -> backend.bypassVpnTool(args)
+                else -> return mcpError(id, -32602, "Unknown tool: $name")
+            }
+        } catch (t: Throwable) {
+            return mcpToolResult(
+                id,
+                JSONObject().put("ok", false).put("error", t.message ?: t.javaClass.simpleName),
+                isError = true
+            )
+        }
+        val errored = payload.has("error") && !payload.optBoolean("ok", true)
+        return mcpToolResult(id, payload, isError = errored)
+    }
+
+    private fun mcpToolResult(id: Any, payload: JSONObject, isError: Boolean): JSONObject {
+        val content = JSONArray()
+        val copy = JSONObject(payload.toString())
+        val imageBase64 = copy.optString(IMAGE_PAYLOAD_KEY, "")
+        if (imageBase64.isNotBlank()) {
+            copy.remove(IMAGE_PAYLOAD_KEY)
+            content.put(
+                JSONObject()
+                    .put("type", "image")
+                    .put("data", imageBase64)
+                    .put("mimeType", copy.optString("mimeType", "image/png"))
+            )
+        }
+        content.put(JSONObject().put("type", "text").put("text", copy.toString(2)))
+        return JSONObject()
+            .put("jsonrpc", "2.0")
+            .put("id", id)
+            .put("result", JSONObject().put("content", content).put("isError", isError))
+    }
+
+    private fun mcpError(id: Any, code: Int, msg: String): JSONObject =
+        JSONObject()
+            .put("jsonrpc", "2.0")
+            .put("id", id)
+            .put("error", JSONObject().put("code", code).put("message", msg))
+
+    private fun tool(name: String, description: String, inputSchema: JSONObject): JSONObject =
+        JSONObject()
+            .put("name", name)
+            .put("description", description)
+            .put("inputSchema", inputSchema)
+
+    private fun schema(props: JSONObject = JSONObject(), required: List<String> = emptyList()): JSONObject =
+        JSONObject()
+            .put("type", "object")
+            .put("properties", props)
+            .apply {
+                if (required.isNotEmpty()) put("required", JSONArray(required))
+            }
+
+    private fun tabIdProp() = JSONObject()
+        .put("type", "string")
+        .put("description", "Target tab id ('youtube', 'tab_1', or provider id). Omit for active visible tab.")
+
+    private fun engineEnum() = JSONArray(
+        listOf("direct_url", "google", "yandex", "duckduckgo", "bing", "youtube", "ozon", "wildberries", "avito", "hh")
+    )
+
+    fun toolDefinitions(): JSONArray = JSONArray().apply {
+        put(tool("tubepilot_status", "Get live app status, active tab URL/title, TunXBox bypass config, and memory metrics.", schema()))
+        put(tool("tubepilot_list_tabs", "List all open tabs ('youtube', custom browser 'tab_N' with directBypass flag, and loaded webai tabs).", schema()))
+        put(
+            tool(
+                "tubepilot_open_tab",
+                "Open a URL or search query on Google, Yandex, DuckDuckGo, Bing, YouTube, Ozon, Wildberries, Avito, or hh.ru in a browser tab (optionally bypassing VPN directly for Russian/custom sites).",
+                schema(
+                    JSONObject()
+                        .put("url_or_query", JSONObject().put("type", "string").put("description", "Target URL or search query text"))
+                        .put("engine", JSONObject().put("type", "string").put("enum", engineEnum()))
+                        .put("direct_bypass", JSONObject().put("type", "boolean").put("description", "Route host directly bypassing VPN via TunXBox (.ru sites default auto if RU detection enabled)"))
+                        .put("wait_sec", JSONObject().put("type", "number").put("description", "Seconds to wait for page finish (default 5)")),
+                    listOf("url_or_query")
+                )
+            )
+        )
+        put(
+            tool(
+                "tubepilot_switch_tab",
+                "Switch foreground view to an existing tab ('youtube', 'tab_1', or webai provider id).",
+                schema(
+                    JSONObject().put("tab_id", tabIdProp()),
+                    listOf("tab_id")
+                )
+            )
+        )
+        put(
+            tool(
+                "tubepilot_close_tab",
+                "Close an open custom browser tab ('tab_N').",
+                schema(
+                    JSONObject().put("tab_id", tabIdProp()),
+                    listOf("tab_id")
+                )
+            )
+        )
+        put(
+            tool(
+                "tubepilot_navigate",
+                "Navigate the active tab or a specified tab_id to a URL or search query.",
+                schema(
+                    JSONObject()
+                        .put("url_or_query", JSONObject().put("type", "string"))
+                        .put("engine", JSONObject().put("type", "string").put("enum", engineEnum()))
+                        .put("tab_id", tabIdProp())
+                        .put("direct_bypass", JSONObject().put("type", "boolean"))
+                        .put("wait_sec", JSONObject().put("type", "number")),
+                    listOf("url_or_query")
+                )
+            )
+        )
+        put(
+            tool(
+                "tubepilot_extract_page",
+                "Extract readable page text and indexed interactive elements [1..N] (buttons, inputs, links, tabs) from active or specified tab_id.",
+                schema(
+                    JSONObject()
+                        .put("tab_id", tabIdProp())
+                        .put("max_chars", JSONObject().put("type", "integer").put("description", "Max body text characters (default 14000)"))
+                        .put("max_elements", JSONObject().put("type", "integer").put("description", "Max interactive elements to index (default 60)"))
+                )
+            )
+        )
+        put(
+            tool(
+                "tubepilot_click",
+                "Click an interactive element on active or specified tab_id by element index (el from tubepilot_extract_page), CSS selector, or visible text substring.",
+                schema(
+                    JSONObject()
+                        .put("tab_id", tabIdProp())
+                        .put("el", JSONObject().put("type", "integer").put("description", "1-based index [N] from tubepilot_extract_page"))
+                        .put("selector", JSONObject().put("type", "string").put("description", "CSS selector fallback"))
+                        .put("text", JSONObject().put("type", "string").put("description", "Visible text or aria-label substring fallback"))
+                )
+            )
+        )
+        put(
+            tool(
+                "tubepilot_type",
+                "Type text into an input/textarea on active or specified tab_id (triggers React/Vue input events) and optionally press Enter/submit.",
+                schema(
+                    JSONObject()
+                        .put("text", JSONObject().put("type", "string"))
+                        .put("tab_id", tabIdProp())
+                        .put("el", JSONObject().put("type", "integer"))
+                        .put("selector", JSONObject().put("type", "string"))
+                        .put("submit", JSONObject().put("type", "boolean").put("description", "Press Enter / submit form after typing (default false)")),
+                    listOf("text")
+                )
+            )
+        )
+        put(
+            tool(
+                "tubepilot_scroll",
+                "Scroll a page or scrollable container on active or specified tab_id.",
+                schema(
+                    JSONObject()
+                        .put("tab_id", tabIdProp())
+                        .put("dir", JSONObject().put("type", "string").put("enum", JSONArray(listOf("down", "up", "top", "bottom"))))
+                        .put("pixels", JSONObject().put("type", "integer"))
+                        .put("selector", JSONObject().put("type", "string"))
+                )
+            )
+        )
+        put(tool("tubepilot_back", "Navigate back in history on active or specified tab_id.", schema(JSONObject().put("tab_id", tabIdProp()))))
+        put(tool("tubepilot_reload", "Reload active or specified tab_id.", schema(JSONObject().put("tab_id", tabIdProp()))))
+        put(
+            tool(
+                "tubepilot_eval_js",
+                "Execute JavaScript expression or IIFE inside active or specified tab_id and return its result.",
+                schema(
+                    JSONObject()
+                        .put("js", JSONObject().put("type", "string"))
+                        .put("tab_id", tabIdProp()),
+                    listOf("js")
+                )
+            )
+        )
+        put(tool("tubepilot_screenshot", "Capture current UI screenshot as PNG image.", schema()))
+        put(
+            tool(
+                "tubepilot_send_key",
+                "Send Android TV remote key event (UP, DOWN, LEFT, RIGHT, CENTER/OK, BACK, MENU, ENTER).",
+                schema(
+                    JSONObject().put("key", JSONObject().put("type", "string")),
+                    listOf("key")
+                )
+            )
+        )
+        put(
+            tool(
+                "tubepilot_youtube_info",
+                "Extract transcript or video description + viewer comments from the currently open YouTube video.",
+                schema(
+                    JSONObject()
+                        .put("kind", JSONObject().put("type", "string").put("enum", JSONArray(listOf("transcript", "description_comments"))))
+                        .put("include_timestamps", JSONObject().put("type", "boolean")),
+                    listOf("kind")
+                )
+            )
+        )
+        put(
+            tool(
+                "tubepilot_bypass_vpn",
+                "List, add, remove, or clear domains routed directly bypassing VPN via TunXBox (:8766), or enable TunXBox RU Protection (.ru/.rf).",
+                schema(
+                    JSONObject()
+                        .put("action", JSONObject().put("type", "string").put("enum", JSONArray(listOf("status", "list", "add", "remove", "set", "clear", "enable_ru"))))
+                        .put("domains", JSONObject().put("type", "array").put("items", JSONObject().put("type", "string")))
+                        .put("reload", JSONObject().put("type", "boolean")),
+                    listOf("action")
+                )
+            )
+        )
+    }
+
+    private fun resourceDefinitions(): JSONArray = JSONArray()
+        .put(JSONObject().put("uri", "tubepilot://status").put("name", "TubePilot TV Status").put("mimeType", "application/json"))
+        .put(JSONObject().put("uri", "tubepilot://tabs").put("name", "Open Browser Tabs").put("mimeType", "application/json"))
+        .put(JSONObject().put("uri", "tubepilot://logs").put("name", "Recent Telemetry Logs").put("mimeType", "application/json"))
+
+    private fun jsonOk(obj: JSONObject) = HttpResponseData(200, "application/json; charset=utf-8", obj.toString())
+}

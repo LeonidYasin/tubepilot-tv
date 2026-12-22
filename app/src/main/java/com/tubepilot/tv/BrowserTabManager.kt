@@ -30,7 +30,8 @@ class BrowserTabManager(
         val id: String,
         val webView: WebView,
         var title: String,
-        var url: String
+        var url: String,
+        var directBypass: Boolean = false
     )
 
     companion object {
@@ -38,6 +39,7 @@ class BrowserTabManager(
     }
 
     private val tabs = LinkedHashMap<String, CustomTab>(6, 0.75f, true)
+    private val loadWaiters = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<Boolean>>()
     private val idSeq = AtomicInteger(1)
 
     var visibleTabId: String? = null
@@ -54,7 +56,7 @@ class BrowserTabManager(
     fun currentVisibleWebView(): WebView? = currentVisibleTab()?.webView
 
     @SuppressLint("SetJavaScriptEnabled")
-    fun openNewTab(url: String, userAgent: String, isMobile: Boolean): CustomTab {
+    fun openNewTab(url: String, userAgent: String, isMobile: Boolean, directBypass: Boolean = false): CustomTab {
         while (tabs.size >= MAX_CUSTOM_TABS) {
             val oldestId = tabs.keys.firstOrNull { it != visibleTabId } ?: tabs.keys.firstOrNull() ?: break
             tabs.remove(oldestId)?.let { destroyTab(it) }
@@ -75,7 +77,8 @@ class BrowserTabManager(
             id = tabId,
             webView = wv,
             title = url.removePrefix("https://").removePrefix("http://").substringBefore("/").ifBlank { "Новая вкладка" },
-            url = url
+            url = url,
+            directBypass = directBypass
         )
 
         wv.webViewClient = object : WebViewClient() {
@@ -124,6 +127,7 @@ class BrowserTabManager(
                 val t = view?.title?.trim().orEmpty()
                 if (t.isNotBlank()) tab.title = t
                 view?.evaluateJavascript(navAssetJsProvider(), null)
+                loadWaiters.remove(tabId)?.complete(true)
                 TelemetryLogBuffer.record("TAB", "Finish ($tabId): ${tab.title}")
                 onTabsChanged()
             }
@@ -176,6 +180,19 @@ class BrowserTabManager(
             entry.webView.visibility = View.INVISIBLE
             entry.webView.isFocusable = false
         }
+    }
+
+    fun setTabDirectBypass(tabId: String, enabled: Boolean): Boolean {
+        val tab = tabs[tabId] ?: return false
+        tab.directBypass = enabled
+        onTabsChanged()
+        return true
+    }
+
+    fun prepareLoadWaiter(tabId: String): kotlinx.coroutines.CompletableDeferred<Boolean> {
+        val deferred = kotlinx.coroutines.CompletableDeferred<Boolean>()
+        loadWaiters.put(tabId, deferred)?.cancel()
+        return deferred
     }
 
     fun closeTab(tabId: String): Boolean {
