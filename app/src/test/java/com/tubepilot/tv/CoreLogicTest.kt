@@ -462,4 +462,24 @@ class CoreLogicTest {
         )
         assertEquals(listOf("tab_2", "youtube", "tab_1"), order)
     }
+
+    @Test
+    fun subtitleCueMatcherMergesFragmentsAndFindsActiveCue() {
+        val raw = listOf(
+            SubtitleCueMatcher.CueSegment(1000L, 1800L, "Привет"),
+            SubtitleCueMatcher.CueSegment(1850L, 2600L, "всем зрителям."),
+            SubtitleCueMatcher.CueSegment(3000L, 5000L, "[Музыка]"),
+            SubtitleCueMatcher.CueSegment(6000L, 8500L, "Вторая фраза.")
+        )
+        val merged = SubtitleCueMatcher.mergeSegments(raw)
+        assertEquals(2, merged.size)
+        assertEquals("Привет всем зрителям.", merged[0].text)
+        assertEquals(1000L, merged[0].startMs)
+        assertEquals(2600L, merged[0].endMs)
+        assertEquals("Вторая фраза.", merged[1].text)
+
+        assertEquals(0, SubtitleCueMatcher.findActiveCueIndex(merged, 1200L))
+        assertEquals(1, SubtitleCueMatcher.findActiveCueIndex(merged, 6100L))
+        assertEquals(-1, SubtitleCueMatcher.findActiveCueIndex(merged, 15000L))
+    }
 }

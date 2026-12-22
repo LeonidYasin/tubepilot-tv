@@ -74,7 +74,15 @@
       if (u.pathname.startsWith("/shorts/")) {
         return u.pathname.split("/")[2] || "";
       }
-      return u.searchParams.get("v") || "";
+      const directV = u.searchParams.get("v");
+      if (directV) return directV;
+      if (u.hash && u.hash.includes("v=")) {
+        const hashQuery = u.hash.includes("?") ? u.hash.slice(u.hash.indexOf("?") + 1) : u.hash.replace(/^#\/?/, "");
+        const hp = new URLSearchParams(hashQuery);
+        const hv = hp.get("v");
+        if (hv) return hv;
+      }
+      return "";
     } catch (_) {
       return "";
     }
@@ -746,6 +754,140 @@
             );
           }
         });
+    },
+    runYouTubeRussianTimedCues(requestId) {
+      extractRussianTimedCues()
+        .then((res) => {
+          if (window.TubePilotNative) {
+            window.TubePilotNative.onTranscriptResult(requestId, JSON.stringify(res));
+          }
+        })
+        .catch((err) => {
+          if (window.TubePilotNative) {
+            window.TubePilotNative.onTranscriptResult(
+              requestId,
+              JSON.stringify({ ok: false, error: String(err && err.message ? err.message : err) })
+            );
+          }
+        });
     }
   };
+
+  function parseTimedTextCues(rawText) {
+    const raw = (rawText || "").trim();
+    if (!raw) return [];
+    const cues = [];
+    if (raw.startsWith("{")) {
+      try {
+        const parsed = JSON.parse(raw);
+        for (const ev of parsed?.events || []) {
+          if (!Array.isArray(ev.segs)) continue;
+          const txt = ev.segs.map((s) => s.utf8 || "").join("").replace(/\s+/g, " ").trim();
+          if (!txt) continue;
+          const startMs = Math.max(0, Number(ev.tStartMs) || 0);
+          const durMs = Math.max(1200, Number(ev.dDurationMs) || 2600);
+          cues.push({ startMs, endMs: startMs + durMs, text: txt });
+        }
+        if (cues.length > 0) return cues;
+      } catch (_) {}
+    }
+    if (raw.startsWith("<")) {
+      try {
+        const doc = new DOMParser().parseFromString(raw, "text/xml");
+        const nodes = Array.from(doc.querySelectorAll("text, p"));
+        for (const n of nodes) {
+          const txt = (n.textContent || "").replace(/\s+/g, " ").trim();
+          if (!txt) continue;
+          const startAttr = n.getAttribute("start");
+          const durAttr = n.getAttribute("dur");
+          const tAttr = n.getAttribute("t");
+          const dAttr = n.getAttribute("d");
+          const startMs = startAttr != null ? Math.round(Number(startAttr) * 1000) : Math.round(Number(tAttr) || 0);
+          const durMs = durAttr != null ? Math.round(Number(durAttr) * 1000) : Math.round(Number(dAttr) || 2600);
+          if (!Number.isNaN(startMs)) {
+            cues.push({ startMs: Math.max(0, startMs), endMs: Math.max(0, startMs) + Math.max(1200, durMs || 2600), text: txt });
+          }
+        }
+        if (cues.length > 0) return cues;
+      } catch (_) {}
+    }
+    return cues;
+  }
+
+  function withRuTlangUrl(rawUrl, forceRuTranslate) {
+    try {
+      const u = new URL(rawUrl, window.location.origin);
+      u.searchParams.set("fmt", "json3");
+      if (forceRuTranslate) u.searchParams.set("tlang", "ru");
+      return u.toString();
+    } catch (_) {
+      return rawUrl;
+    }
+  }
+
+  async function extractRussianTimedCues() {
+    const videoId = resolveCurrentVideoId();
+    const mp = getActivePlayer();
+    let pr = null;
+    try {
+      pr = (mp && typeof mp.getPlayerResponse === "function" ? mp.getPlayerResponse() : null) || window.ytInitialPlayerResponse || null;
+    } catch (_) {}
+
+    const tracks = pr?.captions?.playerCaptionsTracklistRenderer?.captionTracks || [];
+    let bestTrack = null;
+    let isNativeRu = false;
+    if (Array.isArray(tracks) && tracks.length > 0) {
+      bestTrack = tracks.find((t) => String(t.languageCode || "").toLowerCase().startsWith("ru") && t.kind !== "asr")
+        || tracks.find((t) => String(t.languageCode || "").toLowerCase().startsWith("ru"))
+        || null;
+      if (bestTrack) {
+        isNativeRu = true;
+      } else {
+        bestTrack = tracks.find((t) => String(t.languageCode || "").toLowerCase().startsWith("en")) || tracks[0];
+      }
+    }
+
+    if (bestTrack && bestTrack.baseUrl) {
+      try {
+        const targetUrl = withRuTlangUrl(bestTrack.baseUrl, !isNativeRu);
+        const resp = await fetch(targetUrl, { credentials: "same-origin" });
+        if (resp && resp.ok) {
+          const body = await resp.text();
+          const cues = parseTimedTextCues(body);
+          if (cues.length > 0) {
+            return {
+              ok: true,
+              videoId,
+              language: isNativeRu ? (bestTrack.languageCode || "ru") : `${bestTrack.languageCode || "auto"}->ru`,
+              translatedToRu: !isNativeRu,
+              cues
+            };
+          }
+        }
+      } catch (_) {}
+    }
+
+    const cached = (videoId && cache[videoId]) || cache.__latest || null;
+    if (cached && cached.url && cached.lang && !String(cached.lang).toLowerCase().startsWith("ru")) {
+      try {
+        const ruUrl = withRuTlangUrl(cached.url, true);
+        const resp = await fetch(ruUrl, { credentials: "same-origin" });
+        if (resp && resp.ok) {
+          const body = await resp.text();
+          const cues = parseTimedTextCues(body);
+          if (cues.length > 0) {
+            return { ok: true, videoId, language: `${cached.lang}->ru`, translatedToRu: true, cues };
+          }
+        }
+      } catch (_) {}
+    }
+    if (cached && cached.body) {
+      const cues = parseTimedTextCues(cached.body);
+      if (cues.length > 0) {
+        return { ok: true, videoId, language: cached.lang || "ru", translatedToRu: false, cues };
+      }
+    }
+
+    return { ok: false, videoId, cues: [], error: "Субтитры для озвучки не найдены" };
+  }
 })();

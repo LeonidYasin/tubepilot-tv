@@ -286,6 +286,10 @@ class NativeVideoPlayerController(
         refreshUiTick()
     }
 
+    fun setVolume(volume: Float) {
+        player?.volume = volume.coerceIn(0f, 1f)
+    }
+
     fun switchVariant(variant: YouTubeStreamResolver.VideoVariant) {
         val streams = currentStreams ?: return
         val pos = player?.currentPosition?.coerceAtLeast(0L) ?: 0L

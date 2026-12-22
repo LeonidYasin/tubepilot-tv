@@ -139,7 +139,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var btnSelectAiProvider: Button
     private lateinit var tbSummarize: Button
     private lateinit var tbComments: Button
+    private lateinit var tbTtsDub: Button
     private lateinit var tbAiTab: Button
+    private lateinit var btnToggleLiveSubTts: Button
 
     private lateinit var readerOverlay: FrameLayout
     private lateinit var readerCard: LinearLayout
@@ -239,6 +241,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private var splitPaneCount: Int = 1
     private var activePaneId: String = "youtube"
     private val splitPaneOrder = mutableListOf<String>()
+
+    private var liveSubTtsJob: kotlinx.coroutines.Job? = null
+    private var liveSubCuesVideoId: String = ""
+    private var liveSubCues: List<SubtitleCueMatcher.CueSegment> = emptyList()
+    private var liveSubLastIdx: Int = -1
+    private var liveSubLastDomText: String = ""
+    private var liveSubDuckedVideo: Boolean = false
+    private var liveSubLoadingVideoId: String = ""
 
     private lateinit var jsOverrides: JsOverrideManager
     private fun navJs(): String = jsOverrides.loadModule("tv_nav.js")
@@ -514,7 +524,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         splitBorderOverlay = findViewById(R.id.splitBorderOverlay)
         webWorkspace.addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
             if ((r - l) != (oldR - oldL) || (b - t) != (oldT - oldB)) {
-                applyWorkspaceLayout()
+                webWorkspace.post { applyWorkspaceLayout() }
             }
         }
         attachPaneTouchHook(youtubeWebView, "youtube")
@@ -583,7 +593,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         btnSelectAiProvider = findViewById(R.id.btnSelectAiProvider)
         tbSummarize = findViewById(R.id.tbSummarize)
         tbComments = findViewById(R.id.tbComments)
+        tbTtsDub = findViewById(R.id.tbTtsDub)
         tbAiTab = findViewById(R.id.tbAiTab)
+        btnToggleLiveSubTts = findViewById(R.id.btnToggleLiveSubTts)
+        tbTtsDub.setOnClickListener { toggleLiveSubtitleTts() }
+        btnToggleLiveSubTts.setOnClickListener { toggleLiveSubtitleTts() }
 
         readerOverlay = findViewById(R.id.readerOverlay)
         readerCard = findViewById(R.id.readerCard)
@@ -1119,6 +1133,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         applyToolbarUi()
+        syncLiveSubtitleTtsState()
     }
 
     private fun shortLabelForTabId(tabId: String): String {
@@ -1153,18 +1168,24 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             )
         )
         if (!hasExtra) {
+            tbTabsStrip.tag = null
             tbTabsStrip.removeAllViews()
             tbTabsStrip.visibility = View.GONE
             return
         }
-        tbTabsStrip.visibility = View.VISIBLE
-        tbTabsStrip.removeAllViews()
-        val dp = resources.displayMetrics.density
         val allIds = buildList {
             add("youtube")
             customList.forEach { add(it.id) }
             aiIds.forEach { add(it) }
         }
+        val stripSig = "$activePaneId|${panes.joinToString(",")}|${allIds.joinToString(",")}"
+        tbTabsStrip.visibility = View.VISIBLE
+        if (tbTabsStrip.tag == stripSig && tbTabsStrip.childCount == allIds.size + 1) {
+            return
+        }
+        tbTabsStrip.tag = stripSig
+        tbTabsStrip.removeAllViews()
+        val dp = resources.displayMetrics.density
         allIds.forEach { id ->
             val isActive = (id == activePaneId)
             val inSplit = panes.contains(id) && panes.size > 1
@@ -1223,8 +1244,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             setOnClickListener { showOpenUrlDialog(defaultNewTab = true) }
         }
         tbTabsStrip.addView(btnQuickNew)
-        tbTabsStrip.requestLayout()
-        topToolbar.requestLayout()
+        tbTabsStrip.post {
+            tbTabsStrip.requestLayout()
+            topToolbar.requestLayout()
+        }
     }
 
     private fun isMainYouTubeVisible(): Boolean {
@@ -1792,6 +1815,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 view?.evaluateJavascript(extractorJs(), null)
                 schedulePrefetchIfVideo(current)
                 maybeAutoLaunchNativePlayer(current)
+                syncLiveSubtitleTtsState()
                 if (current.contains("accounts.google.com") || current.contains("/signin")) {
                     checkGoogleLoginBlock(view, current)
                     if (current.contains("/signin/rejected")) {
@@ -1815,6 +1839,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 injectTvPerfIfNeeded(view, current)
                 schedulePrefetchIfVideo(current)
                 maybeAutoLaunchNativePlayer(current)
+                syncLiveSubtitleTtsState()
                 if (current.contains("accounts.google.com") || current.contains("/signin")) {
                     checkGoogleLoginBlock(view, current)
                     if (current.contains("/signin/rejected")) {
@@ -1936,7 +1961,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                   if (!host) return;
                   var st = document.createElement('style');
                   st.id = '__tp_tv_perf_css';
-                  st.textContent = '#cinematics, #cinematics-container, ytd-watch-flexy #cinematics canvas, ytd-moving-thumbnail-renderer, ytd-video-preview, #preview, :fullscreen #secondary, :fullscreen #below, :fullscreen #masthead-container, :fullscreen ytd-miniplayer, ytd-watch-flexy[fullscreen] #secondary, ytd-watch-flexy[fullscreen] #below, ytd-watch-flexy[fullscreen] #masthead-container, ytd-watch-flexy[fullscreen] ytd-miniplayer, ytd-watch-flexy #chat-container { display: none !important; } #masthead-container, ytd-masthead, #chips-wrapper, .ytp-popup { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; } ytd-rich-item-renderer, ytd-compact-video-renderer { contain: layout style; } ytd-rich-item-renderer *, ytd-compact-video-renderer *, #masthead-container * { transition: none !important; animation-duration: 0.001ms !important; } *:focus, *:focus-visible { outline: none !important; }';
+                  st.textContent = '#cinematics, #cinematics-container, ytd-watch-flexy #cinematics canvas, ytd-moving-thumbnail-renderer, ytd-video-preview, #preview, :fullscreen #secondary, :fullscreen #below, :fullscreen #masthead-container, :fullscreen ytd-miniplayer, ytd-watch-flexy[fullscreen] #secondary, ytd-watch-flexy[fullscreen] #below, ytd-watch-flexy[fullscreen] #masthead-container, ytd-watch-flexy[fullscreen] ytd-miniplayer, ytd-watch-flexy #chat-container { display: none !important; } #masthead-container, ytd-masthead, #chips-wrapper, .ytp-popup { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; } ytd-rich-item-renderer, ytd-compact-video-renderer { contain: layout style; } ytd-rich-item-renderer *, ytd-compact-video-renderer *, #masthead-container * { transition: none !important; animation-duration: 0.001ms !important; } *:focus, *:focus-visible { outline: none !important; } ytlr-app .ytp-caption-window-container { position: fixed !important; left: 0 !important; top: 0 !important; right: 0 !important; bottom: 0 !important; width: 100% !important; height: 100% !important; pointer-events: none !important; } ytlr-app .caption-window.ytp-caption-window-bottom { display: flex !important; flex-direction: column !important; justify-content: flex-end !important; height: auto !important; min-height: 46px !important; max-height: 28vh !important; top: auto !important; overflow: hidden !important; transform: none !important; } ytlr-app .caption-window.ytp-caption-window-bottom .captions-text { transform: none !important; display: block !important; } ytlr-app .caption-window.ytp-caption-window-bottom .caption-visual-line:not(:nth-last-child(-n+2)) { display: none !important; }';
                   host.appendChild(st);
                 };
                 ensureStyle();
@@ -1955,6 +1980,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val isTvPage = onMainYouTube && url.contains("youtube.com/tv")
         if (!onMainYouTube) {
             tbComments.visibility = View.GONE
+            tbTtsDub.visibility = View.GONE
             tbNativePlayer.visibility = View.GONE
             tbToggleUa.visibility = View.GONE
             tbExitTvMode.visibility = View.GONE
@@ -1962,7 +1988,16 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             return
         }
         val onWatch = !isTvPage && isYouTubeVideoUrl(url)
+        val hasAnyVideo = isYouTubeVideoUrl(url)
         tbComments.visibility = if (onWatch) View.VISIBLE else View.GONE
+        tbTtsDub.visibility = if (hasAnyVideo) View.VISIBLE else View.GONE
+        tbTtsDub.text = if (prefs.liveSubtitleTtsEnabled) "🗣 RU" else "🗣"
+        tbTtsDub.setTextColor(
+            ContextCompat.getColor(
+                this,
+                if (prefs.liveSubtitleTtsEnabled) R.color.tv_focus else R.color.tv_text_primary
+            )
+        )
         tbNativePlayer.visibility = if (onWatch) View.VISIBLE else View.GONE
         tbExitTvMode.visibility = View.VISIBLE
         if (isTvPage) {
@@ -2236,6 +2271,17 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         btnSelectAiProvider.text = "🤖 ИИ / Открыть вкладку: ${provider.name}"
         val showReturnYt = !isMainYouTubeVisible() || youtubeWebView.url.orEmpty().contains("youtube.com/tv")
         btnReturnYoutube.visibility = if (showReturnYt) View.VISIBLE else View.GONE
+        btnToggleLiveSubTts.text = if (prefs.liveSubtitleTtsEnabled) {
+            "🗣 Автоозвучка субтитров (TTS RU): Вкл"
+        } else {
+            "🗣 Автоозвучка субтитров (TTS RU): Выкл"
+        }
+        btnToggleLiveSubTts.setTextColor(
+            ContextCompat.getColor(
+                this,
+                if (prefs.liveSubtitleTtsEnabled) R.color.tv_focus else R.color.tv_text_primary
+            )
+        )
     }
 
     private fun refreshMenuStatus() {
@@ -2907,6 +2953,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         return runCatching {
             val uri = Uri.parse(rawUrl)
             uri.getQueryParameter("v")?.takeIf { it.isNotBlank() }
+                ?: run {
+                    val frag = uri.fragment.orEmpty()
+                    if (frag.contains("v=")) {
+                        val fq = if (frag.contains("?")) frag.substringAfter("?") else frag.trimStart('/')
+                        Uri.parse("https://dummy/?$fq").getQueryParameter("v")
+                    } else null
+                }?.takeIf { it.isNotBlank() }
                 ?: if (uri.host?.contains("youtu.be") == true) uri.lastPathSegment.orEmpty()
                 else {
                     val segs = uri.pathSegments
@@ -3191,6 +3244,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun isYouTubeVideoUrl(url: String): Boolean {
         return url.contains("youtube.com/watch") ||
+            url.contains("youtube.com/tv#/watch") ||
             url.contains("youtube.com/shorts/") ||
             url.contains("youtu.be/")
     }
@@ -3501,6 +3555,218 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         isSpeaking = false
         btnReaderTts.text = "🔊 Озвуч."
         tts?.stop()
+    }
+
+    private fun restoreVideoVolumeIfDucked() {
+        if (!liveSubDuckedVideo) return
+        liveSubDuckedVideo = false
+        mainHandler.post {
+            if (::nativePlayer.isInitialized && isNativePlayerVisible()) {
+                nativePlayer.setVolume(1.0f)
+            }
+            youtubeWebView.evaluateJavascript(
+                "(function(){var v=document.querySelector('video');if(v)v.volume=1.0;})()",
+                null
+            )
+        }
+    }
+
+    private fun toggleLiveSubtitleTts(forceState: Boolean? = null) {
+        val next = forceState ?: !prefs.liveSubtitleTtsEnabled
+        prefs.liveSubtitleTtsEnabled = next
+        if (!next) {
+            liveSubTtsJob?.cancel()
+            liveSubTtsJob = null
+            liveSubLastIdx = -1
+            liveSubLastDomText = ""
+            tts?.stop()
+            tts?.setSpeechRate(1.0f)
+            restoreVideoVolumeIfDucked()
+            toast("Автоозвучка субтитров выключена")
+        } else {
+            if (!ttsReady) {
+                toast("Системный синтез речи (TTS RU) недоступен на устройстве")
+                prefs.liveSubtitleTtsEnabled = false
+                updateMenuLabels()
+                updateTvModeBarForUrl(youtubeWebView.url.orEmpty())
+                return
+            }
+            tts?.setLanguage(Locale("ru", "RU"))
+            toast("🗣 Автоозвучка субтитров на русском включена")
+            syncLiveSubtitleTtsState()
+        }
+        updateMenuLabels()
+        updateTvModeBarForUrl(youtubeWebView.url.orEmpty())
+        refreshMenuStatus()
+        TelemetryLogBuffer.record("TTS", "Live Russian subtitle dubbing enabled=${prefs.liveSubtitleTtsEnabled}")
+    }
+
+    private fun syncLiveSubtitleTtsState() {
+        if (!prefs.liveSubtitleTtsEnabled) {
+            liveSubTtsJob?.cancel()
+            liveSubTtsJob = null
+            restoreVideoVolumeIfDucked()
+            return
+        }
+        val url = youtubeWebView.url.orEmpty()
+        val vid = extractVideoIdFromUrl(url)
+        val hasVideo = isYouTubeVideoUrl(url) || isNativePlayerVisible()
+        if (!hasVideo || (!isMainYouTubeVisible() && !isNativePlayerVisible())) {
+            liveSubTtsJob?.cancel()
+            liveSubTtsJob = null
+            tts?.stop()
+            restoreVideoVolumeIfDucked()
+            return
+        }
+        if (vid.isNotBlank() && vid != liveSubCuesVideoId && vid != liveSubLoadingVideoId) {
+            liveSubCues = emptyList()
+            liveSubLastIdx = -1
+            liveSubLastDomText = ""
+            loadRussianCuesAsync(vid)
+        }
+        if (liveSubTtsJob?.isActive == true) return
+        liveSubTtsJob = lifecycleScope.launch {
+            while (prefs.liveSubtitleTtsEnabled) {
+                delay(250L)
+                val curUrl = youtubeWebView.url.orEmpty()
+                val curVid = if (isNativePlayerVisible()) nativePlayer.getTelemetrySnapshot().videoId else extractVideoIdFromUrl(curUrl)
+                if (!isYouTubeVideoUrl(curUrl) && !isNativePlayerVisible()) {
+                    tts?.stop()
+                    restoreVideoVolumeIfDucked()
+                    break
+                }
+                if (curVid.isNotBlank() && curVid != liveSubCuesVideoId && curVid != liveSubLoadingVideoId) {
+                    liveSubCues = emptyList()
+                    liveSubLastIdx = -1
+                    liveSubLastDomText = ""
+                    loadRussianCuesAsync(curVid)
+                }
+                if (isNativePlayerVisible()) {
+                    val np = nativePlayer.getTelemetrySnapshot()
+                    if (!np.active || np.state != "READY") {
+                        restoreVideoVolumeIfDucked()
+                        continue
+                    }
+                    if (prefs.liveTtsDuckVideo) {
+                        liveSubDuckedVideo = true
+                        nativePlayer.setVolume(0.20f)
+                    }
+                    val idx = SubtitleCueMatcher.findActiveCueIndex(liveSubCues, np.positionMs)
+                    if (idx >= 0 && idx != liveSubLastIdx) {
+                        liveSubLastIdx = idx
+                        val cue = liveSubCues[idx]
+                        val rate = (1.06f * np.speed).coerceIn(0.95f, 1.85f)
+                        tts?.setSpeechRate(rate)
+                        tts?.speak(cue.text.take(400), TextToSpeech.QUEUE_FLUSH, null, "tp_sub_$idx")
+                    }
+                } else {
+                    val pollDone = CompletableDeferred<JSONObject?>()
+                    val wantDuck = if (prefs.liveTtsDuckVideo) "0.20" else "1.0"
+                    mainHandler.post {
+                        youtubeWebView.evaluateJavascript(
+                            """
+                            (function(){
+                              var v = document.querySelector('video');
+                              if (!v) return JSON.stringify({has:false});
+                              var playing = !v.paused && !v.ended && v.readyState >= 2;
+                              if (playing) { try { v.volume = $wantDuck; } catch(_){} }
+                              else { try { v.volume = 1.0; } catch(_){} }
+                              var lines = Array.from(document.querySelectorAll('.ytp-caption-window-container .caption-visual-line, .ytp-caption-window-container .ytp-caption-segment'));
+                              var domTxt = '';
+                              if (lines.length) {
+                                var tail = lines.slice(-2).map(function(n){return (n.innerText||'').replace(/\s+/g,' ').trim();}).filter(Boolean);
+                                domTxt = tail.join(' ');
+                              }
+                              return JSON.stringify({
+                                has: true,
+                                playing: playing,
+                                posMs: Math.round((v.currentTime || 0) * 1000),
+                                rate: Number(v.playbackRate || 1.0),
+                                dom: domTxt
+                              });
+                            })()
+                            """.trimIndent()
+                        ) { raw ->
+                            val parsed = runCatching {
+                                val u = if (raw != null && raw.startsWith("\"")) JSONObject("{\"v\":$raw}").getString("v") else raw.orEmpty()
+                                JSONObject(u)
+                            }.getOrNull()
+                            pollDone.complete(parsed)
+                        }
+                    }
+                    val state = withTimeoutOrNull(1_500L) { pollDone.await() } ?: continue
+                    if (!state.optBoolean("has", false) || !state.optBoolean("playing", false)) {
+                        if (liveSubDuckedVideo) liveSubDuckedVideo = false
+                        continue
+                    }
+                    liveSubDuckedVideo = prefs.liveTtsDuckVideo
+                    val posMs = state.optLong("posMs", 0L)
+                    val rate = state.optDouble("rate", 1.0).toFloat()
+                    if (liveSubCues.isNotEmpty()) {
+                        val idx = SubtitleCueMatcher.findActiveCueIndex(liveSubCues, posMs)
+                        if (idx >= 0 && idx != liveSubLastIdx) {
+                            liveSubLastIdx = idx
+                            val cue = liveSubCues[idx]
+                            val cueDur = (cue.endMs - cue.startMs).coerceAtLeast(800L)
+                            val boost = if (cue.text.length > 65 && cueDur < 3200L) 1.25f else 1.05f
+                            tts?.setSpeechRate((boost * rate).coerceIn(0.95f, 1.85f))
+                            tts?.speak(cue.text.take(400), TextToSpeech.QUEUE_FLUSH, null, "tp_sub_$idx")
+                        }
+                    } else {
+                        val domClean = SubtitleCueMatcher.cleanCueText(state.optString("dom", ""))
+                        if (domClean.length >= 3 && domClean != liveSubLastDomText) {
+                            liveSubLastDomText = domClean
+                            tts?.setSpeechRate((1.08f * rate).coerceIn(0.95f, 1.85f))
+                            tts?.speak(domClean.take(400), TextToSpeech.QUEUE_FLUSH, null, "tp_sub_dom")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun loadRussianCuesAsync(videoId: String) {
+        liveSubLoadingVideoId = videoId
+        lifecycleScope.launch {
+            val reqId = "tts_cues_${seq.getAndIncrement()}"
+            val deferred = CompletableDeferred<JSONObject>()
+            transcriptCallbacks[reqId] = deferred
+            mainHandler.post {
+                youtubeWebView.evaluateJavascript(extractorJs(), null)
+                youtubeWebView.evaluateJavascript(
+                    "window.__tubePilotExtractor && window.__tubePilotExtractor.runYouTubeRussianTimedCues(${JSONObject.quote(reqId)});",
+                    null
+                )
+            }
+            val res = withTimeoutOrNull(14_000L) { deferred.await() }
+            transcriptCallbacks.remove(reqId)
+            liveSubLoadingVideoId = ""
+            if (res == null || !res.optBoolean("ok", false)) {
+                TelemetryLogBuffer.record("TTS", "No timed cues for $videoId (${res?.optString("error")}); using live DOM caption fallback")
+                liveSubCuesVideoId = videoId
+                liveSubCues = emptyList()
+                return@launch
+            }
+            val rawArr = res.optJSONArray("cues")
+            val rawList = mutableListOf<SubtitleCueMatcher.CueSegment>()
+            if (rawArr != null) {
+                for (i in 0 until rawArr.length()) {
+                    val obj = rawArr.optJSONObject(i) ?: continue
+                    val t = obj.optString("text", "")
+                    if (t.isNotBlank()) {
+                        rawList += SubtitleCueMatcher.CueSegment(
+                            startMs = obj.optLong("startMs", 0L),
+                            endMs = obj.optLong("endMs", 2500L),
+                            text = t
+                        )
+                    }
+                }
+            }
+            liveSubCues = SubtitleCueMatcher.mergeSegments(rawList)
+            liveSubCuesVideoId = videoId
+            liveSubLastIdx = -1
+            TelemetryLogBuffer.record("TTS", "Loaded ${liveSubCues.size} merged RU TTS cues (lang=${res.optString("language")}) for $videoId")
+        }
     }
 
     private fun analyzeYouTubeFullPageAndComments(forceRefresh: Boolean = false) {
@@ -4893,6 +5159,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val cbAutoPrefetch = tvCheckBox("Авто-префетч субтитров и кнопка «✨ Саммари» на видео", prefs.autoPrefetchTranscript)
         val cbAutoSummarize = tvCheckBox("Тихо готовить саммари в фоне сразу при открытии видео", prefs.autoSummarizeOnOpen)
         val cbAutoTts = tvCheckBox("Автоматически озвучивать готовый ответ ИИ (TTS)", prefs.autoReadTts)
+        val cbLiveTtsDuck = tvCheckBox("Приглушать звук видео при автоозвучке субтитров (TTS)", prefs.liveTtsDuckVideo)
         val cbAiPageActions = tvCheckBox("Разрешать ИИ предлагать действия на открытых страницах (по подтверждению)", prefs.aiCanProposePageActions)
         val cbLongPressMenu = tvCheckBox("Открывать меню удержанием кнопки OK (для пультов без ☰)", prefs.longPressMenuEnabled)
         val cbDebugLan = tvCheckBox("Разрешить LAN + UDP ${LanDiscoveryBeacon.DISCOVERY_PORT} (отладка и Wi-Fi OTA)", prefs.debugAllowLan)
@@ -4911,6 +5178,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             prefs.autoPrefetchTranscript = cbAutoPrefetch.isChecked
             prefs.autoSummarizeOnOpen = cbAutoSummarize.isChecked
             prefs.autoReadTts = cbAutoTts.isChecked
+            prefs.liveTtsDuckVideo = cbLiveTtsDuck.isChecked
             prefs.aiCanProposePageActions = cbAiPageActions.isChecked
             prefs.longPressMenuEnabled = cbLongPressMenu.isChecked
             prefs.debugAllowLan = cbDebugLan.isChecked
@@ -5561,6 +5829,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 put("quickBadgeText", if (btnQuickSummaryBadge.visibility == View.VISIBLE) btnQuickSummaryBadge.text.toString() else "")
                 put("timestampsChipsCount", readerTimestampsRow.childCount)
                 put("fullscreen", customView != null || isNativePlayerVisible())
+                put("liveSubtitleTts", prefs.liveSubtitleTtsEnabled)
+                put("liveSubCuesCount", liveSubCues.size)
                 put("displayRefreshRateHz", getDisplayRefreshRateHz().toDouble())
                 val np = nativePlayer.getTelemetrySnapshot()
                 put("nativePlayerEnabled", prefs.nativePlayerEnabled)
@@ -5989,6 +6259,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     "set_native_player" -> {
                         prefs.nativePlayerEnabled = req.optBoolean("enabled", true)
                         updateMenuLabels()
+                    }
+                    "set_live_tts" -> {
+                        toggleLiveSubtitleTts(forceState = req.optBoolean("enabled", !prefs.liveSubtitleTtsEnabled))
                     }
                 }
             }
@@ -6514,6 +6787,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     override fun onPause() {
         super.onPause()
         CookieManager.getInstance().flush()
+        liveSubTtsJob?.cancel()
+        liveSubTtsJob = null
+        if (prefs.liveSubtitleTtsEnabled) {
+            tts?.stop()
+        }
         if (::nativePlayer.isInitialized && isNativePlayerVisible()) {
             nativePlayer.onHostPause()
         }
@@ -6523,10 +6801,12 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     override fun onResume() {
         super.onResume()
         youtubeWebView.onResume()
+        syncLiveSubtitleTtsState()
     }
 
     override fun onDestroy() {
         mainHandler.removeCallbacksAndMessages(null)
+        liveSubTtsJob?.cancel()
         nativeLaunchJob?.cancel()
         if (::nativePlayer.isInitialized) {
             nativePlayer.close(notifyFallback = false)

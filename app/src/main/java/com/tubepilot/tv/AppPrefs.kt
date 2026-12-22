@@ -149,6 +149,14 @@ class AppPrefs(context: Context) {
         get() = prefs.getBoolean("long_press_menu_enabled", false)
         set(value) = prefs.edit().putBoolean("long_press_menu_enabled", value).apply()
 
+    var liveSubtitleTtsEnabled: Boolean
+        get() = prefs.getBoolean("live_subtitle_tts_enabled", false)
+        set(value) = prefs.edit().putBoolean("live_subtitle_tts_enabled", value).apply()
+
+    var liveTtsDuckVideo: Boolean
+        get() = prefs.getBoolean("live_tts_duck_video", true)
+        set(value) = prefs.edit().putBoolean("live_tts_duck_video", value).apply()
+
     var tunXboxBaseUrl: String
         get() = prefs.getString("tunxbox_url", "http://127.0.0.1:8766") ?: "http://127.0.0.1:8766"
         set(value) = prefs.edit().putString("tunxbox_url", value.trim().trimEnd('/')).apply()
