@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  if (window.__tubePilotNav && window.__tubePilotNav.version >= 25) return;
+  if (window.__tubePilotNav && window.__tubePilotNav.version >= 26) return;
 
   if (!document.getElementById("__tp_tv_focus_reset")) {
     try {
@@ -716,9 +716,9 @@
       } else if (dir === "down") {
         const btns = getPlayerControlButtons();
         if (btns.length) {
-          const preferred = (lastPlayerCtrlBtn && btns.indexOf(lastPlayerCtrlBtn) !== -1) ? lastPlayerCtrlBtn : btns[0];
-          lastPlayerCtrlBtn = preferred;
-          return focusPlayerEl(preferred);
+          const playBtn = btns.find((b) => b.classList && b.classList.contains("ytp-play-button")) || btns[0];
+          lastPlayerCtrlBtn = playBtn;
+          return focusPlayerEl(playBtn);
         }
       } else if (dir === "up") {
         return focusPlayerEl(video, "Видео");
@@ -1125,6 +1125,20 @@
 
     const ytpPopup = document.querySelector(".ytp-popup.ytp-settings-menu");
     if (ytpPopup && isVisibleOverlay(ytpPopup)) {
+      const panelBack = ytpPopup.querySelector(".ytp-panel-back-button");
+      if (panelBack && panelBack.getBoundingClientRect().width > 8 && panelBack.getBoundingClientRect().height > 8) {
+        try {
+          panelBack.click();
+          setTimeout(() => {
+            const items = collectCandidates();
+            if (items.length > 0) {
+              currentEl = items[0].el;
+              drawRingFor(currentEl);
+            }
+          }, 160);
+          return JSON.stringify({ dismissed: true, what: "ytp_settings_subpanel_back" });
+        } catch (_) {}
+      }
       const sBtn = document.querySelector(".ytp-settings-button");
       if (sBtn) {
         try {
@@ -1299,7 +1313,7 @@
   }
 
   window.__tubePilotNav = {
-    version: 25,
+    version: 26,
     move,
     activate,
     focusCurrentOrPickDown,
