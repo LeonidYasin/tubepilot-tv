@@ -73,7 +73,7 @@ object SystemDocs {
             appendLine("• ОЗУ: доступно $availMb МБ из $totalMb МБ (lowMem=${if (memInfo.lowMemory) "ДА" else "нет"}, порог ${thresholdMb} МБ)")
             appendLine("• Память TubePilot+WebView (PSS): $pssMb МБ")
             appendLine("• Внутренняя память (диск): свободно $diskFreeMb МБ из $diskTotalMb МБ (кэш приложения/WebView: $cacheMbStr МБ)")
-            appendLine("• Движок рендера: $webViewPkg | Плеер: ${if (prefs.nativePlayerEnabled) "Эксперим. SurfaceView (HLS/превью)" else "WebView H.264 + Fullscreen"} | Режим YouTube: ${prefs.uaProfile.label} | Тема: ${prefs.themeMode.label}")
+            appendLine("• Движок рендера: $webViewPkg | Блокировка рекламы/трекеров: ${AdTrackBlocker.blockedCount} | Плеер: ${if (prefs.nativePlayerEnabled) "Эксперим. SurfaceView (HLS/превью)" else "WebView H.264 + Fullscreen"} | Режим YouTube: ${prefs.uaProfile.label} | Тема: ${prefs.themeMode.label}")
             appendLine("• $webAiPoolSummary")
             val (hasEmail, hasPassword) = CredentialVault(context).statusFlags()
             appendLine("• Хранилище входа (Android Keystore): логин=${if (hasEmail) "есть" else "нет"}, пароль=${if (hasPassword) "есть" else "ПУСТО"}")

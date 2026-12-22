@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  if (window.__tubePilotNav && window.__tubePilotNav.version >= 20) return;
+  if (window.__tubePilotNav && window.__tubePilotNav.version >= 21) return;
 
   if (!document.getElementById("__tp_tv_focus_reset")) {
     try {
@@ -253,7 +253,8 @@
       "ytd-menu-navigation-item-renderer",
       "tp-yt-paper-item",
       "a[href]",
-      "button"
+      "button",
+      "input[type='range']"
     ].join(",") : [
       "a.ytLockupViewModelContentImage",
       "ytd-rich-item-renderer a#video-title-link",
@@ -329,7 +330,7 @@
 
       if (popRect) {
         if (r.right < popRect.left + 4 || r.left > popRect.right - 4) continue;
-        if (el.classList && el.classList.contains("ytp-menuitem") &&
+        if (el.tagName !== "BUTTON" && el.tagName !== "INPUT" && el.tagName !== "A" &&
           el.querySelector("button, input[type='range'], [role='slider']")) {
           continue;
         }
@@ -1046,7 +1047,7 @@
   }, 700);
 
   window.__tubePilotNav = {
-    version: 20,
+    version: 21,
     move,
     activate,
     focusCurrentOrPickDown,

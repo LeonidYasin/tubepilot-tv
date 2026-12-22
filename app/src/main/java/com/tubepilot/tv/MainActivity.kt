@@ -1271,6 +1271,23 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 return !(url.startsWith("http://") || url.startsWith("https://"))
             }
 
+            override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                val url = request?.url?.toString() ?: return null
+                if (AdTrackBlocker.shouldBlockUrl(url)) {
+                    AdTrackBlocker.incrementBlocked()
+                    val mime = if (AdTrackBlocker.isJavaScriptUrl(url)) "application/javascript" else "text/plain"
+                    return WebResourceResponse(
+                        mime,
+                        "utf-8",
+                        204,
+                        "No Content",
+                        emptyMap(),
+                        java.io.ByteArrayInputStream(ByteArray(0))
+                    )
+                }
+                return null
+            }
+
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 val u = url.orEmpty()
                 TelemetryLogBuffer.record("WEB", "Start: $u")
@@ -4863,6 +4880,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 put("nativePositionMs", np.positionMs)
                 put("nativeDurationMs", np.durationMs)
                 put("nativeState", np.state)
+                put("adBlockedCount", AdTrackBlocker.blockedCount)
                 put("webViewPackage", wvPkg ?: "unknown")
                 put("webAiPool", webAiPool.activeTabSummary())
                 put("tunXboxSummary", lastTunXboxSummary)

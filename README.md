@@ -2,7 +2,8 @@
 
 Лёгкий Kotlin Android TV-браузер на системном `WebView` для ТВ-приставок (**Xiaomi Mi Box 4**, **Vontar X3** и др.) и смартфонов:
 
-- **Оптимизация воспроизведения на Android TV (`v0.14.17–v0.15.2`):** принудительное предпочтение аппаратного `H.264 (avc1)`, ограничение >32fps в `MediaCapabilities`, отключение тяжёлого фонового DOM (`#secondary`, `#below`, `#masthead-container`, `#cinematics`, превью) в полноэкранном режиме (`onShowCustomView`) и поддержка ТВ-режима (`youtube.com/tv`, `60 fps` UI) без потерь кадров. (Также встроен экспериментальный `Media3 / ExoPlayer` на `SurfaceView` с чанковой подгрузкой по 4 МБ для `HLS` и ручного запуска через `▶ HD`, по умолчанию выключен из-за ограничений YouTube PO-Token после 1 МБ на VOD.)
+- **Ускорение загрузки и блокировка трекеров (`AdTrackBlocker`, `v0.15.7`):** локальная заглушка `204` для рекламных и трекинговых запросов (`doubleclick.net`, `googlesyndication.com`, `googleadservices.com`, `/pagead/`, `/api/stats/ads`, `/ptracking`) в `shouldInterceptRequest()` — не затрагивает `googlevideo.com`, API и авторизацию, экономит секунды ожидания и CPU на ТВ-приставке.
+- **Оптимизация воспроизведения на Android TV (`v0.14.17–v0.15.7`):** принудительное предпочтение аппаратного `H.264 (avc1)`, ограничение >32fps в `MediaCapabilities`, отключение тяжёлого фонового DOM (`#secondary`, `#below`, `#masthead-container`, `#cinematics`, превью) в полноэкранном режиме (`onShowCustomView`) и поддержка ТВ-режима (`youtube.com/tv`, `60 fps` UI) без потерь кадров. (Также встроен экспериментальный `Media3 / ExoPlayer` на `SurfaceView` с чанковой подгрузкой по 4 МБ для `HLS` и ручного запуска через `▶ HD`, по умолчанию выключен из-за ограничений YouTube PO-Token после 1 МБ на VOD.)
 - **Нетронутый веб-YouTube** (`https://www.youtube.com/`) с адаптивным User-Agent (**Авто**: мобильная версия в портрете на телефоне, ПК-версия на ТВ и в ландшафте; также ручной выбор ПК / Мобильный / Smart TV) и автоматическим предпочтением аппаратного `H.264` во встроенном WebView-плеере.
 - **Неперекрывающий интерфейс:** компактная верхняя панель быстрого доступа (`◀`, `🏠`, `↻`, `🔍 Поиск`, `⭐`, `📄`, `✨ ИИ`, `🗂 Вкл.`, `☰`) располагается над WebView и не закрывает кнопки сайта; при просмотре видео на весь экран или в ТВ-режиме её можно скрыть.
 - **Произвольные вкладки, чтение любых сайтов и ИИ-действия по разрешению (`BrowserTabManager`, `page_reader.js`, `AiActionPlan`):** открывайте Google, Avito, Ozon, LinkedIn, Facebook, Reddit и любые сайты в отдельных вкладках; передавайте одну или несколько отмеченных галочками вкладок в DeepSeek / Claude / ChatGPT / Gemini, а предложенные ИИ клики/ввод/скролл (`{"actions":[...]}`) выполняйте строго после вашего подтверждения через кнопку **`⚡ Действия`**.
@@ -26,7 +27,7 @@
 python3 scripts/push_to_tv.py --discover
 
 # Отправить новый APK и запустить установку (токен из Меню → Настройки → Копировать OTA-токен):
-python3 scripts/push_to_tv.py --apk app/build/outputs/apk/debug/tubepilot-tv-v0.15.6-debug.apk --token <TOKEN>
+python3 scripts/push_to_tv.py --apk app/build/outputs/apk/debug/tubepilot-tv-v0.15.7-debug.apk --token <TOKEN>
 ```
 
 ## Сборка на устройстве (ARM64 Android / AGY)
@@ -42,4 +43,4 @@ bash gradlew --no-daemon testDebugUnitTest assembleDebug \
   -Pandroid.aapt2FromMavenOverride="$PREFIX/bin/aapt2"
 ```
 
-Готовый APK сохраняется в `app/build/outputs/apk/debug/tubepilot-tv-v0.15.6-debug.apk`.
+Готовый APK сохраняется в `app/build/outputs/apk/debug/tubepilot-tv-v0.15.7-debug.apk`.

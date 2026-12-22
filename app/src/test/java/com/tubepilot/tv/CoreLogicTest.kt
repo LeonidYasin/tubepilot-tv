@@ -327,4 +327,19 @@ class CoreLogicTest {
         assertEquals(267000540L, YouTubeChunkedDataSource.computeChunkEnd(266000000L, -1L, 267000541L))
         assertEquals(1023L, YouTubeChunkedDataSource.computeChunkEnd(0L, 1024L, 267000541L))
     }
+
+    @Test
+    fun adTrackBlockerBlocksAdsAndPreservesPlaybackAndAuth() {
+        assertTrue(AdTrackBlocker.shouldBlockUrl("https://googleads.g.doubleclick.net/pagead/id"))
+        assertTrue(AdTrackBlocker.shouldBlockUrl("https://static.doubleclick.net/instream/ad_status.js"))
+        assertTrue(AdTrackBlocker.shouldBlockUrl("https://www.google.com/pagead/lvz?evtid=123"))
+        assertTrue(AdTrackBlocker.shouldBlockUrl("https://www.youtube.com/api/stats/ads?foo=1"))
+        assertTrue(AdTrackBlocker.isJavaScriptUrl("https://static.doubleclick.net/instream/ad_status.js"))
+
+        assertFalse(AdTrackBlocker.shouldBlockUrl("https://rr1---sn-nv47lnsr.googlevideo.com/videoplayback?itag=137"))
+        assertFalse(AdTrackBlocker.shouldBlockUrl("https://www.youtube.com/youtubei/v1/player"))
+        assertFalse(AdTrackBlocker.shouldBlockUrl("https://i.ytimg.com/vi/abc/hqdefault.jpg"))
+        assertFalse(AdTrackBlocker.shouldBlockUrl("https://accounts.google.com/ServiceLogin"))
+        assertFalse(AdTrackBlocker.shouldBlockUrl("https://www.youtube.com/watch?v=gXkdHfbLO2A"))
+    }
 }
