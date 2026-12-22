@@ -2946,8 +2946,61 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         readerOverlay.visibility = View.VISIBLE
         syncOverlayFocusContainment()
         applyBadgeUi()
-        findViewById<ScrollView>(R.id.readerScroll).scrollTo(0, 0)
-        findViewById<Button>(R.id.btnReaderClose).requestFocus()
+        val readerScroll = findViewById<ScrollView>(R.id.readerScroll)
+        readerScroll.scrollTo(0, 0)
+        mainHandler.post {
+            if (title.startsWith("Транскрипт", ignoreCase = true)) {
+                readerScroll.requestFocus()
+            } else {
+                findViewById<Button>(R.id.btnReaderClose).requestFocus()
+            }
+        }
+    }
+
+    private fun handleReaderScrollKey(event: KeyEvent): Boolean {
+        if (event.action != KeyEvent.ACTION_DOWN) return false
+        val code = event.keyCode
+        if (code != KeyEvent.KEYCODE_DPAD_DOWN && code != KeyEvent.KEYCODE_DPAD_UP &&
+            code != KeyEvent.KEYCODE_PAGE_DOWN && code != KeyEvent.KEYCODE_PAGE_UP
+        ) {
+            return false
+        }
+        val readerScroll = findViewById<ScrollView>(R.id.readerScroll) ?: return false
+        val focused = window?.decorView?.findFocus() ?: currentFocus
+        if (focused !== readerScroll && !isDescendantOf(focused, readerScroll)) {
+            return false
+        }
+        val step = maxOf((readerScroll.height * 0.65f).toInt(), 180)
+        val childHeight = readerScroll.getChildAt(0)?.height ?: 0
+        val maxScroll = maxOf(0, childHeight - readerScroll.height + readerScroll.paddingTop + readerScroll.paddingBottom)
+        fun updateScrollHint(targetY: Int) {
+            if (maxScroll > 20) {
+                val pct = ((targetY.coerceIn(0, maxScroll).toFloat() / maxScroll.toFloat()) * 100f).toInt()
+                val base = readerStatus.text?.toString()?.substringBefore(" • Прокрутка")?.trim().orEmpty()
+                val prefix = if (base.isNotBlank()) "$base • " else ""
+                readerStatus.text = "${prefix}Прокрутка: $pct% (↓/↑ читать • BACK — назад)"
+                readerStatus.visibility = View.VISIBLE
+            }
+        }
+        if (code == KeyEvent.KEYCODE_DPAD_DOWN || code == KeyEvent.KEYCODE_PAGE_DOWN) {
+            if (readerScroll.canScrollVertically(1)) {
+                val nextY = (readerScroll.scrollY + step).coerceAtMost(maxScroll)
+                readerScroll.smoothScrollTo(0, nextY)
+                updateScrollHint(nextY)
+                return true
+            }
+            updateScrollHint(maxScroll)
+            return true
+        }
+        if (code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_PAGE_UP) {
+            if (readerScroll.canScrollVertically(-1) && readerScroll.scrollY > 4) {
+                val prevY = (readerScroll.scrollY - step).coerceAtLeast(0)
+                readerScroll.smoothScrollTo(0, prevY)
+                updateScrollHint(prevY)
+                return true
+            }
+        }
+        return false
     }
 
     private fun closeReader() {
@@ -4460,6 +4513,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         if (activeOverlayRoot() === nativePlayerContainer && nativePlayer.handleKeyEvent(event)) {
+            return true
+        }
+
+        if (activeOverlayRoot() === readerOverlay && handleReaderScrollKey(event)) {
             return true
         }
 

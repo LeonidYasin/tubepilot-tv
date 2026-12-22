@@ -1475,9 +1475,11 @@
                 android:layout_height="0dp"
                 android:layout_marginTop="6dp"
                 android:layout_weight="1"
-                android:background="@color/tv_bg"
+                android:background="@drawable/tv_scroll_bg"
+                android:descendantFocusability="blocksDescendants"
+                android:fadeScrollbars="false"
                 android:focusable="true"
-                android:padding="10dp">
+                android:padding="12dp">
 
                 <TextView
                     android:id="@+id/readerBody"

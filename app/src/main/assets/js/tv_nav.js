@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  if (window.__tubePilotNav && window.__tubePilotNav.version >= 30) return;
+  if (window.__tubePilotNav && window.__tubePilotNav.version >= 31) return;
 
   if (!document.getElementById("__tp_tv_focus_reset")) {
     try {
@@ -132,7 +132,7 @@
     let maxBottom = window.innerHeight;
     let minLeft = 0;
     let maxRight = window.innerWidth;
-    const popupClip = target.closest && target.closest(".ytp-popup.ytp-settings-menu, tp-yt-iron-dropdown, tp-yt-paper-dialog, #guide-inner-content, tp-yt-app-drawer[opened]");
+    const popupClip = target.closest && target.closest(".ytp-popup.ytp-settings-menu, tp-yt-iron-dropdown, tp-yt-paper-dialog, #guide-inner-content, tp-yt-app-drawer[opened], ytd-engagement-panel-section-list-renderer[visibility='ENGAGEMENT_PANEL_VISIBILITY_EXPANDED']");
     if (popupClip) {
       const pr = popupClip.getBoundingClientRect();
       if (pr.width > 20 && pr.height > 20) {
@@ -279,6 +279,11 @@
       drawer.querySelector("ytd-guide-entry-renderer a#endpoint, ytd-guide-entry-renderer a")) {
       return drawer.querySelector("#guide-content, #contentContainer") || drawer;
     }
+    const engPanel = document.querySelector("ytd-engagement-panel-section-list-renderer[visibility='ENGAGEMENT_PANEL_VISIBILITY_EXPANDED']");
+    if (engPanel && engPanel.offsetWidth > 120 && engPanel.offsetHeight > 120 && window.getComputedStyle(engPanel).display !== "none" &&
+      (!currentEl || engPanel.contains(currentEl) || engPanel.getAttribute("target-id") === "engagement-panel-searchable-transcript")) {
+      return engPanel;
+    }
     return null;
   }
 
@@ -292,6 +297,15 @@
       (openPopup.id === "guide-content" || openPopup.id === "contentContainer" || openPopup.tagName === "TP-YT-APP-DRAWER") ? [
         "ytd-guide-entry-renderer a#endpoint",
         "ytd-guide-entry-renderer a[href]"
+      ].join(",") : (openPopup.tagName === "YTD-ENGAGEMENT-PANEL-SECTION-LIST-RENDERER") ? [
+        "ytd-transcript-segment-renderer",
+        "transcript-segment-view-model",
+        "ytd-macro-markers-list-item-renderer",
+        "yt-chip-cloud-chip-renderer",
+        "button",
+        "a[href]",
+        "[role='tab']",
+        "[role='button']"
       ].join(",") : [
         ".ytp-menuitem",
         "[role='menuitem']",
@@ -1455,7 +1469,7 @@
   }
 
   window.__tubePilotNav = {
-    version: 30,
+    version: 31,
     move,
     activate,
     openContextMenu,
