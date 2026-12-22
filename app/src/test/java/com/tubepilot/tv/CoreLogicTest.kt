@@ -333,6 +333,7 @@ class CoreLogicTest {
         assertTrue(AdTrackBlocker.shouldBlockUrl("https://googleads.g.doubleclick.net/pagead/id"))
         assertTrue(AdTrackBlocker.shouldBlockUrl("https://static.doubleclick.net/instream/ad_status.js"))
         assertTrue(AdTrackBlocker.shouldBlockUrl("https://www.google.com/pagead/lvz?evtid=123"))
+        assertTrue(AdTrackBlocker.shouldBlockUrl("https://www.google.ru/pagead/lvz?evtid=456"))
         assertTrue(AdTrackBlocker.shouldBlockUrl("https://www.youtube.com/api/stats/ads?foo=1"))
         assertTrue(AdTrackBlocker.isJavaScriptUrl("https://static.doubleclick.net/instream/ad_status.js"))
 

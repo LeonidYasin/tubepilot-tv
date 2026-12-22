@@ -274,6 +274,7 @@
 
   async function extractYouTubeTranscript(options = {}) {
     const includeTimestamps = options.includeTimestamps !== false;
+    const silent = options.silent === true;
     const maxChars = Math.max(2000, Number(options.maxChars) || 300000);
     const videoId = resolveCurrentVideoId();
     const prevSaved = window.__tubePilotLastYtState || null;
@@ -370,16 +371,18 @@
         if (typeof mp.loadModule === "function") mp.loadModule("captions");
       } catch (_) {}
 
-      const ccBtn = document.querySelector(
-        ".ytp-subtitles-button, button[aria-label*='субтитр' i], button[aria-label*='caption' i], button[aria-label*='subtitle' i]"
-      );
-      if (ccBtn) {
-        wasPressed = ccBtn.getAttribute("aria-pressed") === "true";
-        if (!wasPressed) {
-          try {
-            ccBtn.click();
-            toggledButton = ccBtn;
-          } catch (_) {}
+      if (!silent) {
+        const ccBtn = document.querySelector(
+          ".ytp-subtitles-button, button[aria-label*='субтитр' i], button[aria-label*='caption' i], button[aria-label*='subtitle' i]"
+        );
+        if (ccBtn) {
+          wasPressed = ccBtn.getAttribute("aria-pressed") === "true";
+          if (!wasPressed) {
+            try {
+              ccBtn.click();
+              toggledButton = ccBtn;
+            } catch (_) {}
+          }
         }
       }
 
@@ -421,7 +424,7 @@
       }
     }
 
-    if (!fullText && window.location.hostname.includes("youtube.com")) {
+    if (!silent && !fullText && window.location.hostname.includes("youtube.com")) {
       const expandBtn = document.querySelector("#description-inline-expander #expand, ytd-text-inline-expander #expand, tp-yt-paper-button#expand, ytm-expandable-video-description-body-renderer button");
       if (expandBtn) {
         try { expandBtn.click(); await sleep(700); } catch (_) {}
@@ -440,6 +443,11 @@
               break;
             }
           }
+          // Close the transcript engagement panel after reading so it does not cover video/comments
+          const closeTr = document.querySelector(
+            "ytd-engagement-panel-section-list-renderer[target-id*='transcript' i] #visibility-button button, ytd-engagement-panel-section-list-renderer[visibility='ENGAGEMENT_PANEL_VISIBILITY_EXPANDED'] #visibility-button button, ytm-engagement-panel-title-header-renderer button[aria-label*='Закрыть' i], ytm-engagement-panel-title-header-renderer button[aria-label*='Close' i]"
+          );
+          if (closeTr) { try { closeTr.click(); } catch (_) {} }
         } catch (_) {}
       }
     }
@@ -627,8 +635,8 @@
   }
 
   window.__tubePilotExtractor = {
-    runYouTubeTranscript(requestId, includeTimestamps) {
-      extractYouTubeTranscript({ includeTimestamps })
+    runYouTubeTranscript(requestId, includeTimestamps, silent) {
+      extractYouTubeTranscript({ includeTimestamps, silent: silent === true })
         .then((res) => {
           if (window.TubePilotNative) {
             window.TubePilotNative.onTranscriptResult(requestId, JSON.stringify(res));

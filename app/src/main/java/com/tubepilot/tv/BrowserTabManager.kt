@@ -84,6 +84,23 @@ class BrowserTabManager(
                 return !(u.startsWith("http://") || u.startsWith("https://"))
             }
 
+            override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): android.webkit.WebResourceResponse? {
+                val u = request?.url?.toString() ?: return null
+                if (AdTrackBlocker.shouldBlockUrl(u)) {
+                    AdTrackBlocker.incrementBlocked()
+                    val mime = if (AdTrackBlocker.isJavaScriptUrl(u)) "application/javascript" else "text/plain"
+                    return android.webkit.WebResourceResponse(
+                        mime,
+                        "utf-8",
+                        204,
+                        "No Content",
+                        emptyMap(),
+                        java.io.ByteArrayInputStream(ByteArray(0))
+                    )
+                }
+                return null
+            }
+
             override fun onPageStarted(view: WebView?, newUrl: String?, favicon: Bitmap?) {
                 if (!newUrl.isNullOrBlank()) tab.url = newUrl
                 TelemetryLogBuffer.record("TAB", "Start ($tabId): ${newUrl.orEmpty()}")

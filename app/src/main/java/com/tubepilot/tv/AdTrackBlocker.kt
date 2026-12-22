@@ -30,6 +30,8 @@ object AdTrackBlocker {
         "/ptracking"
     )
 
+    private val regionalGoogleRegex = Regex("^([a-z0-9-]+\\.)*google\\.[a-z]{2,3}(\\.[a-z]{2})?$")
+
     fun shouldBlockUrl(rawUrl: String?): Boolean {
         if (rawUrl.isNullOrBlank()) return false
         val uri = runCatching { URI(rawUrl) }.getOrNull() ?: return false
@@ -44,7 +46,7 @@ object AdTrackBlocker {
         if (blockedHostSuffixes.any { host == it || host.endsWith(".$it") }) {
             return true
         }
-        if ((host.endsWith("youtube.com") || host.endsWith("google.com")) &&
+        if ((host.endsWith("youtube.com") || host.endsWith("google.com") || regionalGoogleRegex.matches(host)) &&
             blockedPathPrefixes.any { path.startsWith(it) }
         ) {
             return true

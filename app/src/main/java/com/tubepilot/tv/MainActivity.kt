@@ -2746,7 +2746,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         transcriptCallbacks[reqId] = deferred
         youtubeWebView.evaluateJavascript(extractorJs, null)
         youtubeWebView.evaluateJavascript(
-            "window.__tubePilotExtractor.runYouTubeTranscript(${JSONObject.quote(reqId)}, ${prefs.includeTimestamps});",
+            "window.__tubePilotExtractor.runYouTubeTranscript(${JSONObject.quote(reqId)}, ${prefs.includeTimestamps}, true);",
             null
         )
         val res = withTimeoutOrNull(14_000L) { deferred.await() }
