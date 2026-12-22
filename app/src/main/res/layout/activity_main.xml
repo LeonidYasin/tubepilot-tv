@@ -1047,6 +1047,20 @@
                     android:textSize="14sp" />
 
                 <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnLiveTtsSettings"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="6dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:focusable="true"
+                    android:gravity="start|center_vertical"
+                    android:padding="11dp"
+                    android:text="🎚 Озвучка: громкость оригинала / голос / скорость"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="14sp" />
+
+                <androidx.appcompat.widget.AppCompatButton
                     android:id="@+id/btnSummarizeVideo"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"

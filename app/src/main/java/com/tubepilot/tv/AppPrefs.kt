@@ -157,6 +157,28 @@ class AppPrefs(context: Context) {
         get() = prefs.getBoolean("live_tts_duck_video", true)
         set(value) = prefs.edit().putBoolean("live_tts_duck_video", value).apply()
 
+    var liveTtsOrigVolumePercent: Int
+        get() = if (prefs.contains("live_tts_orig_vol_pct")) {
+            prefs.getInt("live_tts_orig_vol_pct", 10).coerceIn(0, 100)
+        } else {
+            if (liveTtsDuckVideo) 10 else 100
+        }
+        set(value) {
+            val clamped = value.coerceIn(0, 100)
+            prefs.edit()
+                .putInt("live_tts_orig_vol_pct", clamped)
+                .putBoolean("live_tts_duck_video", clamped < 100)
+                .apply()
+        }
+
+    var liveTtsVoiceName: String
+        get() = prefs.getString("live_tts_voice_name", "") ?: ""
+        set(value) = prefs.edit().putString("live_tts_voice_name", value.trim()).apply()
+
+    var liveTtsSpeedPercent: Int
+        get() = prefs.getInt("live_tts_speed_pct", 110).coerceIn(75, 180)
+        set(value) = prefs.edit().putInt("live_tts_speed_pct", value.coerceIn(75, 180)).apply()
+
     var tunXboxBaseUrl: String
         get() = prefs.getString("tunxbox_url", "http://127.0.0.1:8766") ?: "http://127.0.0.1:8766"
         set(value) = prefs.edit().putString("tunxbox_url", value.trim().trimEnd('/')).apply()
