@@ -1324,12 +1324,30 @@
       } catch (_) {}
     }
 
-    const expandedDesc = document.querySelector("#description-inline-expander[is-expanded] #collapse");
-    if (expandedDesc && expandedDesc.getBoundingClientRect().height > 10 && expandedDesc.getBoundingClientRect().width > 10) {
-      try {
-        expandedDesc.click();
-        return JSON.stringify({ dismissed: true, what: "description_collapse" });
-      } catch (_) {}
+    const expandedExpander = document.querySelector("#description-inline-expander[is-expanded]");
+    if (expandedExpander) {
+      const collapseBtns = Array.from(expandedExpander.querySelectorAll("#collapse, tp-yt-paper-button#collapse"));
+      const visCollapse = collapseBtns.find((b) => {
+        const r = b.getBoundingClientRect();
+        return r.width > 10 && r.height > 10;
+      });
+      if (visCollapse) {
+        try {
+          visCollapse.click();
+          setTimeout(() => {
+            if (expandedExpander.isConnected) {
+              const headerBottom = getStickyHeaderBottom(expandedExpander);
+              const er = expandedExpander.getBoundingClientRect();
+              if (er.top < headerBottom + 4) {
+                window.scrollBy(0, er.top - headerBottom - 10);
+              }
+              currentEl = expandedExpander;
+              drawRingFor(expandedExpander);
+            }
+          }, 160);
+          return JSON.stringify({ dismissed: true, what: "description_collapse" });
+        } catch (_) {}
+      }
     }
 
     return JSON.stringify({ dismissed: false });
@@ -1535,7 +1553,7 @@
   }
 
   window.__tubePilotNav = {
-    version: 34,
+    version: 35,
     move,
     activate,
     openContextMenu,
