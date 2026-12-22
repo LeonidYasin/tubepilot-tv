@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  if (window.__tubePilotNav && window.__tubePilotNav.version >= 19) return;
+  if (window.__tubePilotNav && window.__tubePilotNav.version >= 20) return;
 
   if (!document.getElementById("__tp_tv_focus_reset")) {
     try {
@@ -74,6 +74,27 @@
     return el;
   }
 
+  function getStickyHeaderBottom(targetEl) {
+    if (document.fullscreenElement || isYoutubeTvPage()) return 0;
+    if (targetEl && targetEl.closest && targetEl.closest("#masthead-container, ytd-masthead, #chips-wrapper, ytd-feed-filter-chip-bar-renderer, ytm-mobile-topbar-renderer, .ytp-popup")) {
+      return 0;
+    }
+    let bottom = 0;
+    const sels = ["#masthead-container", "ytd-masthead", "#chips-wrapper", "ytm-mobile-topbar-renderer"];
+    for (let i = 0; i < sels.length; i++) {
+      const h = document.querySelector(sels[i]);
+      if (!h) continue;
+      const st = window.getComputedStyle(h);
+      if (st.display === "none" || st.visibility === "hidden") continue;
+      if (st.position !== "fixed" && st.position !== "sticky") continue;
+      const hr = h.getBoundingClientRect();
+      if (hr.height > 10 && hr.top <= 4 && hr.bottom > bottom && hr.bottom < window.innerHeight * 0.4) {
+        bottom = hr.bottom;
+      }
+    }
+    return bottom;
+  }
+
   function drawRingFor(el) {
     if (isTvWatchOsdHidden()) {
       clearFocusRing();
@@ -89,12 +110,21 @@
       clearFocusRing();
       return;
     }
+    const minTop = getStickyHeaderBottom(target);
+    const left = Math.max(0, r.left - 2);
+    const top = Math.max(minTop, r.top - 2);
+    const right = Math.min(window.innerWidth, r.right + 2);
+    const bottom = Math.min(window.innerHeight, r.bottom + 2);
+    if (right <= left + 4 || bottom <= top + 4) {
+      clearFocusRing();
+      return;
+    }
     const ring = ensureRing();
     ring.style.display = "block";
-    ring.style.left = Math.max(0, r.left - 2) + "px";
-    ring.style.top = Math.max(0, r.top - 2) + "px";
-    ring.style.width = Math.min(window.innerWidth, r.width + 4) + "px";
-    ring.style.height = Math.min(window.innerHeight, r.height + 4) + "px";
+    ring.style.left = left + "px";
+    ring.style.top = top + "px";
+    ring.style.width = (right - left) + "px";
+    ring.style.height = (bottom - top) + "px";
   }
 
   function wakeUpYouTubePlayerControls() {
@@ -189,10 +219,13 @@
 
   function findOpenPopupMenu() {
     const ytpSet = document.querySelector(".ytp-popup.ytp-settings-menu");
-    if (ytpSet && ytpSet.offsetWidth > 20 && ytpSet.offsetHeight > 20 &&
-      window.getComputedStyle(ytpSet).display !== "none" &&
-      ytpSet.querySelector(".ytp-menuitem, [role='menuitem'], [role='menuitemcheckbox'], [role='menuitemradio'], button, input[type='range']")) {
-      return ytpSet;
+    if (ytpSet) {
+      const pr = ytpSet.getBoundingClientRect();
+      const st = window.getComputedStyle(ytpSet);
+      if (pr.width > 20 && pr.height > 20 && st.display !== "none" && st.visibility !== "hidden" &&
+        ytpSet.querySelector(".ytp-menuitem, [role='menuitem'], [role='menuitemcheckbox'], [role='menuitemradio'], button, input[type='range']")) {
+        return ytpSet;
+      }
     }
     const ironDds = document.querySelectorAll("tp-yt-iron-dropdown:not([aria-hidden='true'])");
     for (let i = ironDds.length - 1; i >= 0; i--) {
@@ -638,12 +671,20 @@
     }
 
     if (currentEl) {
-      const r = currentEl.getBoundingClientRect();
-      if (r.top < 16 || r.bottom > window.innerHeight - 16) {
+      const scrollTarget = resolveRingTarget(currentEl);
+      const sr = scrollTarget.getBoundingClientRect();
+      const headerBottom = getStickyHeaderBottom(scrollTarget);
+      if (sr.top < headerBottom + 6) {
+        if (headerBottom > 0) {
+          window.scrollBy(0, sr.top - headerBottom - 12);
+        } else {
+          try { scrollTarget.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" }); } catch (_) {}
+        }
+      } else if (sr.bottom > window.innerHeight - 16) {
         try {
-          currentEl.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+          scrollTarget.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
         } catch (_) {
-          try { currentEl.scrollIntoView(false); } catch (_) {}
+          try { scrollTarget.scrollIntoView(false); } catch (_) {}
         }
       }
       const tagLow = (currentEl.tagName || "").toLowerCase();
@@ -1005,7 +1046,7 @@
   }, 700);
 
   window.__tubePilotNav = {
-    version: 19,
+    version: 20,
     move,
     activate,
     focusCurrentOrPickDown,
