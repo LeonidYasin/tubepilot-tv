@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  if (window.__tubePilotNav && window.__tubePilotNav.version >= 22) return;
+  if (window.__tubePilotNav && window.__tubePilotNav.version >= 23) return;
 
   if (!document.getElementById("__tp_tv_focus_reset")) {
     try {
@@ -269,6 +269,7 @@
       "button.ytp-subtitles-button",
       "button.ytp-settings-button",
       "button.ytp-fullscreen-button",
+      ".ytp-progress-bar",
       "button.ytmClosedCaptioningButtonButton",
       "button.player-settings-icon",
       "button.fullscreen-icon",
@@ -571,14 +572,166 @@
     return JSON.stringify({ ok: true, hitTopEdge: false, leanback: true });
   }
 
+  function isDesktopWatchPage() {
+    return location.pathname.indexOf("/watch") === 0 && !isYoutubeTvPage() && location.hostname.indexOf("m.youtube.com") === -1;
+  }
+
+  function getPlayerVideo() {
+    const videos = Array.from(document.querySelectorAll(".html5-video-player video, video")).filter((v) => {
+      const r = v.getBoundingClientRect();
+      return r.width > 80 && r.height > 60;
+    });
+    return videos[0] || document.querySelector("video");
+  }
+
+  function getPlayerProgressBar() {
+    const el = document.querySelector(".html5-video-player .ytp-progress-bar, .ytp-progress-bar-container .ytp-progress-bar, .ytp-progress-bar-container");
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return (r.width > 40 && r.height >= 4) ? el : null;
+  }
+
+  function getPlayerControlButtons() {
+    const root = document.querySelector(".html5-video-player .ytp-chrome-controls");
+    if (!root) return [];
+    const btns = Array.from(root.querySelectorAll(
+      "button.ytp-play-button, a.ytp-next-button, button.ytp-mute-button, button.ytp-subtitles-button, button.ytp-settings-button, button.ytp-size-button, button.ytp-fullscreen-button"
+    )).filter((b) => {
+      const r = b.getBoundingClientRect();
+      if (r.width < 12 || r.height < 12) return false;
+      const st = window.getComputedStyle(b);
+      return st.display !== "none" && st.visibility !== "hidden" && parseFloat(st.opacity || "1") >= 0.05;
+    });
+    btns.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
+    return btns;
+  }
+
+  function focusPlayerEl(el, labelOverride) {
+    currentEl = el;
+    try { el.focus({ preventScroll: true }); } catch (_) {}
+    drawRingFor(el);
+    const label = labelOverride || (el.getAttribute("aria-label") || el.getAttribute("title") || el.innerText || "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 80);
+    return JSON.stringify({ ok: true, hitTopEdge: false, hitBottomEdge: false, tag: (el.tagName || "").toLowerCase(), isInput: false, label, playerZone: true });
+  }
+
+  let lastPlayerCtrlBtn = null;
+
+  function handleClassicPlayerNav(dir) {
+    if (!isDesktopWatchPage() || findOpenPopupMenu()) return null;
+    const video = getPlayerVideo();
+    if (!video) return null;
+    const player = document.querySelector(".html5-video-player");
+    const isProgress = !!(currentEl && currentEl.classList &&
+      (currentEl.classList.contains("ytp-progress-bar") || currentEl.classList.contains("ytp-progress-bar-container")));
+    const inControls = !!(currentEl && currentEl.closest && currentEl.closest(".ytp-chrome-controls"));
+    const onVideo = !!(currentEl && currentEl.tagName === "VIDEO");
+    const isAutohide = !!(player && player.classList && player.classList.contains("ytp-autohide"));
+
+    if (!onVideo && !isProgress && !inControls) {
+      if (document.fullscreenElement) {
+        wakeUpYouTubePlayerControls();
+        const bar = getPlayerProgressBar();
+        if (bar) return focusPlayerEl(bar, "Полоса перемотки");
+      }
+      return null;
+    }
+
+    // Wake player controls whenever navigating inside the player
+    wakeUpYouTubePlayerControls();
+
+    if (onVideo) {
+      if (dir === "down") {
+        const bar = getPlayerProgressBar();
+        if (bar) return focusPlayerEl(bar, "Полоса перемотки");
+        const btns = getPlayerControlButtons();
+        if (btns.length) {
+          lastPlayerCtrlBtn = btns[0];
+          return focusPlayerEl(btns[0]);
+        }
+      } else if (dir === "left") {
+        video.currentTime = Math.max(0, (video.currentTime || 0) - 10);
+        return focusPlayerEl(video, "−10 сек");
+      } else if (dir === "right") {
+        video.currentTime = Math.min(video.duration || ((video.currentTime || 0) + 10), (video.currentTime || 0) + 10);
+        return focusPlayerEl(video, "+10 сек");
+      } else if (dir === "up") {
+        if (document.fullscreenElement) return focusPlayerEl(video, "Видео");
+        if (isAutohide) return focusPlayerEl(video, "Видео");
+        // Fall through to spatial nav to reach masthead / TubePilot toolbar
+        return null;
+      }
+      return null;
+    }
+
+    if (isProgress) {
+      if (dir === "left") {
+        video.currentTime = Math.max(0, (video.currentTime || 0) - 10);
+        return focusPlayerEl(currentEl, "−10 сек");
+      } else if (dir === "right") {
+        video.currentTime = Math.min(video.duration || ((video.currentTime || 0) + 10), (video.currentTime || 0) + 10);
+        return focusPlayerEl(currentEl, "+10 сек");
+      } else if (dir === "down") {
+        const btns = getPlayerControlButtons();
+        if (btns.length) {
+          const preferred = (lastPlayerCtrlBtn && btns.indexOf(lastPlayerCtrlBtn) !== -1) ? lastPlayerCtrlBtn : btns[0];
+          lastPlayerCtrlBtn = preferred;
+          return focusPlayerEl(preferred);
+        }
+      } else if (dir === "up") {
+        return focusPlayerEl(video, "Видео");
+      }
+      return null;
+    }
+
+    if (inControls) {
+      const btns = getPlayerControlButtons();
+      if (!btns.length) return null;
+      let idx = btns.indexOf(currentEl);
+      if (idx === -1) idx = 0;
+      if (dir === "left") {
+        const target = btns[Math.max(0, idx - 1)];
+        lastPlayerCtrlBtn = target;
+        return focusPlayerEl(target);
+      } else if (dir === "right") {
+        const target = btns[Math.min(btns.length - 1, idx + 1)];
+        lastPlayerCtrlBtn = target;
+        return focusPlayerEl(target);
+      } else if (dir === "up") {
+        const bar = getPlayerProgressBar();
+        if (bar) return focusPlayerEl(bar, "Полоса перемотки");
+        return focusPlayerEl(video, "Видео");
+      } else if (dir === "down") {
+        if (document.fullscreenElement) return focusPlayerEl(btns[idx]);
+        // Step straight down below the player to channel/Subscribe/Like/Actions
+        const belowBtn = document.querySelector(
+          "#below #subscribe-button button, #above-the-fold #subscribe-button button, #above-the-fold ytd-channel-name a, #below #actions button, #below a[href]"
+        );
+        if (belowBtn && isSingleElInteractive(belowBtn)) {
+          try { belowBtn.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" }); } catch (_) {}
+          return focusPlayerEl(belowBtn);
+        }
+        return null;
+      }
+    }
+    return null;
+  }
+
   function move(dir) {
     if (lastNavHref !== location.href) {
       lastNavHref = location.href;
       currentEl = null;
+      lastPlayerCtrlBtn = null;
       clearFocusRing();
     }
     if (isYoutubeTvPage()) {
       return handleYoutubeTvMove(dir);
+    }
+    const classicRes = handleClassicPlayerNav(dir);
+    if (classicRes !== null) {
+      return classicRes;
     }
     if (ensureTvWatchControlsVisible()) {
       // Let YouTube TV OSD controls appear first instead of jumping straight to toolbar
@@ -792,9 +945,17 @@
       return JSON.stringify({ ok: true, tag, isInput: false, voice: true });
     }
     try { currentEl.focus(); } catch (_) {}
+    const isProgress = !!(currentEl.classList &&
+      (currentEl.classList.contains("ytp-progress-bar") || currentEl.classList.contains("ytp-progress-bar-container")));
     if (tag === "video") {
       if (currentEl.paused) currentEl.play().catch(() => {});
       else currentEl.pause();
+    } else if (isProgress) {
+      const v = getPlayerVideo();
+      if (v) {
+        if (v.paused) v.play().catch(() => {});
+        else v.pause();
+      }
     } else if (currentEl.classList && currentEl.classList.contains("ytp-fullscreen-button") &&
       window.TubePilotNative && typeof window.TubePilotNative.tapNormalizedPoint === "function") {
       const r = currentEl.getBoundingClientRect();
@@ -1047,25 +1208,33 @@
   }, 700);
 
   function scrollToComments() {
-    const c = document.querySelector("ytd-comments, #comments, ytm-comment-section-renderer");
+    const candidates = Array.from(document.querySelectorAll("ytd-comments#comments, ytd-comments, #comments, ytm-comment-section-renderer"));
+    const c = candidates.find((el) => {
+      const r = el.getBoundingClientRect();
+      return r.width > 50 && r.height > 20;
+    }) || candidates.find((el) => el.id === "comments") || null;
     if (c) {
-      try { c.scrollIntoView({ behavior: "instant", block: "start" }); } catch (_) { c.scrollIntoView(true); }
+      const headerBottom = getStickyHeaderBottom(c);
+      const targetY = Math.max(0, c.getBoundingClientRect().top + window.scrollY - headerBottom - 10);
+      try { window.scrollTo({ top: targetY, behavior: "instant" }); } catch (_) { window.scrollTo(0, targetY); }
     } else {
       window.scrollBy(0, 600);
     }
-    setTimeout(() => {
-      const target = document.querySelector("ytd-comment-thread-renderer #content-text, ytd-comment-thread-renderer a#author-text, ytm-comment-thread-renderer, #comments");
+    const focusFirstComment = () => {
+      const target = document.querySelector("ytd-comment-thread-renderer #content-text, ytd-comment-thread-renderer a#author-text, ytm-comment-thread-renderer") || c;
       if (target) {
         currentEl = target;
         try { target.focus({ preventScroll: true }); } catch (_) {}
         drawRingFor(target);
       }
-    }, 900);
-    return JSON.stringify({ ok: !!c });
+    };
+    setTimeout(focusFirstComment, 800);
+    setTimeout(focusFirstComment, 1800);
+    return JSON.stringify({ ok: !!c, foundTotal: candidates.length });
   }
 
   window.__tubePilotNav = {
-    version: 22,
+    version: 23,
     move,
     activate,
     focusCurrentOrPickDown,

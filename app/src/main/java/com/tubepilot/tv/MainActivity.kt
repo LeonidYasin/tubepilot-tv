@@ -1276,12 +1276,25 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 if (AdTrackBlocker.shouldBlockUrl(url)) {
                     AdTrackBlocker.incrementBlocked()
                     val mime = if (AdTrackBlocker.isJavaScriptUrl(url)) "application/javascript" else "text/plain"
+                    val origin = request.requestHeaders?.entries
+                        ?.firstOrNull { it.key.equals("Origin", ignoreCase = true) }
+                        ?.value
+                        ?.takeIf { it.isNotBlank() }
+                    val headers = if (origin != null) {
+                        mapOf(
+                            "Access-Control-Allow-Origin" to origin,
+                            "Access-Control-Allow-Credentials" to "true",
+                            "Vary" to "Origin"
+                        )
+                    } else {
+                        mapOf("Access-Control-Allow-Origin" to "*")
+                    }
                     return WebResourceResponse(
                         mime,
                         "utf-8",
                         204,
                         "No Content",
-                        mapOf("Access-Control-Allow-Origin" to "*"),
+                        headers,
                         java.io.ByteArrayInputStream(ByteArray(0))
                     )
                 }
