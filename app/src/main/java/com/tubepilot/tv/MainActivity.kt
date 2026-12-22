@@ -120,7 +120,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var webWorkspace: FrameLayout
     private lateinit var poolContainer: FrameLayout
     private lateinit var youtubeWebView: WebView
-    private lateinit var splitBorderOverlay: FrameLayout
+    private lateinit var splitBorderOverlay: SplitBorderOverlayView
     private lateinit var fullscreenContainer: FrameLayout
     private lateinit var nativePlayerContainer: FrameLayout
     private lateinit var nativePlayer: NativeVideoPlayerController
@@ -1106,31 +1106,16 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         webAiPool.applyPaneBounds(paneToRect, activePaneId)
 
         if (panes.size > 1 && w > 0 && h > 0) {
-            splitBorderOverlay.removeAllViews()
-            splitBorderOverlay.visibility = View.VISIBLE
-            panes.forEachIndexed { idx, id ->
-                val r = rects[idx]
-                val isFocusedPane = (id == activePaneId)
-                val border = View(this).apply {
-                    isFocusable = false
-                    isClickable = false
-                    background = android.graphics.drawable.GradientDrawable().apply {
-                        setColor(0x00000000)
-                        setStroke(
-                            if (isFocusedPane) (2.5f * dp).toInt().coerceAtLeast(2) else (1.5f * dp).toInt().coerceAtLeast(1),
-                            if (isFocusedPane) 0xFFFACC15.toInt() else 0xFF475569.toInt()
-                        )
-                    }
-                    layoutParams = FrameLayout.LayoutParams(r.width, r.height).apply {
-                        leftMargin = r.left
-                        topMargin = r.top
-                    }
-                }
-                splitBorderOverlay.addView(border)
+            val decorations = panes.mapIndexed { idx, id ->
+                SplitBorderOverlayView.PaneDecoration(
+                    rect = rects[idx],
+                    active = (id == activePaneId),
+                    label = shortLabelForTabId(id)
+                )
             }
+            splitBorderOverlay.setPanes(decorations)
         } else {
-            splitBorderOverlay.removeAllViews()
-            splitBorderOverlay.visibility = View.GONE
+            splitBorderOverlay.setPanes(emptyList())
         }
 
         applyToolbarUi()
@@ -1183,14 +1168,16 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         allIds.forEach { id ->
             val isActive = (id == activePaneId)
             val inSplit = panes.contains(id) && panes.size > 1
-            val pill = androidx.appcompat.widget.AppCompatButton(this).apply {
+            val pill = Button(this).apply {
                 text = (if (isActive) "• " else "") + shortLabelForTabId(id)
                 isAllCaps = false
                 textSize = 11.5f
+                gravity = Gravity.CENTER
                 minWidth = 0
                 minimumWidth = 0
                 minHeight = 0
                 minimumHeight = 0
+                backgroundTintList = null
                 setBackgroundResource(R.drawable.tv_button_bg)
                 setTextColor(
                     when {
@@ -1215,14 +1202,16 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }
             tbTabsStrip.addView(pill)
         }
-        val btnQuickNew = androidx.appcompat.widget.AppCompatButton(this).apply {
+        val btnQuickNew = Button(this).apply {
             text = "+"
             isAllCaps = false
             textSize = 13f
+            gravity = Gravity.CENTER
             minWidth = 0
             minimumWidth = 0
             minHeight = 0
             minimumHeight = 0
+            backgroundTintList = null
             setBackgroundResource(R.drawable.tv_button_bg)
             setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tv_focus))
             setPadding((7 * dp).toInt(), 0, (7 * dp).toInt(), 0)
@@ -1234,6 +1223,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             setOnClickListener { showOpenUrlDialog(defaultNewTab = true) }
         }
         tbTabsStrip.addView(btnQuickNew)
+        tbTabsStrip.requestLayout()
+        topToolbar.requestLayout()
     }
 
     private fun isMainYouTubeVisible(): Boolean {
@@ -5700,6 +5691,12 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 put("loadWithOverviewMode", youtubeWebView.settings.loadWithOverviewMode)
                 put("useWideViewPort", youtubeWebView.settings.useWideViewPort)
                 put("topToolbarVisible", topToolbar.visibility == View.VISIBLE)
+                put("tbTabsStripWidth", tbTabsStrip.width)
+                put("tbTabsStripHeight", tbTabsStrip.height)
+                put("tbTabsStripChildCount", tbTabsStrip.childCount)
+                put("tbTabsStripFirstChildHeight", tbTabsStrip.getChildAt(0)?.height ?: -1)
+                put("splitBorderVisible", splitBorderOverlay.visibility == View.VISIBLE)
+                put("splitBorderCount", splitBorderOverlay.currentCount())
                 put("readerTitleWidth", readerTitle.width)
                 put("toolbarButtons", toolbarChecks)
             }
@@ -6427,16 +6424,26 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 }
                 val tab = tabPair.first
                 val waiter = tabPair.second
-                runBlocking { withTimeoutOrNull(waitMs) { waiter.await() } }
-                Thread.sleep(350L)
+                runBlocking { withTimeoutOrNull(minOf(waitMs, 4_500L)) { waiter.await() } }
 
-                evalJs(pageReaderJs(), tab.id)
-                val rawSerp = evalJs(
-                    "window.__tubePilotPageReader ? window.__tubePilotPageReader.readGoogleResults($maxResults, $maxChars) : JSON.stringify({ok:false,error:'pageReader unavailable'})",
-                    tab.id
-                )
-                val serp = runCatching { JSONObject(rawSerp.optString("result", "")) }.getOrNull()
-                    ?: return rawSerp
+                var serp = JSONObject().put("ok", false).put("error", "pageReader unavailable")
+                val deadlineMs = System.currentTimeMillis() + minOf(waitMs, 8_000L)
+                while (true) {
+                    evalJs(pageReaderJs(), tab.id)
+                    val rawSerp = evalJs(
+                        "window.__tubePilotPageReader ? window.__tubePilotPageReader.readGoogleResults($maxResults, $maxChars) : JSON.stringify({ok:false,error:'pageReader unavailable'})",
+                        tab.id
+                    )
+                    val parsed = runCatching { JSONObject(rawSerp.optString("result", "")) }.getOrNull()
+                    if (parsed != null) {
+                        serp = parsed
+                        if (serp.optInt("count", 0) > 0 || serp.optBoolean("captchaDetected", false)) {
+                            break
+                        }
+                    }
+                    if (System.currentTimeMillis() >= deadlineMs) break
+                    Thread.sleep(400L)
+                }
                 serp.put("query", query)
                 serp.put("tabId", tab.id)
 

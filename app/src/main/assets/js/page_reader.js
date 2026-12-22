@@ -243,8 +243,8 @@
     var captchaDetected = /unusual traffic|our systems have detected|recaptcha|g-recaptcha|captcha|подозрительный трафик|я не робот/i.test(bodyTxt) ||
       !!document.querySelector('form#captcha-form, iframe[src*="recaptcha"], #recaptcha');
 
-    var answerEl = document.querySelector('#search .wDYxhc, #search .IZ6rdc, #search .hgKElc, [data-attrid="wa:/description"]');
-    var answerBox = answerEl ? cleanLabel(answerEl.innerText || answerEl.textContent || '').slice(0, 900) : '';
+    var answerEl = document.querySelector('#m-x-content, .Y3BBE, #search .wDYxhc, #search .IZ6rdc, #search .hgKElc, [data-attrid="wa:/description"]');
+    var answerBox = answerEl ? cleanLabel(answerEl.innerText || answerEl.textContent || '').slice(0, 1200) : '';
 
     var results = [];
     var seenUrls = {};

@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  if (window.__tubePilotNav && window.__tubePilotNav.version >= 36) return;
+  if (window.__tubePilotNav && window.__tubePilotNav.version >= 37) return;
 
   if (!document.getElementById("__tp_tv_focus_reset")) {
     try {
@@ -789,7 +789,7 @@
     if (!row.length) return null;
 
     if (dir === "left" || dir === "right") {
-      let idx = row.findIndex((it) => it.el === currentEl);
+      let idx = row.findIndex((it) => it.el === currentEl || (it.el.contains && it.el.contains(currentEl)) || (currentEl.contains && currentEl.contains(it.el)));
       if (idx === -1) {
         const curCx = currentEl.getBoundingClientRect().left + currentEl.getBoundingClientRect().width / 2;
         idx = 0;
@@ -799,14 +799,24 @@
           if (dx < minDx) { minDx = dx; idx = i; }
         });
       }
-      const nextIdx = dir === "left" ? idx - 1 : idx + 1;
-      if (nextIdx >= 0 && nextIdx < row.length) {
+      if (dir === "left") {
+        const target = row[Math.max(0, idx - 1)].el;
+        try { target.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" }); } catch (_) {}
+        return focusPlayerEl(target);
+      }
+      const nextIdx = idx + 1;
+      if (nextIdx < row.length) {
         const target = row[nextIdx].el;
         try { target.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" }); } catch (_) {}
         return focusPlayerEl(target);
       }
-      // At far right edge, allow falling through to #secondary only if right sidebar exists visually to the right
-      return null;
+      // At far right edge, keep on row unless #secondary right sidebar is actually side-by-side
+      const sec = document.querySelector("#secondary");
+      const secRect = sec ? sec.getBoundingClientRect() : null;
+      if (secRect && secRect.width > 120 && secRect.left > row[idx].r.right + 16 && secRect.top < row[idx].r.bottom + 80) {
+        return null;
+      }
+      return focusPlayerEl(row[idx].el);
     }
 
     if (dir === "up") {
@@ -1690,8 +1700,14 @@
     }
   }
 
+  function resetFocus() {
+    currentEl = null;
+    lastPlayerCtrlBtn = null;
+    clearFocusRing();
+  }
+
   window.__tubePilotNav = {
-    version: 36,
+    version: 37,
     move,
     activate,
     openContextMenu,
@@ -1701,6 +1717,7 @@
     dismissOverlay,
     playerAction,
     scrollToComments,
-    clearFocusRing
+    clearFocusRing,
+    resetFocus
   };
 })();
