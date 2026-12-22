@@ -10,7 +10,7 @@
 - **Телеметрия всех фоновых вкладок (`:8778`):** `GET /api/v1/tabs` и параметр `tabId` для `GET /api/v1/snapshot?tabId=...` / `POST /api/v1/eval` позволяют читать любую открытую или фоновую вкладку напрямую.
 - **Локальное «⭐ Избранное» и вход в YouTube:** сохранение любимых видео и каналов без аккаунта Google, плюс панель извлечения кода активации (`youtube.com/tv` → `yt.be/activate`) и импорт cookies.
 - **Управление с TV-пульта (3 режима):**
-  - `D-Pad (по элементам)` — быстрая пространственная подсветка кликабельных элементов (`assets/js/tv_nav.js` v24 со стекингом sticky-шапок `#masthead-container` + `#chips-wrapper`, классической навигацией вокруг плеера 2026: 1-й `DOWN` → полоса перемотки `←/→` ±10с с рамкой `≥18px`, 2-й `DOWN` → все кнопки `.ytp-chrome-controls` включая `ytp-volume-icon`, `ytp-autonav-toggle`, `ytp-subtitles-button`, `ytp-settings-button`, `ytp-size-button`, `ytp-fullscreen-button`, и переходом к реальным комментариям `scrollToComments()`).
+  - `D-Pad (по элементам)` — быстрая пространственная подсветка кликабельных элементов (`assets/js/tv_nav.js` v25 со стекингом sticky-шапок `#masthead-container` + `#chips-wrapper`, классической навигацией вокруг плеера 2026: 1-й `DOWN` → полоса перемотки `←/→` ±10с с рамкой `≥18px`, 2-й `DOWN` → все кнопки `.ytp-chrome-controls` без `ytp-time-contents`, корректной прокруткой `.ytp-panel` и обрезкой рамки внутри меню настроек плеера `.ytp-settings-menu`, и переходом к реальным комментариям `scrollToComments()`).
   - `Виртуальный курсор` — плавный курсор с ускорением, автоскроллом у краёв экрана и тапами (`CursorOverlayView`).
   - `Плеер` — перемотка ±10 сек, пауза/воспроизведение и fullscreen.
   - Открытие TV-меню по кнопке `MENU` или длинному удержанию `OK` (`> 0.55 с`).
@@ -27,7 +27,7 @@
 python3 scripts/push_to_tv.py --discover
 
 # Отправить новый APK и запустить установку (токен из Меню → Настройки → Копировать OTA-токен):
-python3 scripts/push_to_tv.py --apk app/build/outputs/apk/debug/tubepilot-tv-v0.16.1-debug.apk --token <TOKEN>
+python3 scripts/push_to_tv.py --apk app/build/outputs/apk/debug/tubepilot-tv-v0.16.2-debug.apk --token <TOKEN>
 ```
 
 ## Сборка на устройстве (ARM64 Android / AGY)

@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  if (window.__tubePilotNav && window.__tubePilotNav.version >= 24) return;
+  if (window.__tubePilotNav && window.__tubePilotNav.version >= 25) return;
 
   if (!document.getElementById("__tp_tv_focus_reset")) {
     try {
@@ -119,18 +119,33 @@
     }
     const isProgress = !!(target.classList &&
       (target.classList.contains("ytp-progress-bar") || target.classList.contains("ytp-progress-bar-container")));
-    const minTop = getStickyHeaderBottom(target);
-    const left = Math.max(0, r.left - 2);
+    let left = Math.max(0, r.left - 2);
     let rawTop = r.top - 2;
     let rawBottom = r.bottom + 2;
+    let right = Math.min(window.innerWidth, r.right + 2);
     if (isProgress && rawBottom - rawTop < 18) {
       const midY = (rawTop + rawBottom) / 2;
       rawTop = midY - 9;
       rawBottom = midY + 9;
     }
+    let minTop = getStickyHeaderBottom(target);
+    let maxBottom = window.innerHeight;
+    let minLeft = 0;
+    let maxRight = window.innerWidth;
+    const popupClip = target.closest && target.closest(".ytp-popup.ytp-settings-menu, tp-yt-iron-dropdown");
+    if (popupClip) {
+      const pr = popupClip.getBoundingClientRect();
+      if (pr.width > 20 && pr.height > 20) {
+        minTop = Math.max(minTop, pr.top);
+        maxBottom = Math.min(maxBottom, pr.bottom);
+        minLeft = Math.max(minLeft, pr.left);
+        maxRight = Math.min(maxRight, pr.right);
+      }
+    }
+    left = Math.max(minLeft, left);
     const top = Math.max(minTop, rawTop);
-    const right = Math.min(window.innerWidth, r.right + 2);
-    const bottom = Math.min(window.innerHeight, rawBottom);
+    right = Math.min(maxRight, right);
+    const bottom = Math.min(maxBottom, rawBottom);
     if (right <= left + 4 || bottom <= top + 4) {
       clearFocusRing();
       return;
@@ -619,8 +634,9 @@
   function getPlayerControlButtons() {
     const root = document.querySelector(".html5-video-player .ytp-chrome-controls");
     if (!root) return [];
-    const btns = Array.from(root.querySelectorAll("button, a.ytp-next-button, [role='button']")).filter((b) => {
+    const btns = Array.from(root.querySelectorAll("button, a.ytp-next-button")).filter((b) => {
       if (b.disabled || b.getAttribute("aria-disabled") === "true") return false;
+      if (b.classList && b.classList.contains("ytp-time-contents")) return false;
       const r = b.getBoundingClientRect();
       if (r.width < 16 || r.height < 16) return false;
       const st = window.getComputedStyle(b);
@@ -850,19 +866,44 @@
 
     if (currentEl) {
       const scrollTarget = resolveRingTarget(currentEl);
-      const sr = scrollTarget.getBoundingClientRect();
-      const headerBottom = getStickyHeaderBottom(scrollTarget);
-      if (sr.top < headerBottom + 6) {
-        if (headerBottom > 0) {
-          window.scrollBy(0, sr.top - headerBottom - 12);
-        } else {
-          try { scrollTarget.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" }); } catch (_) {}
+      const activePopup = findOpenPopupMenu();
+      if (activePopup && activePopup.contains(scrollTarget)) {
+        // Scroll the popup's own scrollable container (.ytp-panel etc.), NOT the outer page window
+        let sc = scrollTarget.parentElement;
+        while (sc && sc !== document.body) {
+          if (sc.scrollHeight > sc.clientHeight + 2) {
+            const ov = window.getComputedStyle(sc).overflowY;
+            if (ov === "auto" || ov === "scroll" || ov === "overlay" || sc === activePopup || sc.classList.contains("ytp-panel")) {
+              break;
+            }
+          }
+          if (sc === activePopup) { sc = null; break; }
+          sc = sc.parentElement;
         }
-      } else if (sr.bottom > window.innerHeight - 16) {
-        try {
-          scrollTarget.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
-        } catch (_) {
-          try { scrollTarget.scrollIntoView(false); } catch (_) {}
+        if (sc) {
+          const er = scrollTarget.getBoundingClientRect();
+          const pr = sc.getBoundingClientRect();
+          if (er.top < pr.top + 4) {
+            sc.scrollTop = Math.max(0, sc.scrollTop - (pr.top + 6 - er.top));
+          } else if (er.bottom > pr.bottom - 4) {
+            sc.scrollTop = Math.min(sc.scrollHeight - sc.clientHeight, sc.scrollTop + (er.bottom - pr.bottom + 6));
+          }
+        }
+      } else {
+        const sr = scrollTarget.getBoundingClientRect();
+        const headerBottom = getStickyHeaderBottom(scrollTarget);
+        if (sr.top < headerBottom + 6) {
+          if (headerBottom > 0) {
+            window.scrollBy(0, sr.top - headerBottom - 12);
+          } else {
+            try { scrollTarget.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" }); } catch (_) {}
+          }
+        } else if (sr.bottom > window.innerHeight - 16) {
+          try {
+            scrollTarget.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+          } catch (_) {
+            try { scrollTarget.scrollIntoView(false); } catch (_) {}
+          }
         }
       }
       const tagLow = (currentEl.tagName || "").toLowerCase();
@@ -1258,7 +1299,7 @@
   }
 
   window.__tubePilotNav = {
-    version: 24,
+    version: 25,
     move,
     activate,
     focusCurrentOrPickDown,
