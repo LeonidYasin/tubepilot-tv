@@ -755,8 +755,8 @@
           }
         });
     },
-    runYouTubeRussianTimedCues(requestId) {
-      extractRussianTimedCues()
+    runYouTubeRussianTimedCues(requestId, targetLang) {
+      extractRussianTimedCues(targetLang)
         .then((res) => {
           if (window.TubePilotNative) {
             window.TubePilotNative.onTranscriptResult(requestId, JSON.stringify(res));
@@ -825,18 +825,20 @@
     return deduped;
   }
 
-  function withRuTlangUrl(rawUrl, forceRuTranslate) {
+  function withRuTlangUrl(rawUrl, targetLang, forceTranslate) {
+    const lang = (targetLang || "ru").toLowerCase().trim() || "ru";
     try {
       const u = new URL(rawUrl, window.location.origin);
       u.searchParams.set("fmt", "json3");
-      if (forceRuTranslate) u.searchParams.set("tlang", "ru");
+      if (forceTranslate) u.searchParams.set("tlang", lang);
       return u.toString();
     } catch (_) {
       return rawUrl;
     }
   }
 
-  async function fetchAndroidCaptionTracks(videoId) {
+  async function fetchAndroidCaptionTracks(videoId, targetLang) {
+    const hl = ((targetLang || "ru").split("-")[0] || "ru").toLowerCase();
     if (!videoId) return [];
     try {
       const resp = await fetch("/youtubei/v1/player?prettyPrint=false", {
@@ -844,7 +846,7 @@
         headers: { "Content-Type": "application/json" },
         credentials: "same-origin",
         body: JSON.stringify({
-          context: { client: { clientName: "ANDROID", clientVersion: "20.10.38", hl: "ru", gl: "RU" } },
+          context: { client: { clientName: "ANDROID", clientVersion: "20.10.38", hl: hl, gl: "RU" } },
           videoId
         })
       });
@@ -857,7 +859,9 @@
     }
   }
 
-  async function extractRussianTimedCues() {
+  async function extractRussianTimedCues(targetLangInput) {
+    const targetLang = String(targetLangInput || "ru").toLowerCase().trim() || "ru";
+    const baseLang = targetLang.split("-")[0];
     const videoId = resolveCurrentVideoId();
     const mp = getActivePlayer();
     let pr = null;
@@ -867,16 +871,16 @@
 
     let tracks = pr?.captions?.playerCaptionsTracklistRenderer?.captionTracks || [];
     if ((!Array.isArray(tracks) || tracks.length === 0) && videoId) {
-      tracks = await fetchAndroidCaptionTracks(videoId);
+      tracks = await fetchAndroidCaptionTracks(videoId, baseLang);
     }
     let bestTrack = null;
-    let isNativeRu = false;
+    let isNativeTarget = false;
     if (Array.isArray(tracks) && tracks.length > 0) {
-      bestTrack = tracks.find((t) => String(t.languageCode || "").toLowerCase().startsWith("ru") && t.kind !== "asr")
-        || tracks.find((t) => String(t.languageCode || "").toLowerCase().startsWith("ru"))
+      bestTrack = tracks.find((t) => String(t.languageCode || "").toLowerCase().startsWith(baseLang) && t.kind !== "asr")
+        || tracks.find((t) => String(t.languageCode || "").toLowerCase().startsWith(baseLang))
         || null;
       if (bestTrack) {
-        isNativeRu = true;
+        isNativeTarget = true;
       } else {
         bestTrack = tracks.find((t) => String(t.languageCode || "").toLowerCase().startsWith("en")) || tracks[0];
       }
@@ -884,7 +888,7 @@
 
     if (bestTrack && bestTrack.baseUrl) {
       try {
-        const targetUrl = withRuTlangUrl(bestTrack.baseUrl, !isNativeRu);
+        const targetUrl = withRuTlangUrl(bestTrack.baseUrl, baseLang, !isNativeTarget);
         const resp = await fetch(targetUrl, { credentials: "same-origin" });
         if (resp && resp.ok) {
           const body = await resp.text();
@@ -893,8 +897,8 @@
             return {
               ok: true,
               videoId,
-              language: isNativeRu ? (bestTrack.languageCode || "ru") : `${bestTrack.languageCode || "auto"}->ru`,
-              translatedToRu: !isNativeRu,
+              language: isNativeTarget ? (bestTrack.languageCode || baseLang) : `${bestTrack.languageCode || "auto"}->${baseLang}`,
+              translatedToRu: !isNativeTarget,
               cues
             };
           }
@@ -903,23 +907,24 @@
     }
 
     const cached = (videoId && cache[videoId]) || cache.__latest || null;
-    if (cached && cached.url && cached.lang && !String(cached.lang).toLowerCase().startsWith("ru")) {
+    if (cached && cached.url && cached.lang) {
+      const needTranslate = !String(cached.lang).toLowerCase().startsWith(baseLang);
       try {
-        const ruUrl = withRuTlangUrl(cached.url, true);
-        const resp = await fetch(ruUrl, { credentials: "same-origin" });
+        const langUrl = withRuTlangUrl(cached.url, baseLang, needTranslate);
+        const resp = await fetch(langUrl, { credentials: "same-origin" });
         if (resp && resp.ok) {
           const body = await resp.text();
           const cues = parseTimedTextCues(body);
           if (cues.length > 0) {
-            return { ok: true, videoId, language: `${cached.lang}->ru`, translatedToRu: true, cues };
+            return { ok: true, videoId, language: needTranslate ? `${cached.lang}->${baseLang}` : cached.lang, translatedToRu: needTranslate, cues };
           }
         }
       } catch (_) {}
     }
-    if (cached && cached.body) {
+    if (cached && cached.body && (!cached.lang || String(cached.lang).toLowerCase().startsWith(baseLang))) {
       const cues = parseTimedTextCues(cached.body);
       if (cues.length > 0) {
-        return { ok: true, videoId, language: cached.lang || "ru", translatedToRu: false, cues };
+        return { ok: true, videoId, language: cached.lang || baseLang, translatedToRu: false, cues };
       }
     }
 

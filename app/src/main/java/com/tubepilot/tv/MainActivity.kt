@@ -303,6 +303,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         prefs = AppPrefs(this)
         jsOverrides = JsOverrideManager(filesDir) { loadAsset(it) }
+        jsOverrides.ensureForBuild(BuildConfig.VERSION_CODE)
         applyNightModeOnly()
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
@@ -2047,12 +2048,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val onWatch = !isTvPage && isYouTubeVideoUrl(url)
         val hasAnyVideo = isYouTubeVideoUrl(url)
         tbComments.visibility = if (onWatch) View.VISIBLE else View.GONE
+        val ttsLangUp = prefs.liveTtsTargetLang.uppercase()
         tbTtsDub.visibility = if (hasAnyVideo) View.VISIBLE else View.GONE
         tbTtsDub.text = if (prefs.liveSubtitleTtsEnabled) {
-            if (prefs.liveTtsOrigVolumePercent <= 0) "🗣 🔇" else "🗣 ${prefs.liveTtsOrigVolumePercent}%"
+            if (prefs.liveTtsOrigVolumePercent <= 0) "🗣 $ttsLangUp 🔇▾" else "🗣 $ttsLangUp ${prefs.liveTtsOrigVolumePercent}%▾"
         } else {
-            "🗣"
+            "🗣 Озвучка"
         }
+        tbTtsDub.contentDescription = "Настройки озвучки субтитров (язык, голос, громкость, скорость)"
         tbTtsDub.setTextColor(
             ContextCompat.getColor(
                 this,
@@ -2332,10 +2335,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         btnSelectAiProvider.text = "🤖 ИИ / Открыть вкладку: ${provider.name}"
         val showReturnYt = !isMainYouTubeVisible() || youtubeWebView.url.orEmpty().contains("youtube.com/tv")
         btnReturnYoutube.visibility = if (showReturnYt) View.VISIBLE else View.GONE
+        val langUp = prefs.liveTtsTargetLang.uppercase()
         btnToggleLiveSubTts.text = if (prefs.liveSubtitleTtsEnabled) {
-            "🗣 Автоозвучка субтитров (TTS RU): Вкл"
+            "🗣 Автоозвучка субтитров ($langUp): Вкл"
         } else {
-            "🗣 Автоозвучка субтитров (TTS RU): Выкл"
+            "🗣 Автоозвучка субтитров ($langUp): Выкл"
         }
         btnToggleLiveSubTts.setTextColor(
             ContextCompat.getColor(
@@ -2345,7 +2349,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         )
         val volTxt = if (prefs.liveTtsOrigVolumePercent <= 0) "0% (выкл)" else "${prefs.liveTtsOrigVolumePercent}%"
         val vShort = prefs.liveTtsVoiceName.ifBlank { "по умолч." }.take(18)
-        btnLiveTtsSettings.text = "🎚 Озвучка: звук $volTxt • ${prefs.liveTtsSpeedPercent}% • $vShort"
+        btnLiveTtsSettings.text = "🎚 Озвучка [$langUp]: звук $volTxt • ${prefs.liveTtsSpeedPercent}% • $vShort"
     }
 
     private fun refreshMenuStatus() {
@@ -3621,11 +3625,46 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         tts?.stop()
     }
 
-    private fun availableRussianTtsVoices(): List<android.speech.tts.Voice> {
+    private val liveTtsLangChoices: List<Pair<String, String>> = listOf(
+        "ru" to "Русский (RU)",
+        "en" to "English (EN)",
+        "uk" to "Українська (UK)",
+        "de" to "Deutsch (DE)",
+        "es" to "Español (ES)",
+        "fr" to "Français (FR)",
+        "it" to "Italiano (IT)",
+        "pt" to "Português (PT)",
+        "pl" to "Polski (PL)",
+        "tr" to "Türkçe (TR)"
+    )
+
+    private fun ttsLocaleForCode(langCode: String): Locale {
+        return when (langCode.lowercase().trim()) {
+            "ru" -> Locale("ru", "RU")
+            "en" -> Locale.US
+            "uk" -> Locale("uk", "UA")
+            "de" -> Locale.GERMANY
+            "es" -> Locale("es", "ES")
+            "fr" -> Locale.FRANCE
+            "it" -> Locale.ITALY
+            "pt" -> Locale("pt", "BR")
+            "pl" -> Locale("pl", "PL")
+            "tr" -> Locale("tr", "TR")
+            else -> Locale(langCode.lowercase().trim())
+        }
+    }
+
+    private fun liveTtsLangLabel(langCode: String): String {
+        return liveTtsLangChoices.firstOrNull { it.first.equals(langCode, ignoreCase = true) }?.second
+            ?: langCode.uppercase()
+    }
+
+    private fun availableTtsVoicesForLang(langCode: String = prefs.liveTtsTargetLang): List<android.speech.tts.Voice> {
         val all = runCatching { tts?.voices?.toList().orEmpty() }.getOrDefault(emptyList())
         if (all.isEmpty()) return emptyList()
-        val ru = all.filter { it.locale?.language.equals("ru", ignoreCase = true) }
-        val pool = if (ru.isNotEmpty()) ru else all
+        val base = langCode.lowercase().substringBefore('-').ifBlank { "ru" }
+        val filtered = all.filter { it.locale?.language.equals(base, ignoreCase = true) }
+        val pool = if (filtered.isNotEmpty()) filtered else all
         return pool.sortedWith(
             compareBy<android.speech.tts.Voice> { it.isNetworkConnectionRequired }
                 .thenByDescending { it.quality }
@@ -3633,28 +3672,36 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         )
     }
 
+    private fun availableRussianTtsVoices(): List<android.speech.tts.Voice> =
+        availableTtsVoicesForLang(prefs.liveTtsTargetLang)
+
     private fun friendlyTtsVoiceLabel(v: android.speech.tts.Voice): String {
         val shortName = v.name
-            .removePrefix("ru-ru-x-")
-            .removePrefix("ru-RU-language")
+            .replace(Regex("^[a-z]{2}-[a-z]{2}-x-", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("^[a-z]{2}-[A-Z]{2}-language$"), "системный")
             .ifBlank { v.name }
             .take(28)
         val net = if (v.isNetworkConnectionRequired) "онлайн" else "оффлайн"
-        val loc = v.locale?.toLanguageTag() ?: "ru"
+        val loc = v.locale?.toLanguageTag() ?: prefs.liveTtsTargetLang
         return "$loc • $shortName ($net)"
     }
 
     private fun applySelectedTtsVoice() {
         val engine = tts ?: return
+        val baseLang = prefs.liveTtsTargetLang.lowercase().substringBefore('-').ifBlank { "ru" }
         val wanted = prefs.liveTtsVoiceName
         if (wanted.isNotBlank()) {
-            val match = runCatching { engine.voices?.firstOrNull { it.name == wanted } }.getOrNull()
+            val match = runCatching {
+                engine.voices?.firstOrNull {
+                    it.name == wanted && it.locale?.language.equals(baseLang, ignoreCase = true)
+                }
+            }.getOrNull()
             if (match != null) {
                 runCatching { engine.voice = match }
                 return
             }
         }
-        engine.setLanguage(Locale("ru", "RU"))
+        engine.setLanguage(ttsLocaleForCode(baseLang))
     }
 
     private fun applyLiveVideoVolumeImmediate() {
@@ -3672,8 +3719,53 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         youtubeWebView.evaluateJavascript(js, null)
     }
 
+    private fun selectLiveTtsLanguage(langCode: String) {
+        val clean = langCode.lowercase().trim().ifBlank { "ru" }
+        if (prefs.liveTtsTargetLang != clean) {
+            prefs.liveTtsTargetLang = clean
+            val compatible = availableTtsVoicesForLang(clean).any { it.name == prefs.liveTtsVoiceName }
+            if (!compatible) prefs.liveTtsVoiceName = ""
+            liveSubCuesVideoId = ""
+            liveSubFailedVideoId = ""
+            liveSubCues = emptyList()
+            liveSubLastIdx = -1
+            liveSubLastDomText = ""
+            stopAndClearLiveTts()
+        }
+        applySelectedTtsVoice()
+        updateMenuLabels()
+        updateTvModeBarForUrl(youtubeWebView.url.orEmpty())
+        refreshMenuStatus()
+        if (prefs.liveSubtitleTtsEnabled) {
+            syncLiveSubtitleTtsState()
+        }
+        toast("Язык озвучки: ${liveTtsLangLabel(clean)}")
+    }
+
+    private fun showLiveTtsLanguageDialog(returnToSettings: Boolean = false) {
+        val cur = prefs.liveTtsTargetLang
+        val opts = liveTtsLangChoices.map { (code, label) ->
+            val mark = if (cur.equals(code, ignoreCase = true)) "✓ " else ""
+            val voicesCount = availableTtsVoicesForLang(code).count {
+                it.locale?.language.equals(code, ignoreCase = true)
+            }
+            "${mark}🌐 $label • голосов: $voicesCount" to {
+                selectLiveTtsLanguage(code)
+                closeTvModal()
+                if (returnToSettings) showLiveTtsSettingsDialog() else showLiveTtsQuickMenu()
+            }
+        }
+        showTvChoiceModal(
+            title = "🌐 Язык автоозвучки и субтитров",
+            subtitle = "Выберите язык перевода титров (tlang) и синтеза речи TTS:",
+            options = opts
+        )
+    }
+
     private fun showLiveTtsQuickMenu() {
         val curPct = prefs.liveTtsOrigVolumePercent
+        val langLabel = liveTtsLangLabel(prefs.liveTtsTargetLang)
+        val voicesCount = availableTtsVoicesForLang().size
         val muteOpt = if (curPct <= 0) {
             "🔊 Вернуть громкость оригинала (10%)" to {
                 prefs.liveTtsOrigVolumePercent = 10
@@ -3690,19 +3782,23 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 updateMenuLabels()
                 updateTvModeBarForUrl(youtubeWebView.url.orEmpty())
                 closeTvModal()
-                toast("Оригинал выключен (0%), играет только русская озвучка")
+                toast("Оригинал выключен (0%), играет только озвучка")
             }
         }
         showTvChoiceModal(
-            title = "🗣 Озвучка субтитров (RU)",
-            subtitle = "Громкость оригинала: ${curPct}% • Скорость речи: ${prefs.liveTtsSpeedPercent}%",
+            title = "🗣 Озвучка: $langLabel",
+            subtitle = "Оригинал: ${curPct}% • Скорость: ${prefs.liveTtsSpeedPercent}% • Вариантов голоса: $voicesCount",
             options = listOf(
-                muteOpt,
-                "🎚 Громкость (0%–100%), голос и скорость..." to {
+                "🎙 Выбор голоса ($voicesCount), громкости (0–100%) и скорости..." to {
                     closeTvModal()
                     showLiveTtsSettingsDialog()
                 },
-                "⏹ Выключить русскую озвучку" to {
+                "🌐 Сменить язык озвучки ($langLabel)..." to {
+                    closeTvModal()
+                    showLiveTtsLanguageDialog(returnToSettings = false)
+                },
+                muteOpt,
+                "⏹ Выключить автоозвучку" to {
                     closeTvModal()
                     toggleLiveSubtitleTts(forceState = false)
                 }
@@ -3713,13 +3809,19 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private fun showLiveTtsSettingsDialog() {
         val volPresets = listOf(0 to "0% (совсем без звука оригинала)", 5 to "5%", 10 to "10%", 20 to "20%", 35 to "35%", 50 to "50%", 100 to "100% (полная)")
         val speedPresets = listOf(85, 100, 110, 125, 140, 160)
-        val voices = availableRussianTtsVoices()
+        val curLang = prefs.liveTtsTargetLang
+        val langLabel = liveTtsLangLabel(curLang)
+        val voices = availableTtsVoicesForLang(curLang)
 
         val options = mutableListOf<Pair<String, () -> Unit>>()
         options += (if (prefs.liveSubtitleTtsEnabled) "⏸ Выключить автоозвучку субтитров" else "▶ Включить автоозвучку субтитров") to {
             toggleLiveSubtitleTts()
             closeTvModal()
             showLiveTtsSettingsDialog()
+        }
+        options += "🌐 Язык озвучки: $langLabel (сменить)" to {
+            closeTvModal()
+            showLiveTtsLanguageDialog(returnToSettings = true)
         }
         volPresets.forEach { (pct, label) ->
             val mark = if (prefs.liveTtsOrigVolumePercent == pct) "✓ " else ""
@@ -3744,12 +3846,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }
         }
         val defMark = if (prefs.liveTtsVoiceName.isBlank()) "✓ " else ""
-        options += "${defMark}🎙 Голос: По умолчанию (система ru-RU)" to {
+        options += "${defMark}🎙 Голос: По умолчанию ($langLabel)" to {
             prefs.liveTtsVoiceName = ""
             applySelectedTtsVoice()
             updateMenuLabels()
             tts?.setSpeechRate(prefs.liveTtsSpeedPercent / 100f)
-            tts?.speak("Выбран системный русский голос", TextToSpeech.QUEUE_FLUSH, null, "tp_voice_test")
+            val sample = if (curLang == "ru") "Выбран системный русский голос" else "System TTS voice selected"
+            tts?.speak(sample, TextToSpeech.QUEUE_FLUSH, null, "tp_voice_test")
             closeTvModal()
             showLiveTtsSettingsDialog()
         }
@@ -3760,20 +3863,21 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 applySelectedTtsVoice()
                 updateMenuLabels()
                 tts?.setSpeechRate(prefs.liveTtsSpeedPercent / 100f)
-                tts?.speak("Проверка выбранного русского голоса", TextToSpeech.QUEUE_FLUSH, null, "tp_voice_test")
+                val sample = if (curLang == "ru") "Проверка выбранного русского голоса" else "Testing selected voice"
+                tts?.speak(sample, TextToSpeech.QUEUE_FLUSH, null, "tp_voice_test")
                 closeTvModal()
                 showLiveTtsSettingsDialog()
             }
         }
 
         val hintText = if (voices.size <= 1) {
-            "\nСейчас в системе найден голосов для RU: ${voices.size}. Для мужских/женских голосов можно скачать пакеты в Настройках TTS Android или установить RHVoice."
+            "\nСейчас найдено голосов для ${curLang.uppercase()}: ${voices.size}. Доп. пакеты можно скачать в Настройках TTS Android или RHVoice."
         } else {
-            "\nНайдено русских голосов: ${voices.size}. Нажмите любой для проверки и выбора."
+            "\nНайдено вариантов голоса (${curLang.uppercase()}): ${voices.size}. Нажмите любой для проверки и выбора."
         }
         showTvChoiceModal(
-            title = "🎚 Настройки озвучки (TTS RU)",
-            subtitle = "Удерживайте BACK (>0.5с) на пульте для вызова меню в любой момент.$hintText",
+            title = "🎚 Настройки озвучки ($langLabel)",
+            subtitle = "Удерживайте BACK (>0.5с) на пульте или нажмите Вверх до панели.$hintText",
             options = options,
             footerActions = listOf(
                 "⚙️ Настройки TTS Android" to {
@@ -3821,8 +3925,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 updateTvModeBarForUrl(youtubeWebView.url.orEmpty())
                 return
             }
-            tts?.setLanguage(Locale("ru", "RU"))
-            toast("🗣 Автоозвучка субтитров на русском включена")
+            applySelectedTtsVoice()
+            toast("🗣 Автоозвучка (${liveTtsLangLabel(prefs.liveTtsTargetLang)}) включена")
             syncLiveSubtitleTtsState()
         }
         updateMenuLabels()
@@ -4008,10 +4112,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             val reqId = "tts_cues_${seq.getAndIncrement()}"
             val deferred = CompletableDeferred<JSONObject>()
             transcriptCallbacks[reqId] = deferred
+            val targetLang = prefs.liveTtsTargetLang
             mainHandler.post {
                 youtubeWebView.evaluateJavascript(extractorJs(), null)
                 youtubeWebView.evaluateJavascript(
-                    "window.__tubePilotExtractor && window.__tubePilotExtractor.runYouTubeRussianTimedCues(${JSONObject.quote(reqId)});",
+                    "window.__tubePilotExtractor && window.__tubePilotExtractor.runYouTubeRussianTimedCues(${JSONObject.quote(reqId)}, ${JSONObject.quote(targetLang)});",
                     null
                 )
             }
@@ -6127,6 +6232,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 put("timestampsChipsCount", readerTimestampsRow.childCount)
                 put("fullscreen", customView != null || isNativePlayerVisible())
                 put("liveSubtitleTts", prefs.liveSubtitleTtsEnabled)
+                put("liveTtsTargetLang", prefs.liveTtsTargetLang)
                 put("liveSubCuesCount", liveSubCues.size)
                 put("liveTtsQueueSize", pendingTtsUtteranceIds.size)
                 put("liveTtsOrigVolumePercent", prefs.liveTtsOrigVolumePercent)

@@ -55,6 +55,22 @@ class JsOverrideManager(
     }
 
     private val overrideDir: File = File(filesDir, "js_overrides")
+    private var activeBuildVersionCode: Int = 0
+
+    fun ensureForBuild(versionCode: Int) {
+        activeBuildVersionCode = versionCode
+        val stamp = File(overrideDir, ".version_code")
+        val recorded = runCatching { stamp.readText(Charsets.UTF_8).trim().toIntOrNull() }.getOrNull()
+        if (recorded != null && recorded != versionCode) {
+            clearOverride(null)
+        }
+        if (overrideDir.exists() || stamp.exists()) {
+            runCatching {
+                if (!overrideDir.exists()) overrideDir.mkdirs()
+                stamp.writeText(versionCode.toString(), Charsets.UTF_8)
+            }
+        }
+    }
 
     fun loadModule(nameOrPath: String): String {
         val meta = resolveModule(nameOrPath)
@@ -88,6 +104,9 @@ class JsOverrideManager(
             return JSONObject().put("ok", false).put("error", "Empty JS code")
         }
         if (!overrideDir.exists()) overrideDir.mkdirs()
+        if (activeBuildVersionCode > 0) {
+            runCatching { File(overrideDir, ".version_code").writeText(activeBuildVersionCode.toString(), Charsets.UTF_8) }
+        }
         val file = File(overrideDir, meta.fileName)
         file.writeText(code, Charsets.UTF_8)
         return JSONObject()

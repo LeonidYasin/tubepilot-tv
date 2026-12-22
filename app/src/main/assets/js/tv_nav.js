@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  if (window.__tubePilotNav && window.__tubePilotNav.version >= 38) return;
+  if (window.__tubePilotNav && window.__tubePilotNav.version >= 39) return;
 
   if (!document.getElementById("__tp_tv_focus_reset")) {
     try {
@@ -15,6 +15,8 @@
   let currentEl = null;
   let lastWakeTs = 0;
   let lastTvWatchWakeTs = 0;
+  let tvWatchUpStreak = 0;
+  let tvWatchUpTs = 0;
   let lastNavHref = location.href;
   let settleTimer = 0;
   let tvTopCheckTimer = 0;
@@ -626,10 +628,46 @@
     const wdBefore = document.querySelector("ytlr-watch-default");
     const wasWatchHidden = !!(wdBefore && wdBefore.classList && wdBefore.classList.contains("w5tnte"));
     const aeBefore = document.activeElement;
-    const wasOnWatchSeekBar = !!(
-      (beforeEl && (beforeEl.tagName === "YTLR-MULTI-MARKERS-PLAYER-BAR-RENDERER" || beforeEl.tagName === "YTLR-PROGRESS-BAR" || (beforeEl.closest && beforeEl.closest("ytlr-multi-markers-player-bar-renderer, ytlr-progress-bar")))) ||
-      (aeBefore && (aeBefore.tagName === "YTLR-MULTI-MARKERS-PLAYER-BAR-RENDERER" || aeBefore.tagName === "YTLR-PROGRESS-BAR" || (aeBefore.closest && aeBefore.closest("ytlr-multi-markers-player-bar-renderer, ytlr-progress-bar"))))
+    const onTvWatch = beforeHref.indexOf("/watch") !== -1;
+    const hasOpenTvDialog = !!Array.from(
+      document.querySelectorAll("ytlr-overlay-section-renderer, ytlr-overlay-panel-renderer, [role='dialog']")
+    ).find((d) => {
+      const r = d.getBoundingClientRect();
+      return r.width > 40 && r.height > 40;
+    });
+
+    const isSeekBarNode = (el) => !!(
+      el && (
+        el.tagName === "YTLR-MULTI-MARKERS-PLAYER-BAR-RENDERER" ||
+        el.tagName === "YTLR-PROGRESS-BAR" ||
+        (el.closest && el.closest("ytlr-multi-markers-player-bar-renderer, ytlr-progress-bar"))
+      )
     );
+    const isChapterNode = (el) => !!(
+      el && (
+        el.tagName === "YTLR-CHAPTER-RENDERER" ||
+        (el.closest && el.closest("ytlr-chapter-renderer, yt-horizontal-list-renderer"))
+      )
+    );
+    const wasOnWatchSeekBar = isSeekBarNode(beforeEl) || isSeekBarNode(aeBefore);
+    const wasOnWatchChapters = isChapterNode(beforeEl) || isChapterNode(aeBefore) ||
+      !!(wdBefore && wdBefore.classList && wdBefore.classList.contains("LRnN2e"));
+
+    if (dir === "up" && onTvWatch && !hasOpenTvDialog) {
+      const now = Date.now();
+      tvWatchUpStreak = (now - tvWatchUpTs < 6500) ? (tvWatchUpStreak + 1) : 1;
+      tvWatchUpTs = now;
+      if (wasOnWatchSeekBar || wasOnWatchChapters || (wasWatchHidden && tvWatchUpStreak >= 2)) {
+        tvWatchUpStreak = 0;
+        clearFocusRing();
+        if (window.TubePilotNative && typeof window.TubePilotNative.focusTopBar === "function") {
+          window.TubePilotNative.focusTopBar();
+        }
+        return JSON.stringify({ ok: true, hitTopEdge: true, leanback: true });
+      }
+    } else {
+      tvWatchUpStreak = 0;
+    }
 
     dispatchTvKey(pair[0], pair[1]);
 
@@ -648,11 +686,12 @@
         (Math.abs(beforeRect.top - afterRect.top) > 3 || Math.abs(beforeRect.left - afterRect.left) > 3));
       const anythingChanged = beforeEl !== afterEl || movedRect || beforeHref !== location.href || beforeSig !== afterSig;
 
-      // On youtube.com/tv#/watch, UP from the SeekBar closes the OSD back into w5tnte instead of moving higher;
-      // treat UP from SeekBar (or OSD-close on UP) as reaching the top edge so user jumps straight to TubePilot toolbar!
-      const escapedWatchTop = dir === "up" && location.href.indexOf("/watch") !== -1 && (wasOnWatchSeekBar || (!wasWatchHidden && isWatchHiddenNow));
+      // On youtube.com/tv#/watch, UP from SeekBar/Chapters/collapsed OSD should reach TubePilot toolbar instead of looping
+      const escapedWatchTop = dir === "up" && onTvWatch && !hasOpenTvDialog &&
+        (wasOnWatchSeekBar || wasOnWatchChapters || (!wasWatchHidden && isWatchHiddenNow));
 
-      if (dir === "up" && (!anythingChanged || escapedWatchTop)) {
+      if (dir === "up" && !hasOpenTvDialog && (!anythingChanged || escapedWatchTop)) {
+        tvWatchUpStreak = 0;
         clearFocusRing();
         if (window.TubePilotNative && typeof window.TubePilotNative.focusTopBar === "function") {
           window.TubePilotNative.focusTopBar();
@@ -911,8 +950,7 @@
         return focusPlayerEl(video, "+10 сек");
       } else if (dir === "up") {
         if (document.fullscreenElement) return focusPlayerEl(video, "Видео");
-        if (isAutohide) return focusPlayerEl(video, "Видео");
-        // Fall through to spatial nav to reach masthead / TubePilot toolbar
+        // Fall through to spatial nav to reach masthead / TubePilot toolbar even when ytp-autohide is active
         return null;
       }
       return null;
@@ -1458,6 +1496,19 @@
       } catch (_) {}
     }
 
+    if (isYoutubeTvPage()) {
+      const tvPanels = Array.from(document.querySelectorAll("ytlr-overlay-section-renderer, ytlr-overlay-panel-renderer, [role='dialog']"));
+      const hasTvPanel = tvPanels.some((d) => isVisibleOverlay(d) && d.getBoundingClientRect().width > 40);
+      if (hasTvPanel) {
+        try {
+          ["keydown", "keyup"].forEach((ev) => {
+            document.dispatchEvent(new KeyboardEvent(ev, { key: "Escape", code: "Escape", keyCode: 27, which: 27, bubbles: true, cancelable: true }));
+          });
+          return JSON.stringify({ dismissed: true, what: "yt_tv_overlay_esc" });
+        } catch (_) {}
+      }
+    }
+
     const paperDlgs = document.querySelectorAll(
       "tp-yt-paper-dialog:not([aria-hidden='true']), ytd-popup-container tp-yt-paper-dialog, [role='dialog']"
     );
@@ -1720,7 +1771,7 @@
   }
 
   window.__tubePilotNav = {
-    version: 38,
+    version: 39,
     move,
     activate,
     openContextMenu,

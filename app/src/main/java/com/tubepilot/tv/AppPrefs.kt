@@ -179,6 +179,10 @@ class AppPrefs(context: Context) {
         get() = prefs.getInt("live_tts_speed_pct", 110).coerceIn(75, 180)
         set(value) = prefs.edit().putInt("live_tts_speed_pct", value.coerceIn(75, 180)).apply()
 
+    var liveTtsTargetLang: String
+        get() = prefs.getString("live_tts_target_lang", "ru")?.ifBlank { "ru" } ?: "ru"
+        set(value) = prefs.edit().putString("live_tts_target_lang", value.trim().lowercase().ifBlank { "ru" }).apply()
+
     var tunXboxBaseUrl: String
         get() = prefs.getString("tunxbox_url", "http://127.0.0.1:8766") ?: "http://127.0.0.1:8766"
         set(value) = prefs.edit().putString("tunxbox_url", value.trim().trimEnd('/')).apply()
