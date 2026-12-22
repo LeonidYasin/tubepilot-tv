@@ -1281,7 +1281,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         "utf-8",
                         204,
                         "No Content",
-                        emptyMap(),
+                        mapOf("Access-Control-Allow-Origin" to "*"),
                         java.io.ByteArrayInputStream(ByteArray(0))
                     )
                 }
@@ -5262,6 +5262,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         }
                     }
                     "close_native" -> closeNativePlayer(suppressCurrent = true)
+                    "scroll_comments" -> activeWebView().evaluateJavascript("window.__tubePilotNav && window.__tubePilotNav.scrollToComments()", null)
                     "native_seek" -> nativePlayer.seekToMs(req.optLong("positionMs", 0L))
                     "native_speed" -> nativePlayer.setSpeed(req.optDouble("speed", 1.0).toFloat())
                     "native_quality" -> nativePlayer.selectHeight(req.optInt("height", 1080))

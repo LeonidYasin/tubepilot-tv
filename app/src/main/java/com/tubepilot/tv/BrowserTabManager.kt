@@ -94,7 +94,7 @@ class BrowserTabManager(
                         "utf-8",
                         204,
                         "No Content",
-                        emptyMap(),
+                        mapOf("Access-Control-Allow-Origin" to "*"),
                         java.io.ByteArrayInputStream(ByteArray(0))
                     )
                 }

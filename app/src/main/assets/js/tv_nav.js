@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  if (window.__tubePilotNav && window.__tubePilotNav.version >= 21) return;
+  if (window.__tubePilotNav && window.__tubePilotNav.version >= 22) return;
 
   if (!document.getElementById("__tp_tv_focus_reset")) {
     try {
@@ -1046,8 +1046,26 @@
     }
   }, 700);
 
+  function scrollToComments() {
+    const c = document.querySelector("ytd-comments, #comments, ytm-comment-section-renderer");
+    if (c) {
+      try { c.scrollIntoView({ behavior: "instant", block: "start" }); } catch (_) { c.scrollIntoView(true); }
+    } else {
+      window.scrollBy(0, 600);
+    }
+    setTimeout(() => {
+      const target = document.querySelector("ytd-comment-thread-renderer #content-text, ytd-comment-thread-renderer a#author-text, ytm-comment-thread-renderer, #comments");
+      if (target) {
+        currentEl = target;
+        try { target.focus({ preventScroll: true }); } catch (_) {}
+        drawRingFor(target);
+      }
+    }, 900);
+    return JSON.stringify({ ok: !!c });
+  }
+
   window.__tubePilotNav = {
-    version: 21,
+    version: 22,
     move,
     activate,
     focusCurrentOrPickDown,
@@ -1055,6 +1073,7 @@
     submitActiveInput,
     dismissOverlay,
     playerAction,
+    scrollToComments,
     clearFocusRing
   };
 })();
