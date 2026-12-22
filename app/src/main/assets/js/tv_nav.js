@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  if (window.__tubePilotNav && window.__tubePilotNav.version >= 28) return;
+  if (window.__tubePilotNav && window.__tubePilotNav.version >= 29) return;
 
   if (!document.getElementById("__tp_tv_focus_reset")) {
     try {
@@ -132,7 +132,7 @@
     let maxBottom = window.innerHeight;
     let minLeft = 0;
     let maxRight = window.innerWidth;
-    const popupClip = target.closest && target.closest(".ytp-popup.ytp-settings-menu, tp-yt-iron-dropdown");
+    const popupClip = target.closest && target.closest(".ytp-popup.ytp-settings-menu, tp-yt-iron-dropdown, #guide-inner-content, tp-yt-app-drawer[opened]");
     if (popupClip) {
       const pr = popupClip.getBoundingClientRect();
       if (pr.width > 20 && pr.height > 20) {
@@ -266,6 +266,11 @@
         return dd;
       }
     }
+    const drawer = document.querySelector("tp-yt-app-drawer[opened], #guide[opened]");
+    if (drawer && drawer.offsetWidth > 80 && drawer.offsetHeight > 120 && window.getComputedStyle(drawer).display !== "none" &&
+      drawer.querySelector("ytd-guide-entry-renderer a#endpoint, ytd-guide-entry-renderer a")) {
+      return drawer.querySelector("#guide-content, #contentContainer") || drawer;
+    }
     return null;
   }
 
@@ -275,18 +280,23 @@
     }
 
     const openPopup = findOpenPopupMenu();
-    const selector = openPopup ? [
-      ".ytp-menuitem",
-      "[role='menuitem']",
-      "[role='menuitemcheckbox']",
-      "[role='menuitemradio']",
-      "ytd-menu-service-item-renderer",
-      "ytd-menu-navigation-item-renderer",
-      "tp-yt-paper-item",
-      "a[href]",
-      "button",
-      "input[type='range']"
-    ].join(",") : [
+    const selector = openPopup ? (
+      (openPopup.id === "guide-content" || openPopup.id === "contentContainer" || openPopup.tagName === "TP-YT-APP-DRAWER") ? [
+        "ytd-guide-entry-renderer a#endpoint",
+        "ytd-guide-entry-renderer a[href]"
+      ].join(",") : [
+        ".ytp-menuitem",
+        "[role='menuitem']",
+        "[role='menuitemcheckbox']",
+        "[role='menuitemradio']",
+        "ytd-menu-service-item-renderer",
+        "ytd-menu-navigation-item-renderer",
+        "tp-yt-paper-item",
+        "a[href]",
+        "button",
+        "input[type='range']"
+      ].join(",")
+    ) : [
       "a.ytLockupViewModelContentImage",
       "ytd-rich-item-renderer a#video-title-link",
       "ytd-compact-video-renderer a#video-title",
@@ -886,7 +896,7 @@
         while (sc && sc !== document.body) {
           if (sc.scrollHeight > sc.clientHeight + 2) {
             const ov = window.getComputedStyle(sc).overflowY;
-            if (ov === "auto" || ov === "scroll" || ov === "overlay" || sc === activePopup || sc.classList.contains("ytp-panel")) {
+            if (ov === "auto" || ov === "scroll" || ov === "overlay" || sc === activePopup || sc.classList.contains("ytp-panel") || sc.id === "guide-inner-content") {
               break;
             }
           }
@@ -1047,14 +1057,24 @@
     } else {
       try {
         if (location.pathname.indexOf("/watch") === 0) wakeUpYouTubePlayerControls();
-        const clickTarget = (tag === "yt-chip-cloud-chip-renderer" ||
-          (currentEl.querySelector && currentEl.querySelector("button.ytChipShapeButtonReset")))
-          ? (currentEl.querySelector("button.ytChipShapeButtonReset, button, [role='tab']") || currentEl)
-          : currentEl;
-        if (typeof clickTarget.click === "function") {
-          clickTarget.click();
+        const inMiniGuide = currentEl.closest && currentEl.closest("ytd-mini-guide-entry-renderer");
+        const isMiniMore = inMiniGuide && (
+          currentEl.getAttribute("href") === "#" ||
+          /ещё|more/i.test(currentEl.getAttribute("aria-label") || currentEl.innerText || "")
+        );
+        if (isMiniMore) {
+          const guideBtn = document.querySelector("#guide-button button, button[aria-label*='Гид' i], button[aria-label*='Guide' i]");
+          if (guideBtn) guideBtn.click();
         } else {
-          clickTarget.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+          const clickTarget = (tag === "yt-chip-cloud-chip-renderer" ||
+            (currentEl.querySelector && currentEl.querySelector("button.ytChipShapeButtonReset")))
+            ? (currentEl.querySelector("button.ytChipShapeButtonReset, button, [role='tab']") || currentEl)
+            : currentEl;
+          if (typeof clickTarget.click === "function") {
+            clickTarget.click();
+          } else {
+            clickTarget.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+          }
         }
       } catch (_) {}
     }
@@ -1178,6 +1198,10 @@
     );
     if (openPopup && isVisibleOverlay(openPopup)) {
       try {
+        if (typeof openPopup.close === "function") {
+          openPopup.close();
+          return JSON.stringify({ dismissed: true, what: "popup_menu_close" });
+        }
         document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, which: 27, bubbles: true }));
         document.dispatchEvent(new KeyboardEvent("keyup", { key: "Escape", code: "Escape", keyCode: 27, which: 27, bubbles: true }));
         if (document.body) document.body.click();
@@ -1372,7 +1396,7 @@
   }
 
   window.__tubePilotNav = {
-    version: 28,
+    version: 29,
     move,
     activate,
     openContextMenu,
