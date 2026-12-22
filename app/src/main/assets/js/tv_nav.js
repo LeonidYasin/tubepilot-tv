@@ -301,6 +301,11 @@
         "ytd-transcript-segment-renderer",
         "transcript-segment-view-model",
         "ytd-macro-markers-list-item-renderer",
+        "ytd-comment-thread-renderer #content-text",
+        "ytd-comment-view-model #content-text",
+        "tp-yt-paper-button",
+        "#more",
+        "#less",
         "yt-chip-cloud-chip-renderer",
         "button",
         "a[href]",
@@ -329,6 +334,17 @@
       "ytm-video-with-context-renderer a.media-item-thumbnail-container",
       "ytm-rich-item-renderer a.media-item-thumbnail-container",
       "ytm-compact-video-renderer a",
+      "#above-the-fold #description-inline-expander:not([is-expanded])",
+      "#above-the-fold #description-inline-expander #collapse",
+      "ytm-video-description-header-renderer",
+      "ytd-comments#comments #content-text",
+      "ytd-comments#comments tp-yt-paper-button",
+      "ytd-comments#comments #more",
+      "ytd-comments#comments #less",
+      "ytd-comments#comments #more-replies button",
+      "ytd-comments#comments #less-replies button",
+      "ytd-comments#comments ytd-continuation-item-renderer button",
+      "ytm-comment-thread-renderer",
       "button.ytp-subtitles-button",
       "button.ytp-settings-button",
       "button.ytp-fullscreen-button",
@@ -1087,6 +1103,42 @@
         if (isMiniMore) {
           const guideBtn = document.querySelector("#guide-button button, button[aria-label*='Гид' i], button[aria-label*='Guide' i]");
           if (guideBtn) guideBtn.click();
+        } else if (currentEl.id === "description-inline-expander" && !currentEl.hasAttribute("is-expanded")) {
+          const expander = currentEl;
+          const expandBtn = expander.querySelector("#expand");
+          if (expandBtn && expandBtn.getBoundingClientRect().width > 8) expandBtn.click();
+          else expander.click();
+          setTimeout(() => {
+            if (!expander.isConnected) return;
+            const headerBottom = getStickyHeaderBottom(expander);
+            const er = expander.getBoundingClientRect();
+            if (er.top < headerBottom + 4) {
+              window.scrollBy(0, er.top - headerBottom - 8);
+            }
+            const collapseBtn = expander.querySelector("#collapse");
+            const firstInner = expander.querySelector("a[href], button, tp-yt-paper-button");
+            const nextEl = (firstInner && firstInner.getBoundingClientRect().height > 8 && firstInner.getBoundingClientRect().bottom < window.innerHeight - 10)
+              ? firstInner
+              : (collapseBtn && collapseBtn.getBoundingClientRect().height > 8 ? collapseBtn : expander);
+            currentEl = nextEl;
+            drawRingFor(currentEl);
+          }, 220);
+        } else if (currentEl.id === "collapse" && currentEl.closest && currentEl.closest("#description-inline-expander")) {
+          const expander = currentEl.closest("#description-inline-expander");
+          currentEl.click();
+          setTimeout(() => {
+            if (expander && expander.isConnected) {
+              currentEl = expander;
+              drawRingFor(expander);
+            }
+          }, 180);
+        } else if (currentEl.id === "content-text" && currentEl.closest && currentEl.closest("ytd-comment-view-model, ytd-comment-renderer")) {
+          const host = currentEl.closest("ytd-comment-view-model, ytd-comment-renderer");
+          const moreBtn = host && host.querySelector("#more:not([hidden]), #less:not([hidden])");
+          if (moreBtn && moreBtn.getBoundingClientRect().height > 6) {
+            moreBtn.click();
+            setTimeout(() => { if (currentEl && currentEl.isConnected) drawRingFor(currentEl); }, 140);
+          }
         } else {
           const clickTarget = (tag === "yt-chip-cloud-chip-renderer" ||
             (currentEl.querySelector && currentEl.querySelector("button.ytChipShapeButtonReset")))
@@ -1469,7 +1521,7 @@
   }
 
   window.__tubePilotNav = {
-    version: 31,
+    version: 32,
     move,
     activate,
     openContextMenu,

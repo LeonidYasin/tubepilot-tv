@@ -509,8 +509,9 @@
     return out;
   }
 
-  async function collectYouTubeCommentsAndMeta() {
+  async function collectYouTubeCommentsAndMeta(commentLimit = 80) {
     const prevScrollY = window.scrollY || 0;
+    const currentVid = resolveCurrentVideoId();
     let channel = "";
     let description = "";
     let resolvedTitle = "";
@@ -519,7 +520,7 @@
       const mp = getActivePlayer();
       const pr = (mp && typeof mp.getPlayerResponse === "function" ? mp.getPlayerResponse() : null) || window.ytInitialPlayerResponse;
       const vd = pr && pr.videoDetails ? pr.videoDetails : null;
-      if (vd) {
+      if (vd && (!currentVid || !vd.videoId || vd.videoId === currentVid)) {
         resolvedTitle = vd.title || "";
         channel = vd.author || "";
         description = vd.shortDescription || "";
@@ -527,16 +528,30 @@
       }
     } catch (_) {}
 
+    if (!channel) {
+      const chEl = document.querySelector("#owner #channel-name a, ytd-channel-name #text, ytm-slim-owner-renderer a");
+      if (chEl) channel = (chEl.innerText || chEl.textContent || "").trim();
+    }
+
     if (!description) {
+      const expander = document.querySelector("#above-the-fold #description-inline-expander:not([is-expanded])");
+      if (expander) {
+        try {
+          const expBtn = expander.querySelector("#expand");
+          if (expBtn && expBtn.getBoundingClientRect().width > 4) expBtn.click();
+          else expander.click();
+          await sleep(160);
+        } catch (_) {}
+      }
       const descEl = document.querySelector(
-        "#description-inline-expander, ytm-video-description-header-renderer, ytm-expandable-video-description-body-renderer, #description"
+        "#above-the-fold #description-inline-expander #attributed-snippet-text, #description-inline-expander, ytm-video-description-header-renderer, ytm-expandable-video-description-body-renderer, #description"
       );
       if (descEl) {
         description = (descEl.innerText || descEl.textContent || "").trim();
       }
     }
 
-    let comments = collectCommentsFromDom(60);
+    let comments = collectCommentsFromDom(commentLimit);
     let openedSheet = false;
     if (comments.length < 4) {
       const entry = document.querySelector(
@@ -548,19 +563,29 @@
           openedSheet = true;
           for (let i = 0; i < 8; i++) {
             await sleep(320);
-            comments = collectCommentsFromDom(60);
+            comments = collectCommentsFromDom(commentLimit);
             if (comments.length >= 6) break;
           }
         } catch (_) {}
       } else {
-        const cmSec = document.querySelector("#comments, ytd-comments");
-        if (cmSec && cmSec.scrollIntoView) {
+        const cmCandidates = Array.from(document.querySelectorAll("ytd-comments#comments, ytd-comments, #comments"));
+        const cmSec = cmCandidates.find((el) => {
+          const r = el.getBoundingClientRect();
+          return r.width > 50 && r.height > 20;
+        }) || cmCandidates.find((el) => el.id === "comments") || null;
+        if (cmSec) {
           try {
-            cmSec.scrollIntoView({ behavior: "auto" });
-            for (let i = 0; i < 7; i++) {
-              await sleep(320);
-              comments = collectCommentsFromDom(60);
-              if (comments.length >= 6) break;
+            const mast = document.querySelector("#masthead-container");
+            const headerH = mast ? mast.getBoundingClientRect().height : 56;
+            const targetY = Math.max(0, cmSec.getBoundingClientRect().top + (window.scrollY || 0) - headerH - 12);
+            window.scrollTo(0, targetY);
+            for (let i = 0; i < 8; i++) {
+              await sleep(340);
+              comments = collectCommentsFromDom(commentLimit);
+              if (comments.length >= 8) break;
+              if (i === 2 && comments.length < 2) {
+                window.scrollBy(0, 260);
+              }
             }
           } catch (_) {}
         }
@@ -584,6 +609,45 @@
       description: String(description || "").slice(0, 12000),
       commentsCount: comments.length,
       commentsText: comments.map((c, idx) => `${idx + 1}. ${c}`).join("\n")
+    };
+  }
+
+  async function extractYouTubeDescriptionAndComments() {
+    const meta = await collectYouTubeCommentsAndMeta(80);
+    const title = meta.title || "YouTube видео";
+    const videoId = resolveCurrentVideoId();
+
+    if (!meta.description && meta.commentsCount === 0) {
+      return { ok: false, error: "Описание и комментарии на этой странице ролика не найдены." };
+    }
+
+    const parts = [];
+    parts.push(`Видео: ${title}`);
+    if (meta.channel) parts.push(`Канал: ${meta.channel}`);
+    if (meta.viewCount) parts.push(`Просмотров: ${meta.viewCount}`);
+    parts.push(`URL: ${window.location.href}`);
+    if (meta.description) {
+      parts.push("\n=== ОПИСАНИЕ ПОД ВИДЕО ===\n" + meta.description);
+    } else {
+      parts.push("\n=== ОПИСАНИЕ ПОД ВИДЕО ===\n[Описание отсутствует]");
+    }
+    if (meta.commentsText) {
+      parts.push(`\n=== КОММЕНТАРИИ ЗРИТЕЛЕЙ (${meta.commentsCount}) ===\n` + meta.commentsText);
+    } else {
+      parts.push("\n=== КОММЕНТАРИИ ЗРИТЕЛЕЙ ===\n[Комментарии не загружены или отключены]");
+    }
+
+    return {
+      ok: true,
+      isDescComments: true,
+      url: window.location.href,
+      title,
+      videoId,
+      source: "page_desc_comments",
+      language: document.documentElement.lang || "",
+      commentsCount: meta.commentsCount,
+      hasDescription: Boolean(meta.description),
+      text: parts.join("\n")
     };
   }
 
@@ -653,6 +717,22 @@
     },
     runYouTubeFullPage(requestId, includeTimestamps) {
       extractYouTubeFullPage({ includeTimestamps })
+        .then((res) => {
+          if (window.TubePilotNative) {
+            window.TubePilotNative.onTranscriptResult(requestId, JSON.stringify(res));
+          }
+        })
+        .catch((err) => {
+          if (window.TubePilotNative) {
+            window.TubePilotNative.onTranscriptResult(
+              requestId,
+              JSON.stringify({ ok: false, error: String(err && err.message ? err.message : err) })
+            );
+          }
+        });
+    },
+    runYouTubeDescriptionAndComments(requestId) {
+      extractYouTubeDescriptionAndComments()
         .then((res) => {
           if (window.TubePilotNative) {
             window.TubePilotNative.onTranscriptResult(requestId, JSON.stringify(res));

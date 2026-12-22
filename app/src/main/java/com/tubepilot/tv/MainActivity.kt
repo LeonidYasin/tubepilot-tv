@@ -131,6 +131,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var btnPlayerSpeed: Button
     private lateinit var btnSelectAiProvider: Button
     private lateinit var tbSummarize: Button
+    private lateinit var tbComments: Button
     private lateinit var tbAiTab: Button
 
     private lateinit var readerOverlay: FrameLayout
@@ -200,6 +201,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private var prefetchJob: Job? = null
     private var bgSummarizeJob: Job? = null
     private var lastTranscriptJson: JSONObject? = null
+    private var lastDescCommentsJson: JSONObject? = null
+    private var activeReaderKind: String = "other"
     private val transcriptCache = object : LinkedHashMap<String, JSONObject>(24, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, JSONObject>?): Boolean = size > 20
     }
@@ -552,6 +555,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         btnPlayerSpeed = findViewById(R.id.btnPlayerSpeed)
         btnSelectAiProvider = findViewById(R.id.btnSelectAiProvider)
         tbSummarize = findViewById(R.id.tbSummarize)
+        tbComments = findViewById(R.id.tbComments)
         tbAiTab = findViewById(R.id.tbAiTab)
 
         readerOverlay = findViewById(R.id.readerOverlay)
@@ -600,6 +604,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         findViewById<Button>(R.id.tbSearch).setOnClickListener { showOpenUrlDialog() }
         findViewById<Button>(R.id.tbBookmark).setOnClickListener { saveCurrentPageBookmark() }
         findViewById<Button>(R.id.tbTranscript).setOnClickListener { readActivePageOrTranscript(sendToAiAfter = false) }
+        tbComments.setOnClickListener { readCurrentDescriptionAndComments() }
         tbSummarize.setOnClickListener { readActivePageOrTranscript(sendToAiAfter = true) }
         tbAiTab.setOnClickListener { openTabsHub() }
         findViewById<Button>(R.id.tbHideBar).setOnClickListener {
@@ -779,6 +784,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         findViewById<Button>(R.id.btnOpenUrl).setOnClickListener { showOpenUrlDialog() }
         findViewById<Button>(R.id.btnReadTranscript).setOnClickListener { readActivePageOrTranscript(sendToAiAfter = false) }
+        findViewById<Button>(R.id.btnReadDescComments).setOnClickListener { readCurrentDescriptionAndComments() }
         findViewById<Button>(R.id.btnSummarizeVideo).setOnClickListener { readActivePageOrTranscript(sendToAiAfter = true) }
         findViewById<Button>(R.id.btnAskAboutVideo).setOnClickListener { showAskVideoDialog() }
         findViewById<Button>(R.id.btnSummaryHistory).setOnClickListener { showSummaryHistoryDialog() }
@@ -852,6 +858,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             applyReaderLayout()
         }
         btnReaderRefresh.setOnClickListener {
+            if (activeReaderKind == "desc_comments") {
+                readCurrentDescriptionAndComments()
+                return@setOnClickListener
+            }
             if (activeSummaryPreset == "comments") {
                 analyzeYouTubeFullPageAndComments(forceRefresh = true)
                 return@setOnClickListener
@@ -868,6 +878,24 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
         btnReaderTts.setOnClickListener { toggleTtsReading() }
         btnReaderSendToAi.setOnClickListener {
+            if (activeReaderKind == "desc_comments") {
+                val dc = lastDescCommentsJson
+                if (dc != null && dc.optBoolean("ok", false)) {
+                    val activeVid = extractVideoIdFromUrl(youtubeWebView.url.orEmpty())
+                    val tr = if (activeVid.isNotBlank()) transcriptCache[activeVid] else lastTranscriptJson
+                    val payload = JSONObject(dc.toString())
+                    if (tr != null && tr.optBoolean("ok", false) &&
+                        (activeVid.isBlank() || tr.optString("videoId") == activeVid)
+                    ) {
+                        val trText = tr.optString("text", "")
+                        if (trText.isNotBlank()) {
+                            payload.put("text", dc.optString("text", "") + "\n\n=== ТРАНСКРИПТ ВИДЕО ===\n" + trText)
+                        }
+                    }
+                    summarizeTranscript(payload, PromptBuilder.PAGE_AND_COMMENTS_TASK, forceRefresh = true, preset = "comments")
+                }
+                return@setOnClickListener
+            }
             val cached = lastTranscriptJson
             if (cached != null && cached.optBoolean("ok", false)) {
                 summarizeTranscript(cached, PromptBuilder.CLASSIC_SUMMARY_TASK, preset = "tldr")
@@ -1495,13 +1523,16 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val onMainYouTube = isMainYouTubeVisible() && customView == null && !isNativePlayerVisible()
         val isTvPage = onMainYouTube && url.contains("youtube.com/tv")
         if (!onMainYouTube) {
+            tbComments.visibility = View.GONE
             tbNativePlayer.visibility = View.GONE
             tbToggleUa.visibility = View.GONE
             tbExitTvMode.visibility = View.GONE
             tbTvCode.visibility = View.GONE
             return
         }
-        tbNativePlayer.visibility = if (!isTvPage && isYouTubeVideoUrl(url)) View.VISIBLE else View.GONE
+        val onWatch = !isTvPage && isYouTubeVideoUrl(url)
+        tbComments.visibility = if (onWatch) View.VISIBLE else View.GONE
+        tbNativePlayer.visibility = if (onWatch) View.VISIBLE else View.GONE
         tbExitTvMode.visibility = View.VISIBLE
         if (isTvPage) {
             tbToggleUa.visibility = View.GONE
@@ -2948,8 +2979,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         applyBadgeUi()
         val readerScroll = findViewById<ScrollView>(R.id.readerScroll)
         readerScroll.scrollTo(0, 0)
+        activeReaderKind = "other"
         mainHandler.post {
-            if (title.startsWith("Транскрипт", ignoreCase = true)) {
+            if (title.startsWith("Транскрипт", ignoreCase = true) ||
+                title.startsWith("Описание", ignoreCase = true)
+            ) {
                 readerScroll.requestFocus()
             } else {
                 findViewById<Button>(R.id.btnReaderClose).requestFocus()
@@ -3102,6 +3136,67 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             val trChars = res.optInt("transcriptChars", 0)
             TelemetryLogBuffer.record("YTFULL", "Collected full page: transcript=$trChars chars, comments=$cmCount")
             summarizeTranscript(res, PromptBuilder.PAGE_AND_COMMENTS_TASK, forceRefresh = true, preset = "comments")
+        }
+    }
+
+    private fun readCurrentDescriptionAndComments() {
+        if (!isMainYouTubeVisible()) {
+            switchToYouTube()
+        }
+        closeTvMenu()
+
+        val activeVideoId = extractVideoIdFromUrl(youtubeWebView.url.orEmpty())
+        openReader(
+            title = "Описание и комментарии",
+            body = "Сбор описания под видео и комментариев зрителей...",
+            status = "Чтение описания и комментариев YouTube...",
+            showSendToAi = false,
+            showRefresh = true,
+            showChips = false,
+            dockable = true,
+            formatMarkdown = false
+        )
+        activeReaderKind = "desc_comments"
+
+        lifecycleScope.launch {
+            val reqId = "dc_${seq.getAndIncrement()}"
+            val deferred = CompletableDeferred<JSONObject>()
+            transcriptCallbacks[reqId] = deferred
+
+            youtubeWebView.evaluateJavascript(extractorJs, null)
+            youtubeWebView.evaluateJavascript(
+                "window.__tubePilotExtractor.runYouTubeDescriptionAndComments(${JSONObject.quote(reqId)});",
+                null
+            )
+
+            val res = withTimeoutOrNull(20_000L) { deferred.await() }
+            transcriptCallbacks.remove(reqId)
+
+            if (res == null || !res.optBoolean("ok", false)) {
+                val err = res?.optString("error")?.ifBlank { null }
+                    ?: "Не удалось прочитать описание и комментарии (откройте страницу ролика YouTube)."
+                TelemetryLogBuffer.record("COMMENTS", err, isError = true)
+                readerStatus.text = "Ошибка чтения описания и комментариев"
+                readerStatus.visibility = View.VISIBLE
+                setFormattedReaderText(err, formatMarkdown = false)
+                return@launch
+            }
+
+            if (activeVideoId.isNotBlank() && res.optString("videoId").isBlank()) {
+                res.put("videoId", activeVideoId)
+            }
+            lastDescCommentsJson = res
+            val title = res.optString("title", "YouTube видео")
+            val text = res.optString("text", "")
+            val cmCount = res.optInt("commentsCount", 0)
+            val hasDesc = res.optBoolean("hasDescription", false)
+            TelemetryLogBuffer.record("COMMENTS", "Loaded desc=$hasDesc, comments=$cmCount (${text.length} chars)")
+            readerTitle.text = "Описание и комментарии: $title"
+            readerStatus.text = "Описание: ${if (hasDesc) "да" else "нет"} • Комментариев: $cmCount • D-Pad ↓/↑"
+            readerStatus.visibility = View.VISIBLE
+            setFormattedReaderText(text, formatMarkdown = false)
+            btnReaderSendToAi.visibility = View.VISIBLE
+            readerChipsBar.visibility = View.VISIBLE
         }
     }
 
@@ -3453,6 +3548,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         showChips = true,
                         dockable = true
                     )
+                    activeReaderKind = "transcript"
                 } else {
                     summarizeTranscript(prefetched, task, forceRefresh = false, preset = preset)
                 }
@@ -3469,6 +3565,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             showChips = sendToAiAfter,
             dockable = true
         )
+        if (!sendToAiAfter) {
+            activeReaderKind = "transcript"
+        }
 
         lifecycleScope.launch {
             val reqId = "tr_${seq.getAndIncrement()}"
@@ -3559,6 +3658,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             showChips = true,
             dockable = true
         )
+        activeReaderKind = "ai"
 
         activeAiJob = lifecycleScope.launch {
             if (fullText.isBlank()) {
@@ -5075,7 +5175,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         override fun getUiAuditJson(): JSONObject = runOnMainBlocking {
             val tbIds = listOf(
                 R.id.tbBack, R.id.tbHome, R.id.tbReload, R.id.tbSearch,
-                R.id.tbBookmark, R.id.tbTranscript, R.id.tbSummarize, R.id.tbAiTab, R.id.tbMenu
+                R.id.tbBookmark, R.id.tbTranscript, R.id.tbComments, R.id.tbSummarize, R.id.tbAiTab, R.id.tbMenu
             )
             val toolbarChecks = org.json.JSONArray()
             tbIds.forEach { id ->
@@ -5370,6 +5470,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     }
                     "close_native" -> closeNativePlayer(suppressCurrent = true)
                     "scroll_comments" -> activeWebView().evaluateJavascript("window.__tubePilotNav && window.__tubePilotNav.scrollToComments()", null)
+                    "read_comments" -> readCurrentDescriptionAndComments()
                     "native_seek" -> nativePlayer.seekToMs(req.optLong("positionMs", 0L))
                     "native_speed" -> nativePlayer.setSpeed(req.optDouble("speed", 1.0).toFloat())
                     "native_quality" -> nativePlayer.selectHeight(req.optInt("height", 1080))

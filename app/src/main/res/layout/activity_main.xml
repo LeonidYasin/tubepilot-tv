@@ -127,6 +127,24 @@
                     android:textSize="13sp" />
 
                 <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/tbComments"
+                    android:layout_width="36dp"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="3dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:contentDescription="Описание и комментарии"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:padding="0dp"
+                    android:text="💬"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="13sp"
+                    android:visibility="gone" />
+
+                <androidx.appcompat.widget.AppCompatButton
                     android:id="@+id/tbSummarize"
                     android:layout_width="wrap_content"
                     android:layout_height="34dp"
@@ -937,6 +955,20 @@
                     android:gravity="start|center_vertical"
                     android:padding="11dp"
                     android:text="📄 Читать транскрипт текущего видео"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="14sp" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnReadDescComments"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="6dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:focusable="true"
+                    android:gravity="start|center_vertical"
+                    android:padding="11dp"
+                    android:text="💬 Читать описание и комментарии ролика"
                     android:textAllCaps="false"
                     android:textColor="@color/tv_text_primary"
                     android:textSize="14sp" />
