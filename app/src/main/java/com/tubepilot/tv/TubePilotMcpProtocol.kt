@@ -37,6 +37,9 @@ object TubePilotMcpProtocol {
         fun sendKeyTool(args: JSONObject): JSONObject
         fun youtubeInfoTool(args: JSONObject): JSONObject
         fun bypassVpnTool(args: JSONObject): JSONObject
+        fun googleSearchTool(args: JSONObject): JSONObject
+        fun updateJsTool(args: JSONObject): JSONObject
+        fun splitViewTool(args: JSONObject): JSONObject
     }
 
     fun handleMcp(rawBody: String, backend: Backend): HttpResponseData {
@@ -111,6 +114,9 @@ object TubePilotMcpProtocol {
                 "tubepilot_send_key" -> backend.sendKeyTool(args)
                 "tubepilot_youtube_info" -> backend.youtubeInfoTool(args)
                 "tubepilot_bypass_vpn" -> backend.bypassVpnTool(args)
+                "tubepilot_google_search" -> backend.googleSearchTool(args)
+                "tubepilot_update_js" -> backend.updateJsTool(args)
+                "tubepilot_split_view" -> backend.splitViewTool(args)
                 else -> return mcpError(id, -32602, "Unknown tool: $name")
             }
         } catch (t: Throwable) {
@@ -324,6 +330,48 @@ object TubePilotMcpProtocol {
                         .put("domains", JSONObject().put("type", "array").put("items", JSONObject().put("type", "string")))
                         .put("reload", JSONObject().put("type", "boolean")),
                     listOf("action")
+                )
+            )
+        )
+        put(
+            tool(
+                "tubepilot_google_search",
+                "Search Google in a browser tab and return structured ranked search results [{rank, el, title, url, snippet}], Answer Box, and compact page text.",
+                schema(
+                    JSONObject()
+                        .put("query", JSONObject().put("type", "string").put("description", "Google search query"))
+                        .put("tab_id", tabIdProp())
+                        .put("direct_bypass", JSONObject().put("type", "boolean").put("description", "Bypass VPN for Google (default false)"))
+                        .put("max_results", JSONObject().put("type", "integer").put("description", "Max organic results to return (default 10, max 20)"))
+                        .put("max_chars", JSONObject().put("type", "integer").put("description", "Max fallback pageText characters (default 8000)"))
+                        .put("open_first", JSONObject().put("type", "boolean").put("description", "If true, navigate straight into result #1 after extracting SERP"))
+                        .put("wait_sec", JSONObject().put("type", "number").put("description", "Seconds to wait for SERP load (default 6)")),
+                    listOf("query")
+                )
+            )
+        )
+        put(
+            tool(
+                "tubepilot_update_js",
+                "Hot-reload TubePilot runtime JS modules (tv_nav.js, yt_transcript.js, page_reader.js, webai_bridge.js) without rebuilding or reinstalling the APK.",
+                schema(
+                    JSONObject()
+                        .put("action", JSONObject().put("type", "string").put("enum", JSONArray(listOf("list", "get", "set", "clear"))))
+                        .put("name", JSONObject().put("type", "string").put("enum", JSONArray(listOf("tv_nav.js", "yt_transcript.js", "page_reader.js", "webai_bridge.js"))))
+                        .put("code", JSONObject().put("type", "string").put("description", "Full JS source for action=set")),
+                    listOf("action")
+                )
+            )
+        )
+        put(
+            tool(
+                "tubepilot_split_view",
+                "Show 1, 2, 3, or 4 tabs simultaneously side-by-side / 2x2 grid on screen, switch active split pane, or query current split layout.",
+                schema(
+                    JSONObject()
+                        .put("count", JSONObject().put("type", "integer").put("description", "Number of visible simultaneous panes: 1 (fullscreen single), 2, 3, or 4"))
+                        .put("tab_ids", JSONObject().put("type", "array").put("items", JSONObject().put("type", "string")).put("description", "Optional ordered list of tab IDs ('youtube', 'tab_1', 'deepseek', etc.)"))
+                        .put("active_tab_id", JSONObject().put("type", "string").put("description", "Which pane receives input focus and highlight border"))
                 )
             )
         )

@@ -111,6 +111,22 @@ def main():
     sp_search.add_argument("query", nargs="+")
     sp_search.add_argument("--direct", action="store_true")
 
+    sp_google = sub.add_parser("google", help="Dedicated Google search returning structured organic results")
+    sp_google.add_argument("query", nargs="+")
+    sp_google.add_argument("--max-results", type=int, default=10)
+    sp_google.add_argument("--direct", action="store_true")
+    sp_google.add_argument("--open-first", action="store_true")
+
+    sp_split = sub.add_parser("split", help="Show 1..4 simultaneous split tabs on screen")
+    sp_split.add_argument("count", type=int, choices=[1, 2, 3, 4])
+    sp_split.add_argument("--tabs", nargs="*", default=[])
+    sp_split.add_argument("--active", default="")
+
+    sp_js = sub.add_parser("js", help="Hot-reload runtime JS modules without rebuilding APK")
+    sp_js.add_argument("action", choices=["list", "get", "set", "clear"])
+    sp_js.add_argument("name", nargs="?", default="")
+    sp_js.add_argument("--file", default="", help="Local JS file path for action=set")
+
     sp_nav = sub.add_parser("nav", help="Navigate active or specific tab")
     sp_nav.add_argument("target")
     sp_nav.add_argument("--engine", default="direct_url")
@@ -206,6 +222,28 @@ def main():
         if args.direct:
             payload["direct_bypass"] = True
         res = call_mcp(base_url, token, "tubepilot_open_tab", payload)
+    elif args.cmd == "google":
+        payload = {"query": " ".join(args.query), "max_results": args.max_results, "open_first": args.open_first}
+        if args.direct:
+            payload["direct_bypass"] = True
+        res = call_mcp(base_url, token, "tubepilot_google_search", payload)
+    elif args.cmd == "split":
+        payload = {"count": args.count}
+        if args.tabs:
+            payload["tab_ids"] = args.tabs
+        if args.active:
+            payload["active_tab_id"] = args.active
+        res = call_mcp(base_url, token, "tubepilot_split_view", payload)
+    elif args.cmd == "js":
+        payload = {"action": args.action}
+        if args.name:
+            payload["name"] = args.name
+        if args.action == "set":
+            if not args.file:
+                raise SystemExit("--file <path> is required for js set")
+            with open(args.file, "r", encoding="utf-8") as f:
+                payload["code"] = f.read()
+        res = call_mcp(base_url, token, "tubepilot_update_js", payload)
     elif args.cmd == "nav":
         payload = {"url_or_query": args.target, "engine": args.engine}
         if args.tab:

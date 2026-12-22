@@ -182,6 +182,32 @@ class BrowserTabManager(
         }
     }
 
+    fun applyPaneBounds(rects: Map<String, SplitLayoutPlanner.PaneRect>, focusedId: String) {
+        visibleTabId = if (rects.containsKey(focusedId)) focusedId else null
+        tabs.values.forEach { entry ->
+            val rect = rects[entry.id]
+            if (rect != null) {
+                val lp = (entry.webView.layoutParams as? FrameLayout.LayoutParams)
+                    ?: FrameLayout.LayoutParams(rect.width, rect.height)
+                lp.width = rect.width
+                lp.height = rect.height
+                lp.leftMargin = rect.left
+                lp.topMargin = rect.top
+                entry.webView.layoutParams = lp
+                entry.webView.visibility = View.VISIBLE
+                entry.webView.isFocusable = true
+                entry.webView.isFocusableInTouchMode = true
+                entry.webView.onResume()
+                if (entry.id == focusedId) {
+                    entry.webView.bringToFront()
+                }
+            } else {
+                entry.webView.visibility = View.INVISIBLE
+                entry.webView.isFocusable = false
+            }
+        }
+    }
+
     fun setTabDirectBypass(tabId: String, enabled: Boolean): Boolean {
         val tab = tabs[tabId] ?: return false
         tab.directBypass = enabled

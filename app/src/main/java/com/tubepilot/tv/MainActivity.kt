@@ -111,12 +111,16 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var rootContainer: FrameLayout
     private lateinit var mainWorkspace: LinearLayout
     private lateinit var topToolbar: HorizontalScrollView
+    private lateinit var tbTabsStrip: LinearLayout
+    private lateinit var tbSplitMode: Button
     private lateinit var tbTvCode: Button
     private lateinit var tbNativePlayer: Button
     private lateinit var tbToggleUa: Button
     private lateinit var tbExitTvMode: Button
+    private lateinit var webWorkspace: FrameLayout
     private lateinit var poolContainer: FrameLayout
     private lateinit var youtubeWebView: WebView
+    private lateinit var splitBorderOverlay: FrameLayout
     private lateinit var fullscreenContainer: FrameLayout
     private lateinit var nativePlayerContainer: FrameLayout
     private lateinit var nativePlayer: NativeVideoPlayerController
@@ -232,36 +236,46 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private var sysInsetRight = 0
     private var sysInsetBottom = 0
 
-    private val navJs: String by lazy { loadAsset("js/tv_nav.js") }
-    private val extractorJs: String by lazy { loadAsset("js/yt_transcript.js") }
-    private val pageReaderJs: String by lazy { loadAsset("js/page_reader.js") }
-    private val webAiBridgeJs: String by lazy { loadAsset("js/webai_bridge.js") }
+    private var splitPaneCount: Int = 1
+    private var activePaneId: String = "youtube"
+    private val splitPaneOrder = mutableListOf<String>()
+
+    private lateinit var jsOverrides: JsOverrideManager
+    private fun navJs(): String = jsOverrides.loadModule("tv_nav.js")
+    private fun extractorJs(): String = jsOverrides.loadModule("yt_transcript.js")
+    private fun pageReaderJs(): String = jsOverrides.loadModule("page_reader.js")
+    private fun webAiBridgeJs(): String = jsOverrides.loadModule("webai_bridge.js")
 
     private val longOkRunnable = Runnable {
-        longPressMenuTriggered = true
-        if (tvMenuOverlay.visibility == View.VISIBLE || readerOverlay.visibility == View.VISIBLE) {
+        if (activeOverlayRoot() != null || isFocusInNativeBar() || isNativePlayerVisible()) {
             return@Runnable
         }
-        if (activeOverlayRoot() == null && !isFocusInNativeBar() && prefs.navMode == NavMode.SPATIAL) {
+        if (prefs.navMode == NavMode.SPATIAL) {
             val wv = activeWebView()
             wv.evaluateJavascript("window.__tubePilotNav && window.__tubePilotNav.openContextMenu ? window.__tubePilotNav.openContextMenu() : JSON.stringify({opened:false})") { raw ->
                 val unwrapped = runCatching {
                     if (raw != null && raw.startsWith("\"")) JSONObject("{\"v\":$raw}").getString("v") else raw.orEmpty()
                 }.getOrDefault("")
                 val opened = runCatching { JSONObject(unwrapped).optBoolean("opened", false) }.getOrDefault(false)
-                if (!opened) {
-                    openTvMenu()
-                } else {
+                if (opened) {
+                    longPressMenuTriggered = true
                     TelemetryLogBuffer.record("KEY", "Long OK opened video card context menu")
+                } else if (prefs.longPressMenuEnabled) {
+                    longPressMenuTriggered = true
+                    openTvMenu()
                 }
             }
             return@Runnable
         }
-        openTvMenu()
+        if (prefs.longPressMenuEnabled) {
+            longPressMenuTriggered = true
+            openTvMenu()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         prefs = AppPrefs(this)
+        jsOverrides = JsOverrideManager(filesDir) { loadAsset(it) }
         applyNightModeOnly()
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
@@ -280,17 +294,17 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             poolContainer = poolContainer,
             prefs = prefs,
             desktopUserAgent = DESKTOP_CHROME_UA,
-            bridgeAssetJsProvider = { webAiBridgeJs },
-            navAssetJsProvider = { navJs }
+            bridgeAssetJsProvider = { webAiBridgeJs() },
+            navAssetJsProvider = { navJs() }
         )
 
         browserTabs = BrowserTabManager(
             context = this,
             tabsContainer = poolContainer,
-            navAssetJsProvider = { navJs },
+            navAssetJsProvider = { navJs() },
             onTabsChanged = {
                 mainHandler.post {
-                    applyToolbarUi()
+                    applyWorkspaceLayout()
                     if (tabsOverlay.visibility == View.VISIBLE) {
                         refreshTabsHubUi()
                     }
@@ -492,8 +506,18 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         rootContainer = findViewById(R.id.rootContainer)
         mainWorkspace = findViewById(R.id.mainWorkspace)
         topToolbar = findViewById(R.id.topToolbar)
+        tbTabsStrip = findViewById(R.id.tbTabsStrip)
+        tbSplitMode = findViewById(R.id.tbSplitMode)
+        webWorkspace = findViewById(R.id.webWorkspace)
         poolContainer = findViewById(R.id.poolContainer)
         youtubeWebView = findViewById(R.id.youtubeWebView)
+        splitBorderOverlay = findViewById(R.id.splitBorderOverlay)
+        webWorkspace.addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
+            if ((r - l) != (oldR - oldL) || (b - t) != (oldT - oldB)) {
+                applyWorkspaceLayout()
+            }
+        }
+        attachPaneTouchHook(youtubeWebView, "youtube")
         fullscreenContainer = findViewById(R.id.fullscreenContainer)
         nativePlayerContainer = findViewById(R.id.nativePlayerContainer)
         nativePlayer = NativeVideoPlayerController(
@@ -654,6 +678,23 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             closeTabsHub()
             showOpenUrlDialog(defaultNewTab = true)
         }
+        findViewById<Button>(R.id.btnSplit1).setOnClickListener {
+            closeTabsHub()
+            setSplitMode(1)
+        }
+        findViewById<Button>(R.id.btnSplit2).setOnClickListener {
+            closeTabsHub()
+            setSplitMode(2, autoOpenMissing = true)
+        }
+        findViewById<Button>(R.id.btnSplit3).setOnClickListener {
+            closeTabsHub()
+            setSplitMode(3, autoOpenMissing = true)
+        }
+        findViewById<Button>(R.id.btnSplit4).setOnClickListener {
+            closeTabsHub()
+            setSplitMode(4, autoOpenMissing = true)
+        }
+        tbSplitMode.setOnClickListener { handleSplitButtonClick() }
 
         tbTvCode = findViewById(R.id.tbTvCode)
         tbNativePlayer = findViewById(R.id.tbNativePlayer)
@@ -923,16 +964,287 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         findViewById<Button>(R.id.chipAsk).setOnClickListener { showAskVideoDialog() }
     }
 
+    private fun allManagedTabIds(): List<String> = buildList {
+        add("youtube")
+        browserTabs.listTabs().forEach { add(it.id) }
+        webAiPool.loadedProviderIds().forEach { add(it) }
+    }
+
+    private fun attachPaneTouchHook(wv: WebView, paneId: String) {
+        if (wv.tag == "tp_hook_$paneId") return
+        wv.tag = "tp_hook_$paneId"
+        wv.setOnTouchListener { _, ev ->
+            if (ev.action == MotionEvent.ACTION_DOWN && splitPaneCount > 1 && activePaneId != paneId) {
+                activePaneId = paneId
+                applyWorkspaceLayout()
+            }
+            false
+        }
+    }
+
+    private fun ensurePaneInSplitOrder(paneId: String) {
+        splitPaneOrder.remove(paneId)
+        splitPaneOrder.add(0, paneId)
+    }
+
+    private fun visibleSplitPaneIds(): List<String> {
+        val available = allManagedTabIds()
+        if (splitPaneCount <= 1 || customView != null || isNativePlayerVisible()) {
+            val id = if (available.contains(activePaneId)) activePaneId else "youtube"
+            return listOf(id)
+        }
+        return SplitLayoutPlanner.selectSplitTabIds(
+            activeTabId = activePaneId,
+            requestedIds = splitPaneOrder,
+            availableIds = available,
+            targetCount = minOf(splitPaneCount, available.size)
+        )
+    }
+
+    private fun handleSplitButtonClick() {
+        val available = allManagedTabIds()
+        if (splitPaneCount <= 1) {
+            if (available.size >= 2) {
+                setSplitMode(minOf(available.size, 4), autoOpenMissing = false)
+            } else {
+                openNewBrowserTab("https://www.google.com/", directBypass = false)
+                setSplitMode(2, autoOpenMissing = false)
+                toast("Открыто 2 экрана: YouTube + Google")
+            }
+            return
+        }
+        showTvChoiceModal(
+            title = "Режим экранов (Split-Screen)",
+            subtitle = "Можно открыть 2, 3 или 4 вкладки рядом на большом экране и переключаться в верхней панели.",
+            options = listOf(
+                "▢ 1 экран (одна активная вкладка)" to { closeTvModal(); setSplitMode(1) },
+                "⊞ 2 экрана (рядом 1×2)" to { closeTvModal(); setSplitMode(2, autoOpenMissing = true) },
+                "⊞ 3 экрана (YouTube + 2 вкладки)" to { closeTvModal(); setSplitMode(3, autoOpenMissing = true) },
+                "⊞ 4 экрана (сетка 2×2)" to { closeTvModal(); setSplitMode(4, autoOpenMissing = true) }
+            )
+        )
+    }
+
+    private fun setSplitMode(count: Int, autoOpenMissing: Boolean = false, requestedIds: List<String>? = null) {
+        val target = count.coerceIn(1, 4)
+        splitPaneCount = target
+        if (target > 1 && isNativePlayerVisible()) {
+            closeNativePlayer(suppressCurrent = false)
+        }
+        if (requestedIds != null) {
+            splitPaneOrder.clear()
+            splitPaneOrder.addAll(requestedIds.distinct())
+        }
+        if (target > 1 && autoOpenMissing) {
+            val seedUrls = listOf(
+                "https://www.google.com/" to false,
+                "https://ya.ru/" to true,
+                "https://duckduckgo.com/" to false
+            )
+            var idx = 0
+            while (allManagedTabIds().size < target && idx < seedUrls.size) {
+                val (u, bypass) = seedUrls[idx++]
+                val t = openNewBrowserTabInternal(u, bypass)
+                if (!splitPaneOrder.contains(t.id)) splitPaneOrder.add(t.id)
+            }
+            if (activePaneId != "youtube" && !allManagedTabIds().contains(activePaneId)) {
+                activePaneId = "youtube"
+            }
+        }
+        applyWorkspaceLayout()
+        applyNavModeUi()
+        updateMenuLabels()
+        TelemetryLogBuffer.record("TAB", "Split view count=$splitPaneCount panes=${visibleSplitPaneIds().joinToString(",")}")
+    }
+
+    private fun applyWorkspaceLayout() {
+        val available = allManagedTabIds()
+        if (!available.contains(activePaneId)) {
+            activePaneId = "youtube"
+        }
+        val panes = visibleSplitPaneIds()
+        if (panes.size > 1) {
+            splitPaneOrder.clear()
+            splitPaneOrder.addAll(panes)
+        }
+
+        val w = webWorkspace.width
+        val h = webWorkspace.height
+        val dp = resources.displayMetrics.density
+        val rects = if (w > 0 && h > 0) {
+            SplitLayoutPlanner.computePanes(w, h, panes.size, gapPx = if (panes.size > 1) (4 * dp).toInt() else 0)
+        } else {
+            panes.indices.map { SplitLayoutPlanner.PaneRect(it, 0, 0, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT) }
+        }
+        val paneToRect = LinkedHashMap<String, SplitLayoutPlanner.PaneRect>()
+        panes.forEachIndexed { idx, id -> paneToRect[id] = rects[idx] }
+
+        // Position primary YouTube WebView
+        val ytRect = paneToRect["youtube"]
+        if (ytRect != null && !isNativePlayerVisible()) {
+            val lp = (youtubeWebView.layoutParams as? FrameLayout.LayoutParams)
+                ?: FrameLayout.LayoutParams(ytRect.width, ytRect.height)
+            lp.width = ytRect.width
+            lp.height = ytRect.height
+            lp.leftMargin = ytRect.left
+            lp.topMargin = ytRect.top
+            youtubeWebView.layoutParams = lp
+            youtubeWebView.visibility = View.VISIBLE
+            youtubeWebView.isFocusable = true
+            youtubeWebView.isFocusableInTouchMode = true
+            youtubeWebView.onResume()
+        } else {
+            youtubeWebView.visibility = if (isNativePlayerVisible()) View.GONE else View.INVISIBLE
+            youtubeWebView.isFocusable = false
+        }
+
+        browserTabs.listTabs().forEach { attachPaneTouchHook(it.webView, it.id) }
+        webAiPool.loadedProviderIds().forEach { pid ->
+            webAiPool.getWebView(pid)?.let { attachPaneTouchHook(it, pid) }
+        }
+        browserTabs.applyPaneBounds(paneToRect, activePaneId)
+        webAiPool.applyPaneBounds(paneToRect, activePaneId)
+
+        if (panes.size > 1 && w > 0 && h > 0) {
+            splitBorderOverlay.removeAllViews()
+            splitBorderOverlay.visibility = View.VISIBLE
+            panes.forEachIndexed { idx, id ->
+                val r = rects[idx]
+                val isFocusedPane = (id == activePaneId)
+                val border = View(this).apply {
+                    isFocusable = false
+                    isClickable = false
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        setColor(0x00000000)
+                        setStroke(
+                            if (isFocusedPane) (2.5f * dp).toInt().coerceAtLeast(2) else (1.5f * dp).toInt().coerceAtLeast(1),
+                            if (isFocusedPane) 0xFFFACC15.toInt() else 0xFF475569.toInt()
+                        )
+                    }
+                    layoutParams = FrameLayout.LayoutParams(r.width, r.height).apply {
+                        leftMargin = r.left
+                        topMargin = r.top
+                    }
+                }
+                splitBorderOverlay.addView(border)
+            }
+        } else {
+            splitBorderOverlay.removeAllViews()
+            splitBorderOverlay.visibility = View.GONE
+        }
+
+        applyToolbarUi()
+    }
+
+    private fun shortLabelForTabId(tabId: String): String {
+        if (tabId == "youtube") return "▶ YT"
+        browserTabs.getTab(tabId)?.let { tab ->
+            val host = runCatching { Uri.parse(tab.url).host.orEmpty().removePrefix("www.") }.getOrDefault("")
+            val label = when {
+                host.contains("google.") -> "G"
+                host.contains("ya.ru") || host.contains("yandex.") -> "Я"
+                host.contains("ozon.") -> "Ozon"
+                host.contains("wildberries.") -> "WB"
+                host.contains("avito.") -> "Avito"
+                host.contains("hh.") -> "hh"
+                host.isNotBlank() -> host.substringBefore('.').take(9)
+                else -> tab.id
+            }
+            return label
+        }
+        return WebAiProviderRegistry.getById(tabId, prefs.customWebAiUrl).name.removeSuffix(" Web").take(9)
+    }
+
+    private fun refreshTopBarTabStrip() {
+        val customList = browserTabs.listTabs()
+        val aiIds = webAiPool.loadedProviderIds().toList()
+        val panes = visibleSplitPaneIds()
+        val hasExtra = customList.isNotEmpty() || aiIds.isNotEmpty() || panes.size > 1
+        tbSplitMode.text = if (panes.size > 1) "⊞${panes.size}" else "⊞"
+        tbSplitMode.setTextColor(
+            ContextCompat.getColor(
+                this,
+                if (panes.size > 1) R.color.tv_focus else R.color.tv_text_primary
+            )
+        )
+        if (!hasExtra) {
+            tbTabsStrip.removeAllViews()
+            tbTabsStrip.visibility = View.GONE
+            return
+        }
+        tbTabsStrip.visibility = View.VISIBLE
+        tbTabsStrip.removeAllViews()
+        val dp = resources.displayMetrics.density
+        val allIds = buildList {
+            add("youtube")
+            customList.forEach { add(it.id) }
+            aiIds.forEach { add(it) }
+        }
+        allIds.forEach { id ->
+            val isActive = (id == activePaneId)
+            val inSplit = panes.contains(id) && panes.size > 1
+            val pill = androidx.appcompat.widget.AppCompatButton(this).apply {
+                text = (if (isActive) "• " else "") + shortLabelForTabId(id)
+                isAllCaps = false
+                textSize = 11.5f
+                minWidth = 0
+                minimumWidth = 0
+                minHeight = 0
+                minimumHeight = 0
+                setBackgroundResource(R.drawable.tv_button_bg)
+                setTextColor(
+                    when {
+                        isActive -> ContextCompat.getColor(this@MainActivity, R.color.tv_focus)
+                        inSplit -> 0xFF93C5FD.toInt()
+                        else -> ContextCompat.getColor(this@MainActivity, R.color.tv_text_primary)
+                    }
+                )
+                setPadding((7 * dp).toInt(), 0, (7 * dp).toInt(), 0)
+                isFocusable = true
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    (34 * dp).toInt()
+                ).apply { marginEnd = (3 * dp).toInt() }
+                setOnClickListener {
+                    when {
+                        id == "youtube" -> switchToYouTube()
+                        browserTabs.getTab(id) != null -> switchToCustomTab(id)
+                        else -> switchToProviderTab(WebAiProviderRegistry.getById(id, prefs.customWebAiUrl))
+                    }
+                }
+            }
+            tbTabsStrip.addView(pill)
+        }
+        val btnQuickNew = androidx.appcompat.widget.AppCompatButton(this).apply {
+            text = "+"
+            isAllCaps = false
+            textSize = 13f
+            minWidth = 0
+            minimumWidth = 0
+            minHeight = 0
+            minimumHeight = 0
+            setBackgroundResource(R.drawable.tv_button_bg)
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tv_focus))
+            setPadding((7 * dp).toInt(), 0, (7 * dp).toInt(), 0)
+            isFocusable = true
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                (34 * dp).toInt()
+            ).apply { marginEnd = (3 * dp).toInt() }
+            setOnClickListener { showOpenUrlDialog(defaultNewTab = true) }
+        }
+        tbTabsStrip.addView(btnQuickNew)
+    }
+
     private fun isMainYouTubeVisible(): Boolean {
-        return webAiPool.visibleProviderId == null && browserTabs.visibleTabId == null
+        return activePaneId == "youtube" || visibleSplitPaneIds().contains("youtube")
     }
 
     private fun switchToYouTube() {
-        webAiPool.hideAllTabsToBackground()
-        browserTabs.hideAllTabs()
-        youtubeWebView.visibility = View.VISIBLE
+        activePaneId = "youtube"
+        ensurePaneInSplitOrder("youtube")
+        applyWorkspaceLayout()
         youtubeWebView.requestFocus()
-        applyToolbarUi()
         applyNavModeUi()
         updateMenuLabels()
     }
@@ -943,25 +1255,33 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             return
         }
         if (isNativePlayerVisible()) closeNativePlayer(suppressCurrent = false)
-        browserTabs.hideAllTabs()
-        youtubeWebView.visibility = View.INVISIBLE
         webAiPool.showProviderTab(provider)
-        applyToolbarUi()
+        activePaneId = provider.id
+        ensurePaneInSplitOrder(provider.id)
+        applyWorkspaceLayout()
+        webAiPool.getWebView(provider.id)?.requestFocus()
         applyNavModeUi()
         updateMenuLabels()
     }
 
-    private fun openNewBrowserTab(url: String, directBypass: Boolean? = null): BrowserTabManager.CustomTab {
-        if (isNativePlayerVisible()) closeNativePlayer(suppressCurrent = false)
-        webAiPool.hideAllTabsToBackground()
-        youtubeWebView.visibility = View.INVISIBLE
+    private fun openNewBrowserTabInternal(url: String, directBypass: Boolean? = null): BrowserTabManager.CustomTab {
         val effectiveBypass = directBypass ?: SearchUrlResolver.isRussianDomain(url)
         val ua = resolveYouTubeUserAgent().let { if (it == SMART_TV_UA) DESKTOP_CHROME_UA else it }
         val tab = browserTabs.openNewTab(url, ua, isMobile = (ua == MOBILE_ANDROID_UA), directBypass = effectiveBypass)
+        attachPaneTouchHook(tab.webView, tab.id)
         if (effectiveBypass) {
             ensureTunXboxBypassForUrl(url, explicit = (directBypass == true))
         }
-        applyToolbarUi()
+        return tab
+    }
+
+    private fun openNewBrowserTab(url: String, directBypass: Boolean? = null): BrowserTabManager.CustomTab {
+        if (isNativePlayerVisible()) closeNativePlayer(suppressCurrent = false)
+        val tab = openNewBrowserTabInternal(url, directBypass)
+        activePaneId = tab.id
+        ensurePaneInSplitOrder(tab.id)
+        applyWorkspaceLayout()
+        tab.webView.requestFocus()
         applyNavModeUi()
         updateMenuLabels()
         return tab
@@ -1031,13 +1351,15 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun switchToCustomTab(tabId: String) {
         if (isNativePlayerVisible()) closeNativePlayer(suppressCurrent = false)
-        webAiPool.hideAllTabsToBackground()
-        youtubeWebView.visibility = View.INVISIBLE
-        if (!browserTabs.showTab(tabId)) {
+        val target = browserTabs.getTab(tabId)
+        if (target == null) {
             switchToYouTube()
             return
         }
-        applyToolbarUi()
+        activePaneId = tabId
+        ensurePaneInSplitOrder(tabId)
+        applyWorkspaceLayout()
+        target.webView.requestFocus()
         applyNavModeUi()
         updateMenuLabels()
     }
@@ -1045,28 +1367,27 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private fun returnToYouTubeHome() {
         if (isNativePlayerVisible()) closeNativePlayer(suppressCurrent = false)
         suppressedNativeVideoId = ""
-        webAiPool.hideAllTabsToBackground()
-        browserTabs.hideAllTabs()
-        youtubeWebView.visibility = View.VISIBLE
+        activePaneId = "youtube"
+        ensurePaneInSplitOrder("youtube")
         if (prefs.uaProfile == UaProfile.SMART_TV) {
             prefs.uaProfile = UaProfile.AUTO
         }
         applyYouTubeWebSettingsUa()
         youtubeWebView.loadUrl(YOUTUBE_HOME)
-        applyToolbarUi()
+        applyWorkspaceLayout()
+        youtubeWebView.requestFocus()
         applyNavModeUi()
         updateMenuLabels()
     }
 
     private fun openTvMode() {
         if (isNativePlayerVisible()) closeNativePlayer(suppressCurrent = false)
-        webAiPool.hideAllTabsToBackground()
-        browserTabs.hideAllTabs()
-        youtubeWebView.visibility = View.VISIBLE
+        activePaneId = "youtube"
+        splitPaneCount = 1
         youtubeWebView.settings.userAgentString = SMART_TV_UA
         youtubeWebView.loadUrl(YOUTUBE_TV_URL)
         TelemetryLogBuffer.record("AUTH", "Opened youtube.com/tv mode via top bar / menu")
-        applyToolbarUi()
+        applyWorkspaceLayout()
         applyNavModeUi()
         updateMenuLabels()
         youtubeWebView.requestFocus()
@@ -1375,11 +1696,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         hudPill.visibility = if (!visible && !inFull) View.VISIBLE else View.GONE
         val totalExtraTabs = browserTabs.count() + webAiPool.loadedProviderIds().size
         tbAiTab.text = when {
-            webAiPool.visibleProviderId != null -> "🗂 ИИ"
-            browserTabs.visibleTabId != null -> "🗂 ${browserTabs.count()}"
+            activePaneId == "youtube" && totalExtraTabs > 0 -> "🗂 $totalExtraTabs"
+            browserTabs.getTab(activePaneId) != null -> "🗂 ${browserTabs.count()}"
+            activePaneId != "youtube" -> "🗂 ИИ"
             totalExtraTabs > 0 -> "🗂 $totalExtraTabs"
             else -> "🗂"
         }
+        refreshTopBarTabStrip()
         applyBadgeUi()
         updateTvModeBarForUrl(youtubeWebView.url.orEmpty())
     }
@@ -1474,8 +1797,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 TelemetryLogBuffer.record("WEB", "Finish: $current")
                 updateTvModeBarForUrl(current)
                 injectTvPerfIfNeeded(view, current)
-                view?.evaluateJavascript(navJs, null)
-                view?.evaluateJavascript(extractorJs, null)
+                view?.evaluateJavascript(navJs(), null)
+                view?.evaluateJavascript(extractorJs(), null)
                 schedulePrefetchIfVideo(current)
                 maybeAutoLaunchNativePlayer(current)
                 if (current.contains("accounts.google.com") || current.contains("/signin")) {
@@ -1880,9 +2203,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun activeWebView(): WebView {
-        return webAiPool.currentVisibleWebView()
-            ?: browserTabs.currentVisibleWebView()
-            ?: youtubeWebView
+        return resolveTabWebView(activePaneId)
     }
 
     private fun applyNavModeUi() {
@@ -1896,9 +2217,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         if (mode != NavMode.SPATIAL) {
             activeWebView().evaluateJavascript("window.__tubePilotNav && window.__tubePilotNav.clearFocusRing()", null)
         }
-        val tabLabel = webAiPool.visibleProviderId?.let {
-            WebAiProviderRegistry.getById(it, prefs.customWebAiUrl).name.removeSuffix(" Web")
-        } ?: browserTabs.currentVisibleTab()?.let { "WEB" } ?: "YT"
+        val tabLabel = when {
+            activePaneId == "youtube" -> "YT"
+            browserTabs.getTab(activePaneId) != null -> "WEB"
+            else -> WebAiProviderRegistry.getById(activePaneId, prefs.customWebAiUrl).name.removeSuffix(" Web")
+        }
         hudPill.text = if (tabLabel == "YT") "☰" else "☰ $tabLabel"
         applyBadgeUi()
         updateTvModeBarForUrl(youtubeWebView.url.orEmpty())
@@ -2921,7 +3244,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val reqId = "pf_${seq.getAndIncrement()}"
         val deferred = CompletableDeferred<JSONObject>()
         transcriptCallbacks[reqId] = deferred
-        youtubeWebView.evaluateJavascript(extractorJs, null)
+        youtubeWebView.evaluateJavascript(extractorJs(), null)
         youtubeWebView.evaluateJavascript(
             "window.__tubePilotExtractor.runYouTubeTranscript(${JSONObject.quote(reqId)}, ${prefs.includeTimestamps}, true);",
             null
@@ -3231,7 +3554,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             val deferred = CompletableDeferred<JSONObject>()
             transcriptCallbacks[reqId] = deferred
 
-            youtubeWebView.evaluateJavascript(extractorJs, null)
+            youtubeWebView.evaluateJavascript(extractorJs(), null)
             youtubeWebView.evaluateJavascript(
                 "window.__tubePilotExtractor.runYouTubeFullPage(${JSONObject.quote(reqId)}, ${prefs.includeTimestamps});",
                 null
@@ -3280,7 +3603,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             val deferred = CompletableDeferred<JSONObject>()
             transcriptCallbacks[reqId] = deferred
 
-            youtubeWebView.evaluateJavascript(extractorJs, null)
+            youtubeWebView.evaluateJavascript(extractorJs(), null)
             youtubeWebView.evaluateJavascript(
                 "window.__tubePilotExtractor.runYouTubeDescriptionAndComments(${JSONObject.quote(reqId)});",
                 null
@@ -3329,11 +3652,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun activeTabIdForAi(): String {
-        return webAiPool.visibleProviderId
-            ?: browserTabs.visibleTabId
-            ?: "youtube"
-    }
+    private fun activeTabIdForAi(): String = activePaneId
 
     private fun resolveTabWebView(tabId: String?): WebView {
         val id = tabId?.trim().orEmpty()
@@ -3395,7 +3714,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val wv = resolveTabWebView(tabId)
         val deferred = CompletableDeferred<String?>()
         mainHandler.post {
-            wv.evaluateJavascript(pageReaderJs) {
+            wv.evaluateJavascript(pageReaderJs()) {
                 wv.evaluateJavascript("window.__tubePilotPageReader.readPage(36000, 70)") { res ->
                     deferred.complete(res)
                 }
@@ -3592,7 +3911,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             for (act in actions) {
                 val deferred = CompletableDeferred<String?>()
                 mainHandler.post {
-                    wv.evaluateJavascript(pageReaderJs) {
+                    wv.evaluateJavascript(pageReaderJs()) {
                         wv.evaluateJavascript(
                             "window.__tubePilotPageReader.executeAction(${act.toJsCallJson()})",
                             { res -> deferred.complete(res) }
@@ -3691,7 +4010,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             val deferred = CompletableDeferred<JSONObject>()
             transcriptCallbacks[reqId] = deferred
 
-            youtubeWebView.evaluateJavascript(extractorJs, null)
+            youtubeWebView.evaluateJavascript(extractorJs(), null)
             youtubeWebView.evaluateJavascript(
                 "window.__tubePilotExtractor.runYouTubeTranscript(${JSONObject.quote(reqId)}, ${prefs.includeTimestamps});",
                 null
@@ -4243,8 +4562,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                             options = listOf(
                                 "🚀 Открыть вкладку на экран" to {
                                     closeTvModal()
-                                    youtubeWebView.visibility = View.INVISIBLE
-                                    webAiPool.showProviderTab(picked)
+                                    switchToProviderTab(picked)
                                     closeTvMenu()
                                 },
                                 "⏳ Оставить в фоне" to {
@@ -4585,6 +4903,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val cbAutoSummarize = tvCheckBox("Тихо готовить саммари в фоне сразу при открытии видео", prefs.autoSummarizeOnOpen)
         val cbAutoTts = tvCheckBox("Автоматически озвучивать готовый ответ ИИ (TTS)", prefs.autoReadTts)
         val cbAiPageActions = tvCheckBox("Разрешать ИИ предлагать действия на открытых страницах (по подтверждению)", prefs.aiCanProposePageActions)
+        val cbLongPressMenu = tvCheckBox("Открывать меню удержанием кнопки OK (для пультов без ☰)", prefs.longPressMenuEnabled)
         val cbDebugLan = tvCheckBox("Разрешить LAN + UDP ${LanDiscoveryBeacon.DISCOVERY_PORT} (отладка и Wi-Fi OTA)", prefs.debugAllowLan)
 
         val btnSave = createModalButton("💾 Сохранить") {
@@ -4602,6 +4921,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             prefs.autoSummarizeOnOpen = cbAutoSummarize.isChecked
             prefs.autoReadTts = cbAutoTts.isChecked
             prefs.aiCanProposePageActions = cbAiPageActions.isChecked
+            prefs.longPressMenuEnabled = cbLongPressMenu.isChecked
             prefs.debugAllowLan = cbDebugLan.isChecked
             if (lanChanged) {
                 TelemetryKeepAliveService.restartServer(this, prefs)
@@ -4610,6 +4930,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             refreshMenuStatus()
             closeTvModal()
             toast("Настройки сохранены")
+        }
+        val btnResetJs = createModalButton("🔄 Сброс JS") {
+            jsOverrides.clearOverride(null)
+            hotReloadJsModules(null)
+            toast("JS-скрипты сброшены к встроенным версиям APK")
         }
         val btnCopyToken = createModalButton("📋 Копировать OTA") {
             val tok = etDebugToken.text.toString().trim().ifBlank { currentDebugToken }
@@ -4623,9 +4948,33 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             title = "Настройки TubePilot TV",
             bodyViews = bodyViews,
             focusChain = focusables,
-            footerButtons = listOf(btnSave, btnCopyToken, btnCancel),
+            footerButtons = listOf(btnSave, btnCopyToken, btnResetJs, btnCancel),
             initialFocus = etTunUrl
         )
+    }
+
+    private fun hotReloadJsModules(moduleNameOrNull: String?) {
+        val metas = if (moduleNameOrNull.isNullOrBlank()) {
+            JsOverrideManager.MODULES
+        } else {
+            listOfNotNull(JsOverrideManager.resolveModule(moduleNameOrNull))
+        }
+        if (metas.isEmpty()) return
+        val targets = buildList {
+            add(youtubeWebView)
+            browserTabs.listTabs().forEach { add(it.webView) }
+            webAiPool.loadedProviderIds().forEach { pid -> webAiPool.getWebView(pid)?.let { add(it) } }
+        }
+        targets.forEach { wv ->
+            metas.forEach { meta ->
+                wv.evaluateJavascript(meta.resetGlobalJs, null)
+                val code = jsOverrides.loadModule(meta.fileName)
+                if (code.isNotBlank()) {
+                    wv.evaluateJavascript(code, null)
+                }
+            }
+        }
+        TelemetryLogBuffer.record("JS", "Hot-reloaded ${metas.joinToString(",") { it.fileName }} across ${targets.size} WebView(s)")
     }
 
     private fun isDescendantOf(view: View?, ancestor: View): Boolean {
@@ -4663,7 +5012,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             "(function(){if(!window.__tubePilotNav)return '__INIT__';return window.__tubePilotNav.focusCurrentOrPickDown();})()"
         ) { raw ->
             if (raw != null && raw.contains("__INIT__")) {
-                wv.evaluateJavascript(navJs) {
+                wv.evaluateJavascript(navJs()) {
                     wv.evaluateJavascript("window.__tubePilotNav && window.__tubePilotNav.focusCurrentOrPickDown()", null)
                 }
             }
@@ -4811,18 +5160,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 }
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
                     if (event.action == KeyEvent.ACTION_DOWN) {
-                        if (event.repeatCount == 0) {
-                            longPressMenuTriggered = false
-                            mainHandler.removeCallbacks(longOkRunnable)
-                            mainHandler.postDelayed(longOkRunnable, 550L)
-                        }
                         return true
                     } else if (event.action == KeyEvent.ACTION_UP) {
-                        mainHandler.removeCallbacks(longOkRunnable)
-                        if (longPressMenuTriggered) {
-                            longPressMenuTriggered = false
-                            return true
-                        }
                         val focused = window?.decorView?.findFocus() ?: currentFocus
                         focused?.performClick()
                         return true
@@ -4908,7 +5247,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     "(function(){if(!window.__tubePilotNav)return '__INIT__';return window.__tubePilotNav.move('$dir');})()"
                 ) { raw ->
                     if (raw != null && raw.contains("__INIT__")) {
-                        wv.evaluateJavascript(navJs) {
+                        wv.evaluateJavascript(navJs()) {
                             wv.evaluateJavascript("window.__tubePilotNav.move('$dir')", handleResult)
                         }
                     } else {
@@ -5212,7 +5551,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 put("versionCode", BuildConfig.VERSION_CODE)
                 put("currentUrl", wv.url.orEmpty())
                 put("pageTitle", wv.title.orEmpty())
-                put("visibleTab", webAiPool.visibleProviderId ?: browserTabs.visibleTabId ?: "youtube")
+                put("visibleTab", activePaneId)
+                put("splitCount", visibleSplitPaneIds().size)
+                put("visiblePanes", org.json.JSONArray(visibleSplitPaneIds()))
                 put("customTabsCount", browserTabs.count())
                 put("tabsHubOpen", tabsOverlay.visibility == View.VISIBLE)
                 put("navMode", prefs.navMode.id)
@@ -5271,6 +5612,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         override fun getTabsJson(): JSONObject = runOnMainBlocking {
+            val visibleSet = visibleSplitPaneIds().toSet()
             val arr = org.json.JSONArray()
             arr.put(
                 JSONObject()
@@ -5278,7 +5620,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     .put("kind", "primary")
                     .put("title", youtubeWebView.title.orEmpty())
                     .put("url", youtubeWebView.url.orEmpty())
-                    .put("visible", isMainYouTubeVisible())
+                    .put("active", activePaneId == "youtube")
+                    .put("visible", visibleSet.contains("youtube"))
             )
             browserTabs.listTabs().forEach { tab ->
                 arr.put(
@@ -5288,7 +5631,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         .put("title", tab.title)
                         .put("url", tab.url)
                         .put("directBypass", tab.directBypass)
-                        .put("visible", browserTabs.visibleTabId == tab.id)
+                        .put("active", activePaneId == tab.id)
+                        .put("visible", visibleSet.contains(tab.id))
                 )
             }
             webAiPool.loadedProviderIds().forEach { pid ->
@@ -5300,12 +5644,15 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         .put("kind", "webai")
                         .put("title", wv?.title.orEmpty().ifBlank { prov.name })
                         .put("url", wv?.url.orEmpty().ifBlank { prov.homeUrl })
-                        .put("visible", webAiPool.visibleProviderId == pid)
+                        .put("active", activePaneId == pid)
+                        .put("visible", visibleSet.contains(pid))
                 )
             }
             JSONObject()
                 .put("ok", true)
-                .put("visibleTab", activeTabIdForAi())
+                .put("visibleTab", activePaneId)
+                .put("splitCount", visibleSet.size)
+                .put("visiblePanes", org.json.JSONArray(visibleSplitPaneIds()))
                 .put("tabs", arr)
         }
 
@@ -5604,10 +5951,18 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         val tid = req.optString("tabId", "")
                         val targetId = tid.ifBlank { browserTabs.visibleTabId.orEmpty() }
                         if (targetId.isNotBlank()) {
-                            val wasVisible = browserTabs.visibleTabId == targetId
+                            selectedTabIdsForAi -= targetId
                             browserTabs.closeTab(targetId)
-                            if (wasVisible) switchToYouTube()
+                            if (activePaneId == targetId) activePaneId = "youtube"
+                            applyWorkspaceLayout()
                         }
+                    }
+                    "split_view" -> {
+                        val count = req.optInt("count", 2)
+                        val arr = req.optJSONArray("tab_ids")
+                        val ids = (0 until (arr?.length() ?: 0)).mapNotNull { arr?.optString(it)?.takeIf { s -> s.isNotBlank() } }
+                        req.optString("active_tab_id", "").takeIf { it.isNotBlank() }?.let { activePaneId = it }
+                        setSplitMode(count, autoOpenMissing = false, requestedIds = if (ids.isNotEmpty()) ids else null)
                     }
                     "switch_tab" -> {
                         val pid = req.optString("providerId", "")
@@ -5641,6 +5996,36 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 }
             }
             return JSONObject().put("ok", true).put("action", action)
+        }
+
+        override fun jsOverrideAction(req: JSONObject): JSONObject {
+            val action = req.optString("action", "list").lowercase().trim()
+            val name = req.optString("name", "").trim()
+            return when (action) {
+                "list" -> JSONObject()
+                    .put("ok", true)
+                    .put("modules", jsOverrides.listStatus())
+                "get" -> {
+                    if (name.isBlank()) JSONObject().put("ok", false).put("error", "Missing JS module name")
+                    else jsOverrides.getModuleSource(name)
+                }
+                "set" -> {
+                    val code = req.optString("code", "")
+                    val res = jsOverrides.setOverride(name, code)
+                    if (res.optBoolean("ok", false)) {
+                        runOnMainBlocking { hotReloadJsModules(name) }
+                    }
+                    res.put("hotReloaded", res.optBoolean("ok", false))
+                }
+                "clear" -> {
+                    val res = jsOverrides.clearOverride(name.ifBlank { null })
+                    if (res.optBoolean("ok", false)) {
+                        runOnMainBlocking { hotReloadJsModules(name.ifBlank { null }) }
+                    }
+                    res.put("hotReloaded", res.optBoolean("ok", false))
+                }
+                else -> JSONObject().put("ok", false).put("error", "Unknown js_override action: $action")
+            }
         }
 
         override fun importCookies(url: String, cookies: List<String>): JSONObject {
@@ -5782,9 +6167,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 if (tid.isBlank()) return JSONObject().put("ok", false).put("error", "Missing tab_id")
                 val closed = runOnMainBlocking {
                     selectedTabIdsForAi -= tid
-                    val wasVisible = browserTabs.visibleTabId == tid
                     val ok = browserTabs.closeTab(tid)
-                    if (ok && wasVisible) switchToYouTube()
+                    if (ok && activePaneId == tid) activePaneId = "youtube"
+                    if (ok) applyWorkspaceLayout()
                     ok
                 }
                 return JSONObject().put("ok", closed).put("tabId", tid)
@@ -5844,7 +6229,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 val tabId = args.optString("tab_id", "").takeIf { it.isNotBlank() }
                 val maxChars = args.optInt("max_chars", 14_000).coerceIn(500, 45_000)
                 val maxElements = args.optInt("max_elements", 60).coerceIn(5, 150)
-                evalJs(pageReaderJs, tabId)
+                evalJs(pageReaderJs(), tabId)
                 val res = evalJs(
                     "window.__tubePilotPageReader ? window.__tubePilotPageReader.readPage($maxChars, $maxElements) : JSON.stringify({ok:false,error:'pageReader unavailable'})",
                     tabId
@@ -5854,7 +6239,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }
 
             private fun runPageAction(tabId: String?, actionObj: JSONObject): JSONObject {
-                evalJs(pageReaderJs, tabId)
+                evalJs(pageReaderJs(), tabId)
                 val res = evalJs(
                     "window.__tubePilotPageReader ? window.__tubePilotPageReader.executeAction(${actionObj}) : JSON.stringify({ok:false,error:'pageReader unavailable'})",
                     tabId
@@ -5957,7 +6342,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 val deferred = CompletableDeferred<JSONObject>()
                 transcriptCallbacks[reqId] = deferred
                 mainHandler.post {
-                    youtubeWebView.evaluateJavascript(extractorJs, null)
+                    youtubeWebView.evaluateJavascript(extractorJs(), null)
                     val callJs = if (kind == "description_comments") {
                         "window.__tubePilotExtractor.runYouTubeDescriptionAndComments(${JSONObject.quote(reqId)});"
                     } else {
@@ -5994,6 +6379,111 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         "enable_ru" -> applyTunXboxBypassSync("enable_ru", emptyList(), enableRu = true, reload = reload)
                         else -> applyTunXboxBypassSync(action, domains, enableRu = if (action == "add" || action == "set") true else null, reload = reload)
                     }
+                }
+            }
+
+            override fun googleSearchTool(args: JSONObject): JSONObject {
+                val query = args.optString("query", "").trim()
+                if (query.isBlank()) return JSONObject().put("ok", false).put("error", "Missing query")
+                val targetUrl = SearchUrlResolver.resolve(query, SearchTarget.GOOGLE)
+                val requestedTabId = args.optString("tab_id", "").trim()
+                val directBypass = args.optBoolean("direct_bypass", false)
+                val maxResults = args.optInt("max_results", 10).coerceIn(1, 20)
+                val maxChars = args.optInt("max_chars", 8000).coerceIn(500, 30_000)
+                val openFirst = args.optBoolean("open_first", false)
+                val waitMs = (args.optDouble("wait_sec", 6.0) * 1000.0).toLong().coerceIn(500L, 20_000L)
+
+                if (directBypass) {
+                    val host = SearchUrlResolver.registrableDirectHost(targetUrl)
+                    runBlocking {
+                        applyTunXboxBypassSync(
+                            action = if (host.isNotBlank()) "add" else "list",
+                            domains = if (host.isNotBlank()) listOf(host) else emptyList(),
+                            enableRu = true
+                        )
+                    }
+                }
+
+                val tabPair = runOnMainBlocking {
+                    val existingGoogleTab = if (requestedTabId.isNotBlank()) {
+                        browserTabs.getTab(requestedTabId)
+                    } else {
+                        browserTabs.listTabs().firstOrNull { it.url.contains("google.") }
+                    }
+                    val tab = existingGoogleTab ?: openNewBrowserTab(targetUrl, directBypass = directBypass)
+                    if (existingGoogleTab != null) {
+                        if (isNativePlayerVisible()) closeNativePlayer(suppressCurrent = false)
+                        activePaneId = tab.id
+                        ensurePaneInSplitOrder(tab.id)
+                        browserTabs.setTabDirectBypass(tab.id, directBypass)
+                        val waiter = browserTabs.prepareLoadWaiter(tab.id)
+                        tab.webView.loadUrl(targetUrl)
+                        applyWorkspaceLayout()
+                        tab to waiter
+                    } else {
+                        val waiter = browserTabs.prepareLoadWaiter(tab.id)
+                        tab to waiter
+                    }
+                }
+                val tab = tabPair.first
+                val waiter = tabPair.second
+                runBlocking { withTimeoutOrNull(waitMs) { waiter.await() } }
+                Thread.sleep(350L)
+
+                evalJs(pageReaderJs(), tab.id)
+                val rawSerp = evalJs(
+                    "window.__tubePilotPageReader ? window.__tubePilotPageReader.readGoogleResults($maxResults, $maxChars) : JSON.stringify({ok:false,error:'pageReader unavailable'})",
+                    tab.id
+                )
+                val serp = runCatching { JSONObject(rawSerp.optString("result", "")) }.getOrNull()
+                    ?: return rawSerp
+                serp.put("query", query)
+                serp.put("tabId", tab.id)
+
+                if (openFirst) {
+                    val firstUrl = serp.optJSONArray("results")?.optJSONObject(0)?.optString("url").orEmpty()
+                    if (firstUrl.isNotBlank()) {
+                        val firstWaiter = runOnMainBlocking {
+                            val w = browserTabs.prepareLoadWaiter(tab.id)
+                            tab.webView.loadUrl(firstUrl)
+                            w
+                        }
+                        runBlocking { withTimeoutOrNull(minOf(waitMs, 6000L)) { firstWaiter.await() } }
+                        serp.put("openedFirstUrl", firstUrl)
+                    }
+                }
+                return serp
+            }
+
+            override fun updateJsTool(args: JSONObject): JSONObject = jsOverrideAction(args)
+
+            override fun splitViewTool(args: JSONObject): JSONObject {
+                return runOnMainBlocking {
+                    val arr = args.optJSONArray("tab_ids")
+                    val ids = (0 until (arr?.length() ?: 0)).mapNotNull { arr?.optString(it)?.takeIf { s -> s.isNotBlank() } }
+                    val activeArg = args.optString("active_tab_id", "").trim()
+                    if (activeArg.isNotBlank() && allManagedTabIds().contains(activeArg)) {
+                        activePaneId = activeArg
+                    }
+                    val count = if (args.has("count")) {
+                        args.optInt("count", splitPaneCount)
+                    } else if (ids.isNotEmpty()) {
+                        ids.size
+                    } else {
+                        splitPaneCount
+                    }
+                    setSplitMode(
+                        count = count,
+                        autoOpenMissing = false,
+                        requestedIds = if (ids.isNotEmpty()) ids else null
+                    )
+                    JSONObject()
+                        .put("ok", true)
+                        .put("splitCount", visibleSplitPaneIds().size)
+                        .put("requestedCount", splitPaneCount)
+                        .put("activeTabId", activePaneId)
+                        .put("visiblePanes", org.json.JSONArray(visibleSplitPaneIds()))
+                        .put("availableTabs", org.json.JSONArray(allManagedTabIds()))
                 }
             }
         }

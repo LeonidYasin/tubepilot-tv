@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  if (window.__tubePilotNav && window.__tubePilotNav.version >= 31) return;
+  if (window.__tubePilotNav && window.__tubePilotNav.version >= 36) return;
 
   if (!document.getElementById("__tp_tv_focus_reset")) {
     try {
@@ -721,6 +721,115 @@
 
   let lastPlayerCtrlBtn = null;
 
+  function getWatchAboveFoldRowButtons() {
+    const selectors = [
+      "#above-the-fold #top-row #owner a[href]",
+      "#above-the-fold #top-row #subscribe-button button",
+      "#above-the-fold #top-row #actions button",
+      "#above-the-fold #top-row ytd-toggle-button-renderer button",
+      "#above-the-fold #top-row button-view-model button",
+      "ytm-slim-video-information-renderer button",
+      "ytm-slim-video-action-bar-renderer button",
+      "slim-video-action-bar-renderer button"
+    ].join(",");
+    const raw = Array.from(document.querySelectorAll(selectors)).filter((el) => isSingleElInteractive(el));
+    const uniq = [];
+    const seen = new Set();
+    let seenOwnerLink = false;
+    raw.forEach((el) => {
+      const r = el.getBoundingClientRect();
+      if (r.width < 12 || r.height < 12) return;
+      // Avoid focusing both channel avatar <a> and channel title <a> inside #owner
+      if (el.tagName === "A" && el.closest && el.closest("#owner")) {
+        const hasTxt = ((el.innerText || el.getAttribute("aria-label") || "").trim().length > 0);
+        if (!hasTxt) return;
+        if (seenOwnerLink) return;
+        seenOwnerLink = true;
+      }
+      if (seen.has(el)) return;
+      seen.add(el);
+      uniq.push({ el, r });
+    });
+    uniq.sort((a, b) => a.r.left - b.r.left);
+    return uniq;
+  }
+
+  function pickWatchAboveFoldByX(refRect) {
+    const row = getWatchAboveFoldRowButtons();
+    if (!row.length) return null;
+    if (!refRect) {
+      const likeItem = row.find((it) => /нрав|like/i.test(it.el.getAttribute("aria-label") || ""));
+      return (likeItem || row[0]).el;
+    }
+    const cx = refRect.left + refRect.width / 2;
+    let best = row[0].el;
+    let bestDx = Infinity;
+    for (let i = 0; i < row.length; i++) {
+      const it = row[i];
+      const tx = it.r.left + it.r.width / 2;
+      const dx = Math.abs(tx - cx);
+      if (dx < bestDx) {
+        bestDx = dx;
+        best = it.el;
+      }
+    }
+    return best;
+  }
+
+  function handleWatchAboveFoldNav(dir) {
+    if (!isDesktopWatchPage() || !currentEl || !currentEl.isConnected) return null;
+    const inTopRow = !!(currentEl.closest && (
+      currentEl.closest("#above-the-fold #top-row") ||
+      currentEl.closest("ytm-slim-video-action-bar-renderer") ||
+      currentEl.closest("slim-video-action-bar-renderer")
+    ));
+    if (!inTopRow) return null;
+
+    const row = getWatchAboveFoldRowButtons();
+    if (!row.length) return null;
+
+    if (dir === "left" || dir === "right") {
+      let idx = row.findIndex((it) => it.el === currentEl);
+      if (idx === -1) {
+        const curCx = currentEl.getBoundingClientRect().left + currentEl.getBoundingClientRect().width / 2;
+        idx = 0;
+        let minDx = Infinity;
+        row.forEach((it, i) => {
+          const dx = Math.abs((it.r.left + it.r.width / 2) - curCx);
+          if (dx < minDx) { minDx = dx; idx = i; }
+        });
+      }
+      const nextIdx = dir === "left" ? idx - 1 : idx + 1;
+      if (nextIdx >= 0 && nextIdx < row.length) {
+        const target = row[nextIdx].el;
+        try { target.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" }); } catch (_) {}
+        return focusPlayerEl(target);
+      }
+      // At far right edge, allow falling through to #secondary only if right sidebar exists visually to the right
+      return null;
+    }
+
+    if (dir === "up") {
+      const curRect = currentEl.getBoundingClientRect();
+      const btns = getPlayerControlButtons();
+      if (btns.length) {
+        wakeUpYouTubePlayerControls();
+        const cx = curRect.left + curRect.width / 2;
+        let bestBtn = btns[0];
+        let bestDx = Infinity;
+        btns.forEach((b) => {
+          const br = b.getBoundingClientRect();
+          const dx = Math.abs((br.left + br.width / 2) - cx);
+          if (dx < bestDx) { bestDx = dx; bestBtn = b; }
+        });
+        lastPlayerCtrlBtn = bestBtn;
+        try { bestBtn.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" }); } catch (_) {}
+        return focusPlayerEl(bestBtn);
+      }
+    }
+    return null;
+  }
+
   function handleClassicPlayerNav(dir) {
     if (!isDesktopWatchPage() || findOpenPopupMenu()) return null;
     const video = getPlayerVideo();
@@ -738,13 +847,31 @@
         const bar = getPlayerProgressBar();
         if (bar) return focusPlayerEl(bar, "Полоса перемотки");
       }
-      return null;
+      // If user hasn't focused anything yet at top of Watch page, treat <video> as active so 1st DOWN opens SeekBar cleanly
+      if (!currentEl && (window.scrollY || 0) < 180) {
+        if (dir === "down") {
+          wakeUpYouTubePlayerControls();
+          const bar = getPlayerProgressBar();
+          if (bar) return focusPlayerEl(bar, "Полоса перемотки");
+          const btns = getPlayerControlButtons();
+          if (btns.length) {
+            lastPlayerCtrlBtn = btns[0];
+            return focusPlayerEl(btns[0]);
+          }
+        } else if (dir === "left" || dir === "right") {
+          currentEl = video;
+          // fall through into onVideo left/right seek
+        }
+      }
+      if (!currentEl || (currentEl !== video)) {
+        return handleWatchAboveFoldNav(dir);
+      }
     }
 
     // Wake player controls whenever navigating inside the player
     wakeUpYouTubePlayerControls();
 
-    if (onVideo) {
+    if (currentEl === video) {
       if (dir === "down") {
         const bar = getPlayerProgressBar();
         if (bar) return focusPlayerEl(bar, "Полоса перемотки");
@@ -778,9 +905,10 @@
       } else if (dir === "down") {
         const btns = getPlayerControlButtons();
         if (btns.length) {
-          const playBtn = btns.find((b) => b.classList && b.classList.contains("ytp-play-button")) || btns[0];
-          lastPlayerCtrlBtn = playBtn;
-          return focusPlayerEl(playBtn);
+          const fallbackPlay = btns.find((b) => b.classList && b.classList.contains("ytp-play-button")) || btns[0];
+          const target = (lastPlayerCtrlBtn && btns.indexOf(lastPlayerCtrlBtn) !== -1) ? lastPlayerCtrlBtn : fallbackPlay;
+          lastPlayerCtrlBtn = target;
+          return focusPlayerEl(target);
         }
       } else if (dir === "up") {
         return focusPlayerEl(video, "Видео");
@@ -807,7 +935,13 @@
         return focusPlayerEl(video, "Видео");
       } else if (dir === "down") {
         if (document.fullscreenElement) return focusPlayerEl(btns[idx]);
-        // Step straight down below the player to visible channel/Subscribe/Actions/Description
+        // Step straight down below the player aligned horizontally with active control button
+        const refRect = currentEl.getBoundingClientRect();
+        const alignedBtn = pickWatchAboveFoldByX(refRect);
+        if (alignedBtn) {
+          try { alignedBtn.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" }); } catch (_) {}
+          return focusPlayerEl(alignedBtn);
+        }
         const belowCandidates = Array.from(document.querySelectorAll(
           "#above-the-fold #subscribe-button button, #above-the-fold #owner a, #above-the-fold #actions button, #above-the-fold #description-inline-expander, #below #actions button, #below a[href]"
         ));
@@ -1520,6 +1654,10 @@
     if (isYoutubeTvPage() || !currentEl || !currentEl.isConnected) {
       return JSON.stringify({ opened: false });
     }
+    if (currentEl.tagName === "VIDEO" ||
+        (currentEl.closest && currentEl.closest(".html5-video-player, .ytp-chrome-controls, .ytp-popup, .ytp-progress-bar"))) {
+      return JSON.stringify({ opened: false });
+    }
     const card = currentEl.closest && currentEl.closest(
       "ytd-rich-item-renderer, yt-lockup-view-model, ytd-compact-video-renderer, ytd-video-renderer, ytd-grid-video-renderer, ytd-playlist-video-renderer, ytm-video-with-context-renderer, ytm-rich-item-renderer"
     );
@@ -1553,7 +1691,7 @@
   }
 
   window.__tubePilotNav = {
-    version: 35,
+    version: 36,
     move,
     activate,
     openContextMenu,

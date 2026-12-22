@@ -29,6 +29,7 @@ class DebugTelemetryServer(
         fun typeTextInActive(text: String, submit: Boolean): JSONObject
         fun applyRemoteCredentials(email: String, password: String, saveToVault: Boolean, submit: Boolean): JSONObject
         fun performAction(req: JSONObject): JSONObject
+        fun jsOverrideAction(req: JSONObject): JSONObject
         fun importCookies(url: String, cookies: List<String>): JSONObject
         fun captureScreenshotPng(): ByteArray?
         fun handleMcp(rawBody: String): TubePilotMcpProtocol.HttpResponseData
@@ -166,6 +167,10 @@ class DebugTelemetryServer(
                 uri == "/api/v1/action" && method == "POST" -> {
                     val req = parseJsonOrEmpty(body)
                     jsonOk(backend.performAction(req))
+                }
+                uri == "/api/v1/js_override" && method == "POST" -> {
+                    val req = parseJsonOrEmpty(body)
+                    jsonOk(backend.jsOverrideAction(req))
                 }
                 uri == "/remote" && method == "GET" -> newFixedLengthResponse(
                     Response.Status.OK,

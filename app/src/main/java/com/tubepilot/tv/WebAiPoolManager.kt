@@ -103,6 +103,32 @@ class WebAiPoolManager(
         }
     }
 
+    fun applyPaneBounds(rects: Map<String, SplitLayoutPlanner.PaneRect>, focusedId: String) {
+        visibleProviderId = if (rects.containsKey(focusedId)) focusedId else null
+        pool.values.forEach { entry ->
+            val rect = rects[entry.providerId]
+            if (rect != null) {
+                val lp = (entry.webView.layoutParams as? FrameLayout.LayoutParams)
+                    ?: FrameLayout.LayoutParams(rect.width, rect.height)
+                lp.width = rect.width
+                lp.height = rect.height
+                lp.leftMargin = rect.left
+                lp.topMargin = rect.top
+                entry.webView.layoutParams = lp
+                entry.webView.visibility = View.VISIBLE
+                entry.webView.isFocusable = true
+                entry.webView.isFocusableInTouchMode = true
+                entry.webView.onResume()
+                if (entry.providerId == focusedId) {
+                    entry.webView.bringToFront()
+                }
+            } else {
+                entry.webView.visibility = View.INVISIBLE
+                entry.webView.isFocusable = false
+            }
+        }
+    }
+
     fun unloadInactiveTabs() {
         val toRemove = pool.keys.filter { it != visibleProviderId }
         toRemove.forEach { id ->

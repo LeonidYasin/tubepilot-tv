@@ -384,6 +384,9 @@ class CoreLogicTest {
             override fun sendKeyTool(args: org.json.JSONObject) = org.json.JSONObject().put("ok", true)
             override fun youtubeInfoTool(args: org.json.JSONObject) = org.json.JSONObject().put("ok", true)
             override fun bypassVpnTool(args: org.json.JSONObject) = org.json.JSONObject().put("ok", true)
+            override fun googleSearchTool(args: org.json.JSONObject) = org.json.JSONObject().put("ok", true).put("count", 2)
+            override fun updateJsTool(args: org.json.JSONObject) = org.json.JSONObject().put("ok", true)
+            override fun splitViewTool(args: org.json.JSONObject) = org.json.JSONObject().put("ok", true).put("splitCount", 2)
         }
 
         val initResp = org.json.JSONObject(TubePilotMcpProtocol.handleMcp("""{"jsonrpc":"2.0","id":1,"method":"initialize"}""", stubBackend).body)
@@ -395,6 +398,9 @@ class CoreLogicTest {
         }
         assertTrue(toolNames.contains("tubepilot_open_tab"))
         assertTrue(toolNames.contains("tubepilot_bypass_vpn"))
+        assertTrue(toolNames.contains("tubepilot_google_search"))
+        assertTrue(toolNames.contains("tubepilot_update_js"))
+        assertTrue(toolNames.contains("tubepilot_split_view"))
 
         val shotResp = org.json.JSONObject(
             TubePilotMcpProtocol.handleMcp("""{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"tubepilot_screenshot","arguments":{}}}""", stubBackend).body
@@ -402,5 +408,58 @@ class CoreLogicTest {
         val content = shotResp.getJSONObject("result").getJSONArray("content")
         assertEquals("image", content.getJSONObject(0).getString("type"))
         assertEquals("AQID", content.getJSONObject(0).getString("data"))
+
+        val googleResp = org.json.JSONObject(
+            TubePilotMcpProtocol.handleMcp("""{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"tubepilot_google_search","arguments":{"query":"tubepilot"}}}""", stubBackend).body
+        )
+        assertEquals(false, googleResp.getJSONObject("result").getBoolean("isError"))
+    }
+
+    @Test
+    fun jsOverrideManagerLoadsOverridesAndResetsCleanly() {
+        val tmpDir = java.nio.file.Files.createTempDirectory("tp_js_test").toFile()
+        try {
+            val mgr = JsOverrideManager(tmpDir) { path -> "/* asset:$path */" }
+            assertEquals("/* asset:js/tv_nav.js */", mgr.loadModule("js/tv_nav.js"))
+
+            val setRes = mgr.setOverride("tv_nav.js", "window.__tubePilotNav = {version: 99};")
+            assertTrue(setRes.getBoolean("ok"))
+            assertTrue(mgr.loadModule("tv_nav.js").contains("version: 99"))
+
+            val badRes = mgr.setOverride("unknown.js", "alert(1)")
+            assertFalse(badRes.getBoolean("ok"))
+
+            val clearRes = mgr.clearOverride("tv_nav.js")
+            assertTrue(clearRes.getBoolean("removed"))
+            assertEquals("/* asset:js/tv_nav.js */", mgr.loadModule("tv_nav.js"))
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun splitLayoutPlannerComputesDisjointPanesAndOrder() {
+        val two = SplitLayoutPlanner.computePanes(1280, 720, 2, gapPx = 4)
+        assertEquals(2, two.size)
+        assertTrue(two[0].left + two[0].width + 4 == two[1].left)
+        assertEquals(720, two[0].height)
+
+        val three = SplitLayoutPlanner.computePanes(1280, 720, 3, gapPx = 4)
+        assertEquals(3, three.size)
+        assertEquals(720, three[0].height)
+        assertTrue(three[1].top + three[1].height + 4 == three[2].top)
+
+        val four = SplitLayoutPlanner.computePanes(1280, 720, 4, gapPx = 4)
+        assertEquals(4, four.size)
+        assertEquals(four[0].left, four[2].left)
+        assertEquals(four[1].left, four[3].left)
+
+        val order = SplitLayoutPlanner.selectSplitTabIds(
+            activeTabId = "tab_2",
+            requestedIds = listOf("youtube", "tab_1"),
+            availableIds = listOf("youtube", "tab_1", "tab_2", "deepseek"),
+            targetCount = 3
+        )
+        assertEquals(listOf("tab_2", "youtube", "tab_1"), order)
     }
 }

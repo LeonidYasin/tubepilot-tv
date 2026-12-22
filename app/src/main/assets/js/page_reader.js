@@ -222,8 +222,94 @@
     }
   }
 
+  function cleanGoogleUrl(rawHref) {
+    if (!rawHref) return '';
+    try {
+      var u = new URL(rawHref, window.location.origin);
+      if (u.pathname === '/url') {
+        var target = u.searchParams.get('q') || u.searchParams.get('url');
+        if (target && /^https?:\/\//i.test(target)) return target;
+      }
+      return u.href;
+    } catch (_) {
+      return String(rawHref);
+    }
+  }
+
+  function readGoogleResults(maxResults, maxChars) {
+    var limit = Math.max(1, Math.min(20, maxResults || 10));
+    var els = collectElements(120);
+    var bodyTxt = String((document.body && document.body.innerText) || '');
+    var captchaDetected = /unusual traffic|our systems have detected|recaptcha|g-recaptcha|captcha|подозрительный трафик|я не робот/i.test(bodyTxt) ||
+      !!document.querySelector('form#captcha-form, iframe[src*="recaptcha"], #recaptcha');
+
+    var answerEl = document.querySelector('#search .wDYxhc, #search .IZ6rdc, #search .hgKElc, [data-attrid="wa:/description"]');
+    var answerBox = answerEl ? cleanLabel(answerEl.innerText || answerEl.textContent || '').slice(0, 900) : '';
+
+    var results = [];
+    var seenUrls = {};
+    var root = document.querySelector('#search') || document.querySelector('#rso') || document.body;
+    var headings = root ? root.querySelectorAll('h3') : [];
+    for (var i = 0; i < headings.length && results.length < limit; i++) {
+      var h3 = headings[i];
+      if (!isVisible(h3)) continue;
+      var link = h3.closest ? h3.closest('a[href]') : null;
+      if (!link && h3.parentElement) link = h3.parentElement.querySelector('a[href]');
+      if (!link) continue;
+      var href = cleanGoogleUrl(link.getAttribute('href') || link.href || '');
+      if (!href || !/^https?:\/\//i.test(href)) continue;
+      if (href.indexOf('https://www.google.com/search') === 0 || href.indexOf('https://accounts.google.com') === 0) continue;
+      if (seenUrls[href]) continue;
+      seenUrls[href] = true;
+
+      var idx = 0;
+      var attrIdx = link.getAttribute('data-tp-el');
+      if (attrIdx && /^\d+$/.test(attrIdx)) {
+        idx = parseInt(attrIdx, 10);
+      } else {
+        idx = els.length + results.length + 1;
+        try { link.setAttribute('data-tp-el', String(idx)); } catch (_) {}
+      }
+
+      var card = (h3.closest && (h3.closest('.MjjYud') || h3.closest('.g') || h3.closest('[data-hveid]'))) || link.parentElement;
+      var snippet = '';
+      if (card) {
+        var snEl = card.querySelector('.VwiC3b, [data-sncf], .IsZvec, .st');
+        if (snEl) snippet = cleanLabel(snEl.innerText || snEl.textContent || '');
+        if (!snippet) {
+          var cardTxt = cleanLabel(card.innerText || '');
+          var titleTxt = cleanLabel(h3.innerText || '');
+          if (titleTxt && cardTxt.indexOf(titleTxt) !== -1) {
+            cardTxt = cardTxt.replace(titleTxt, '').trim();
+          }
+          snippet = cardTxt;
+        }
+      }
+
+      results.push({
+        rank: results.length + 1,
+        el: idx,
+        title: cleanLabel(h3.innerText || link.innerText || '').slice(0, 180),
+        url: href,
+        snippet: snippet.slice(0, 320)
+      });
+    }
+
+    return JSON.stringify({
+      ok: true,
+      url: window.location.href || '',
+      title: document.title || '',
+      captchaDetected: captchaDetected,
+      answerBox: answerBox,
+      count: results.length,
+      results: results,
+      pageText: extractReadableText(maxChars || 8000)
+    });
+  }
+
   window.__tubePilotPageReader = {
     readPage: readPage,
+    readGoogleResults: readGoogleResults,
     executeAction: executeAction
   };
 })();
