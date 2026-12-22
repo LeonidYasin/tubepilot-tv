@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  if (window.__tubePilotNav && window.__tubePilotNav.version >= 26) return;
+  if (window.__tubePilotNav && window.__tubePilotNav.version >= 27) return;
 
   if (!document.getElementById("__tp_tv_focus_reset")) {
     try {
@@ -802,6 +802,7 @@
 
     let hitTopEdge = false;
     let hitBottomEdge = false;
+    let didScrollWithoutMoving = false;
     const openPopup = findOpenPopupMenu();
     if (openPopup) {
       const idx = items.findIndex((it) => it.el === currentEl);
@@ -832,10 +833,12 @@
         }
       }
       if (best && bestRect) {
-        if (dir === "down" && bestRect.top > window.innerHeight * 1.15 && canScrollDown()) {
+        if (dir === "down" && bestRect.top > window.innerHeight * 1.4 && canScrollDown()) {
           window.scrollBy(0, 300);
-        } else if (dir === "up" && bestRect.bottom < -window.innerHeight * 0.35 && canScrollUp()) {
+          didScrollWithoutMoving = true;
+        } else if (dir === "up" && bestRect.bottom < -window.innerHeight * 0.4 && canScrollUp()) {
           window.scrollBy(0, -300);
+          didScrollWithoutMoving = true;
         } else {
           currentEl = best;
         }
@@ -843,12 +846,14 @@
         if (dir === "down") {
           if (canScrollDown()) {
             window.scrollBy(0, 300);
+            didScrollWithoutMoving = true;
           } else {
             hitBottomEdge = true;
           }
         } else if (dir === "up") {
           if (canScrollUp()) {
             window.scrollBy(0, -300);
+            didScrollWithoutMoving = true;
           } else {
             hitTopEdge = true;
           }
@@ -862,6 +867,10 @@
     }
     if (hitBottomEdge) {
       return JSON.stringify({ ok: true, hitTopEdge: false, hitBottomEdge: true });
+    }
+    if (didScrollWithoutMoving) {
+      clearFocusRing();
+      return JSON.stringify({ ok: true, scrolled: true, hitTopEdge: false, hitBottomEdge: false });
     }
 
     if (currentEl) {
@@ -932,6 +941,12 @@
   }
 
   function focusCurrentOrPickDown() {
+    if (lastNavHref !== location.href) {
+      lastNavHref = location.href;
+      currentEl = null;
+      lastPlayerCtrlBtn = null;
+      clearFocusRing();
+    }
     if (isYoutubeTvPage()) {
       const target = findTvFocusedElement() || document.querySelector("ytlr-tile-renderer, ytlr-button, yt-button-container");
       if (target) {
@@ -1313,7 +1328,7 @@
   }
 
   window.__tubePilotNav = {
-    version: 26,
+    version: 27,
     move,
     activate,
     focusCurrentOrPickDown,

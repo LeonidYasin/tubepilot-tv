@@ -4750,17 +4750,20 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         val safeSteps = HistoryBackResolver.resolveSafeBackSteps(urls, list.currentIndex)
                         if (safeSteps < 0) {
                             lastBackPressMs = 0L
+                            TelemetryLogBuffer.record("KEY", "BACK goBackOrForward($safeSteps) skipping auth")
                             activeWv.goBackOrForward(safeSteps)
                             return@evaluateJavascript
                         }
                         // No real page before abandoned login -> treat as root instead of backing into login
                     } else {
                         lastBackPressMs = 0L
+                        TelemetryLogBuffer.record("KEY", "BACK WebView.goBack() from $curUrl")
                         activeWv.goBack()
                         return@evaluateJavascript
                     }
                 } else {
                     lastBackPressMs = 0L
+                    TelemetryLogBuffer.record("KEY", "BACK tab.goBack() from $curUrl")
                     activeWv.goBack()
                     return@evaluateJavascript
                 }
@@ -4770,11 +4773,29 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 switchToYouTube()
                 return@evaluateJavascript
             }
+            // Fallback for YouTube SPA pushState pages where WebView.canGoBack() lags behind window.history
+            val isYoutubeSubpage = curUrl.contains("youtube.com/") &&
+                !curUrl.endsWith("youtube.com/") &&
+                !curUrl.endsWith("youtube.com") &&
+                !curUrl.contains("youtube.com/tv#/")
+            if (isYoutubeSubpage) {
+                lastBackPressMs = 0L
+                TelemetryLogBuffer.record("KEY", "BACK SPA fallback on $curUrl")
+                activeWv.evaluateJavascript(
+                    "(function(){ if (window.history && window.history.length > 1) { window.history.back(); return 'hist'; } return 'root'; })()"
+                ) { res ->
+                    if (res != null && res.contains("root")) {
+                        returnToYouTubeHome()
+                    }
+                }
+                return@evaluateJavascript
+            }
             val now = System.currentTimeMillis()
             if (now - lastBackPressMs < 2000L) {
                 finish()
             } else {
                 lastBackPressMs = now
+                TelemetryLogBuffer.record("KEY", "BACK root toast on $curUrl")
                 toast("Нажмите «Назад» ещё раз для выхода")
             }
         }
