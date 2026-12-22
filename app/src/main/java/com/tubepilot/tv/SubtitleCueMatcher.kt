@@ -155,4 +155,25 @@ object SubtitleCueMatcher {
         if (pos > cue.endMs + 2000L) return -1
         return candidate
     }
+
+    enum class VoiceGender { MALE, FEMALE, UNKNOWN }
+
+    /**
+     * Classifies common Android / Google TTS voice identifiers (e.g. ru-ru-x-rud/ruf male,
+     * ru-ru-x-dfc/ruc/rue female) so the UI can surface clear male/female voice options.
+     */
+    fun classifyVoiceGender(voiceName: String, features: Set<String> = emptySet()): VoiceGender {
+        val featStr = features.joinToString(" ").lowercase()
+        if (featStr.contains("female")) return VoiceGender.FEMALE
+        if (featStr.contains("male")) return VoiceGender.MALE
+
+        val low = voiceName.lowercase()
+        val maleTokens = listOf("-rud-", "-ruf-", "-iom-", "-iol-", "-iob-", "-tpd-", "-tpf-", "male", "baritone", "bajan", "yuriy", "pavel", "aleksandr")
+        if (maleTokens.any { low.contains(it) }) return VoiceGender.MALE
+
+        val femaleTokens = listOf("-dfc-", "-ruc-", "-rue-", "-tpc-", "-iog-", "-iof-", "female", "woman", "elena", "anna", "irina", "tatiana")
+        if (femaleTokens.any { low.contains(it) }) return VoiceGender.FEMALE
+
+        return VoiceGender.UNKNOWN
+    }
 }

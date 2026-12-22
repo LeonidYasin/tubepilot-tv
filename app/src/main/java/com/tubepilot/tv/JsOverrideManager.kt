@@ -61,7 +61,7 @@ class JsOverrideManager(
         activeBuildVersionCode = versionCode
         val stamp = File(overrideDir, ".version_code")
         val recorded = runCatching { stamp.readText(Charsets.UTF_8).trim().toIntOrNull() }.getOrNull()
-        if (recorded != null && recorded != versionCode) {
+        if (recorded != versionCode) {
             clearOverride(null)
         }
         if (overrideDir.exists() || stamp.exists()) {

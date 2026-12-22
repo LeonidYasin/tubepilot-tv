@@ -522,5 +522,11 @@ class CoreLogicTest {
         // DOM fallback suppresses incremental partial-word churn while active utterance plays
         assertEquals(false, SubtitleCueMatcher.shouldEnqueueDomFallback("We are", "We are spiritual", pendingQueueSize = 1))
         assertEquals(true, SubtitleCueMatcher.shouldEnqueueDomFallback("We are", "New distinct phrase", pendingQueueSize = 1))
+
+        // Male vs female Google TTS voice classification
+        assertEquals(SubtitleCueMatcher.VoiceGender.MALE, SubtitleCueMatcher.classifyVoiceGender("ru-ru-x-rud-local"))
+        assertEquals(SubtitleCueMatcher.VoiceGender.MALE, SubtitleCueMatcher.classifyVoiceGender("ru-ru-x-ruf-local"))
+        assertEquals(SubtitleCueMatcher.VoiceGender.FEMALE, SubtitleCueMatcher.classifyVoiceGender("ru-ru-x-dfc-local"))
+        assertEquals(SubtitleCueMatcher.VoiceGender.FEMALE, SubtitleCueMatcher.classifyVoiceGender("ru-ru-x-ruc-local"))
     }
 }

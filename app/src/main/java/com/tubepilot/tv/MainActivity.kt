@@ -3667,6 +3667,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val pool = if (filtered.isNotEmpty()) filtered else all
         return pool.sortedWith(
             compareBy<android.speech.tts.Voice> { it.isNetworkConnectionRequired }
+                .thenBy {
+                    when (SubtitleCueMatcher.classifyVoiceGender(it.name, it.features ?: emptySet())) {
+                        SubtitleCueMatcher.VoiceGender.MALE -> 0
+                        SubtitleCueMatcher.VoiceGender.FEMALE -> 1
+                        SubtitleCueMatcher.VoiceGender.UNKNOWN -> 2
+                    }
+                }
                 .thenByDescending { it.quality }
                 .thenBy { it.name }
         )
@@ -3676,21 +3683,40 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         availableTtsVoicesForLang(prefs.liveTtsTargetLang)
 
     private fun friendlyTtsVoiceLabel(v: android.speech.tts.Voice): String {
+        val gender = SubtitleCueMatcher.classifyVoiceGender(v.name, v.features ?: emptySet())
+        val genderTag = when (gender) {
+            SubtitleCueMatcher.VoiceGender.MALE -> "👨 Муж. • "
+            SubtitleCueMatcher.VoiceGender.FEMALE -> "👩 Жен. • "
+            SubtitleCueMatcher.VoiceGender.UNKNOWN -> ""
+        }
         val shortName = v.name
             .replace(Regex("^[a-z]{2}-[a-z]{2}-x-", RegexOption.IGNORE_CASE), "")
             .replace(Regex("^[a-z]{2}-[A-Z]{2}-language$"), "системный")
             .ifBlank { v.name }
-            .take(28)
+            .take(22)
         val net = if (v.isNetworkConnectionRequired) "онлайн" else "оффлайн"
         val loc = v.locale?.toLanguageTag() ?: prefs.liveTtsTargetLang
-        return "$loc • $shortName ($net)"
+        return "$genderTag$shortName ($loc, $net)"
+    }
+
+    private fun bestVoiceForGender(
+        gender: SubtitleCueMatcher.VoiceGender,
+        langCode: String = prefs.liveTtsTargetLang,
+        preferSecond: Boolean = false
+    ): android.speech.tts.Voice? {
+        val matches = availableTtsVoicesForLang(langCode).filter {
+            SubtitleCueMatcher.classifyVoiceGender(it.name, it.features ?: emptySet()) == gender
+        }
+        if (matches.isEmpty()) return null
+        return if (preferSecond && matches.size > 1) matches[1] else matches.first()
     }
 
     private fun applySelectedTtsVoice() {
         val engine = tts ?: return
+        engine.setPitch(prefs.liveTtsPitchPercent / 100f)
         val baseLang = prefs.liveTtsTargetLang.lowercase().substringBefore('-').ifBlank { "ru" }
         val wanted = prefs.liveTtsVoiceName
-        if (wanted.isNotBlank()) {
+        if (wanted.isNotBlank() && wanted != "system_default") {
             val match = runCatching {
                 engine.voices?.firstOrNull {
                     it.name == wanted && it.locale?.language.equals(baseLang, ignoreCase = true)
@@ -3698,6 +3724,15 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }.getOrNull()
             if (match != null) {
                 runCatching { engine.voice = match }
+                return
+            }
+        }
+        if (wanted.isBlank()) {
+            // If user has never explicitly overridden voice, default to an offline male voice when available
+            val autoMale = bestVoiceForGender(SubtitleCueMatcher.VoiceGender.MALE, baseLang)
+            if (autoMale != null) {
+                prefs.liveTtsVoiceName = autoMale.name
+                runCatching { engine.voice = autoMale }
                 return
             }
         }
@@ -3742,6 +3777,26 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         toast("Язык озвучки: ${liveTtsLangLabel(clean)}")
     }
 
+    private fun speakTtsSample(sampleRu: String, sampleEn: String) {
+        val curLang = prefs.liveTtsTargetLang
+        tts?.setPitch(prefs.liveTtsPitchPercent / 100f)
+        tts?.setSpeechRate(prefs.liveTtsSpeedPercent / 100f)
+        tts?.speak(if (curLang == "ru") sampleRu else sampleEn, TextToSpeech.QUEUE_FLUSH, null, "tp_voice_test")
+    }
+
+    private fun selectTtsVoicePreset(voice: android.speech.tts.Voice?, fallbackPitchPct: Int? = null, sampleRu: String, sampleEn: String) {
+        if (voice != null) {
+            prefs.liveTtsVoiceName = voice.name
+        }
+        if (fallbackPitchPct != null) {
+            prefs.liveTtsPitchPercent = fallbackPitchPct
+        }
+        applySelectedTtsVoice()
+        updateMenuLabels()
+        speakTtsSample(sampleRu, sampleEn)
+        toast(voice?.let { friendlyTtsVoiceLabel(it) } ?: "Тембр: ${prefs.liveTtsPitchPercent}%")
+    }
+
     private fun showLiveTtsLanguageDialog(returnToSettings: Boolean = false) {
         val cur = prefs.liveTtsTargetLang
         val opts = liveTtsLangChoices.map { (code, label) ->
@@ -3765,8 +3820,45 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private fun showLiveTtsQuickMenu() {
         val curPct = prefs.liveTtsOrigVolumePercent
         val langLabel = liveTtsLangLabel(prefs.liveTtsTargetLang)
-        val voicesCount = availableTtsVoicesForLang().size
-        val muteOpt = if (curPct <= 0) {
+        val voices = availableTtsVoicesForLang()
+        val male1 = bestVoiceForGender(SubtitleCueMatcher.VoiceGender.MALE, preferSecond = false)
+        val male2 = bestVoiceForGender(SubtitleCueMatcher.VoiceGender.MALE, preferSecond = true)
+        val female1 = bestVoiceForGender(SubtitleCueMatcher.VoiceGender.FEMALE, preferSecond = false)
+
+        val quickOptions = mutableListOf<Pair<String, () -> Unit>>()
+        if (male1 != null) {
+            val mark = if (prefs.liveTtsVoiceName == male1.name) "✓ " else ""
+            quickOptions += "${mark}👨 Мужской голос (${friendlyTtsVoiceLabel(male1).removePrefix("👨 Муж. • ")})" to {
+                selectTtsVoicePreset(male1, 100, "Включён мужской голос озвучки", "Male voice selected")
+                closeTvModal()
+                showLiveTtsQuickMenu()
+            }
+        }
+        if (male2 != null && male2.name != male1?.name) {
+            val mark = if (prefs.liveTtsVoiceName == male2.name) "✓ " else ""
+            quickOptions += "${mark}👨 Мужской голос 2 (${friendlyTtsVoiceLabel(male2).removePrefix("👨 Муж. • ")})" to {
+                selectTtsVoicePreset(male2, 100, "Включён второй мужской голос", "Second male voice selected")
+                closeTvModal()
+                showLiveTtsQuickMenu()
+            }
+        }
+        if (female1 != null) {
+            val mark = if (prefs.liveTtsVoiceName == female1.name) "✓ " else ""
+            quickOptions += "${mark}👩 Женский голос (${friendlyTtsVoiceLabel(female1).removePrefix("👩 Жен. • ")})" to {
+                selectTtsVoicePreset(female1, 100, "Включён женский голос озвучки", "Female voice selected")
+                closeTvModal()
+                showLiveTtsQuickMenu()
+            }
+        }
+        quickOptions += "🎚 Все голоса (${voices.size}), тембр, скорость и громкость..." to {
+            closeTvModal()
+            showLiveTtsSettingsDialog()
+        }
+        quickOptions += "🌐 Сменить язык озвучки ($langLabel)..." to {
+            closeTvModal()
+            showLiveTtsLanguageDialog(returnToSettings = false)
+        }
+        quickOptions += if (curPct <= 0) {
             "🔊 Вернуть громкость оригинала (10%)" to {
                 prefs.liveTtsOrigVolumePercent = 10
                 applyLiveVideoVolumeImmediate()
@@ -3785,30 +3877,21 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 toast("Оригинал выключен (0%), играет только озвучка")
             }
         }
+        quickOptions += "⏹ Выключить автоозвучку" to {
+            closeTvModal()
+            toggleLiveSubtitleTts(forceState = false)
+        }
         showTvChoiceModal(
             title = "🗣 Озвучка: $langLabel",
-            subtitle = "Оригинал: ${curPct}% • Скорость: ${prefs.liveTtsSpeedPercent}% • Вариантов голоса: $voicesCount",
-            options = listOf(
-                "🎙 Выбор голоса ($voicesCount), громкости (0–100%) и скорости..." to {
-                    closeTvModal()
-                    showLiveTtsSettingsDialog()
-                },
-                "🌐 Сменить язык озвучки ($langLabel)..." to {
-                    closeTvModal()
-                    showLiveTtsLanguageDialog(returnToSettings = false)
-                },
-                muteOpt,
-                "⏹ Выключить автоозвучку" to {
-                    closeTvModal()
-                    toggleLiveSubtitleTts(forceState = false)
-                }
-            )
+            subtitle = "Оригинал: ${curPct}% • Скорость: ${prefs.liveTtsSpeedPercent}% • Тембр: ${prefs.liveTtsPitchPercent}% • Вариантов: ${voices.size}",
+            options = quickOptions
         )
     }
 
     private fun showLiveTtsSettingsDialog() {
         val volPresets = listOf(0 to "0% (совсем без звука оригинала)", 5 to "5%", 10 to "10%", 20 to "20%", 35 to "35%", 50 to "50%", 100 to "100% (полная)")
         val speedPresets = listOf(85, 100, 110, 125, 140, 160)
+        val pitchPresets = listOf(78 to "78% (глубже / бас)", 88 to "88% (ниже)", 100 to "100% (обычный)", 112 to "112% (выше)")
         val curLang = prefs.liveTtsTargetLang
         val langLabel = liveTtsLangLabel(curLang)
         val voices = availableTtsVoicesForLang(curLang)
@@ -3822,6 +3905,34 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         options += "🌐 Язык озвучки: $langLabel (сменить)" to {
             closeTvModal()
             showLiveTtsLanguageDialog(returnToSettings = true)
+        }
+        voices.forEach { v ->
+            val mark = if (prefs.liveTtsVoiceName == v.name) "✓ " else ""
+            options += "${mark}🎙 Голос: ${friendlyTtsVoiceLabel(v)}" to {
+                selectTtsVoicePreset(v, null, "Проверка выбранного голоса", "Testing selected voice")
+                closeTvModal()
+                showLiveTtsSettingsDialog()
+            }
+        }
+        val defMark = if (prefs.liveTtsVoiceName == "system_default") "✓ " else ""
+        options += "${defMark}🎙 Голос: Системный по умолчанию ($langLabel)" to {
+            prefs.liveTtsVoiceName = "system_default"
+            applySelectedTtsVoice()
+            updateMenuLabels()
+            speakTtsSample("Выбран системный голос по умолчанию", "System default voice selected")
+            closeTvModal()
+            showLiveTtsSettingsDialog()
+        }
+        pitchPresets.forEach { (pPct, pLabel) ->
+            val mark = if (prefs.liveTtsPitchPercent == pPct) "✓ " else ""
+            options += "${mark}🎚 Тембр голоса (Pitch): $pLabel" to {
+                prefs.liveTtsPitchPercent = pPct
+                applySelectedTtsVoice()
+                updateMenuLabels()
+                speakTtsSample("Проверка выбранного тембра речи", "Testing voice pitch")
+                closeTvModal()
+                showLiveTtsSettingsDialog()
+            }
         }
         volPresets.forEach { (pct, label) ->
             val mark = if (prefs.liveTtsOrigVolumePercent == pct) "✓ " else ""
@@ -3845,35 +3956,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 showLiveTtsSettingsDialog()
             }
         }
-        val defMark = if (prefs.liveTtsVoiceName.isBlank()) "✓ " else ""
-        options += "${defMark}🎙 Голос: По умолчанию ($langLabel)" to {
-            prefs.liveTtsVoiceName = ""
-            applySelectedTtsVoice()
-            updateMenuLabels()
-            tts?.setSpeechRate(prefs.liveTtsSpeedPercent / 100f)
-            val sample = if (curLang == "ru") "Выбран системный русский голос" else "System TTS voice selected"
-            tts?.speak(sample, TextToSpeech.QUEUE_FLUSH, null, "tp_voice_test")
-            closeTvModal()
-            showLiveTtsSettingsDialog()
-        }
-        voices.forEach { v ->
-            val mark = if (prefs.liveTtsVoiceName == v.name) "✓ " else ""
-            options += "${mark}🎙 Голос: ${friendlyTtsVoiceLabel(v)}" to {
-                prefs.liveTtsVoiceName = v.name
-                applySelectedTtsVoice()
-                updateMenuLabels()
-                tts?.setSpeechRate(prefs.liveTtsSpeedPercent / 100f)
-                val sample = if (curLang == "ru") "Проверка выбранного русского голоса" else "Testing selected voice"
-                tts?.speak(sample, TextToSpeech.QUEUE_FLUSH, null, "tp_voice_test")
-                closeTvModal()
-                showLiveTtsSettingsDialog()
-            }
-        }
 
         val hintText = if (voices.size <= 1) {
             "\nСейчас найдено голосов для ${curLang.uppercase()}: ${voices.size}. Доп. пакеты можно скачать в Настройках TTS Android или RHVoice."
         } else {
-            "\nНайдено вариантов голоса (${curLang.uppercase()}): ${voices.size}. Нажмите любой для проверки и выбора."
+            "\nНайдено вариантов голоса (${curLang.uppercase()}): ${voices.size}. Нажмите любой для прослушивания и выбора."
         }
         showTvChoiceModal(
             title = "🎚 Настройки озвучки ($langLabel)",
@@ -3972,6 +4059,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 cueTextLen = cue.text.length,
                 cueDurationMs = cueDur
             )
+            tts?.setPitch(prefs.liveTtsPitchPercent / 100f)
             tts?.setSpeechRate(sp)
             tts?.speak(cue.text.take(400), queueMode, null, uttId)
         }
@@ -4097,6 +4185,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                                 cueTextLen = domClean.length,
                                 cueDurationMs = 2400L
                             )
+                            tts?.setPitch(prefs.liveTtsPitchPercent / 100f)
                             tts?.setSpeechRate(sp)
                             tts?.speak(domClean.take(400), TextToSpeech.QUEUE_ADD, null, uttId)
                         }
