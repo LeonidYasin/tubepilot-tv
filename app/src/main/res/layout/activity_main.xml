@@ -590,6 +590,23 @@
                     android:textSize="13sp" />
 
                 <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnNativeTtsDub"
+                    android:layout_width="wrap_content"
+                    android:layout_height="36dp"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:contentDescription="Озвучка субтитров (язык, голос, громкость)"
+                    android:focusable="true"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="10dp"
+                    android:text="🗣 Озвучка"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="13sp" />
+
+                <androidx.appcompat.widget.AppCompatButton
                     android:id="@+id/btnNativeSwitchWeb"
                     android:layout_width="wrap_content"
                     android:layout_height="36dp"

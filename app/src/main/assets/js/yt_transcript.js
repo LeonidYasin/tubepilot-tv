@@ -755,8 +755,8 @@
           }
         });
     },
-    runYouTubeRussianTimedCues(requestId, targetLang) {
-      extractRussianTimedCues(targetLang)
+    runYouTubeRussianTimedCues(requestId, targetLang, explicitVideoId) {
+      extractRussianTimedCues(targetLang, explicitVideoId)
         .then((res) => {
           if (window.TubePilotNative) {
             window.TubePilotNative.onTranscriptResult(requestId, JSON.stringify(res));
@@ -859,14 +859,17 @@
     }
   }
 
-  async function extractRussianTimedCues(targetLangInput) {
+  async function extractRussianTimedCues(targetLangInput, explicitVideoId) {
     const targetLang = String(targetLangInput || "ru").toLowerCase().trim() || "ru";
     const baseLang = targetLang.split("-")[0];
-    const videoId = resolveCurrentVideoId();
+    const videoId = String(explicitVideoId || "").trim() || resolveCurrentVideoId();
     const mp = getActivePlayer();
     let pr = null;
     try {
-      pr = (mp && typeof mp.getPlayerResponse === "function" ? mp.getPlayerResponse() : null) || window.ytInitialPlayerResponse || null;
+      const candidatePr = (mp && typeof mp.getPlayerResponse === "function" ? mp.getPlayerResponse() : null) || window.ytInitialPlayerResponse || null;
+      if (candidatePr && (!explicitVideoId || candidatePr?.videoDetails?.videoId === videoId)) {
+        pr = candidatePr;
+      }
     } catch (_) {}
 
     let tracks = pr?.captions?.playerCaptionsTracklistRenderer?.captionTracks || [];
