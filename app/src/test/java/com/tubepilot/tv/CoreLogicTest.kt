@@ -482,4 +482,45 @@ class CoreLogicTest {
         assertEquals(1, SubtitleCueMatcher.findActiveCueIndex(merged, 6100L))
         assertEquals(-1, SubtitleCueMatcher.findActiveCueIndex(merged, 15000L))
     }
+
+    @Test
+    fun subtitleCueMatcherSequentialQueueAvoidsSwallowingAndAcceleratesCatchUp() {
+        val cues = listOf(
+            SubtitleCueMatcher.CueSegment(0L, 2000L, "Первая фраза."),
+            SubtitleCueMatcher.CueSegment(2000L, 4000L, "Вторая фраза."),
+            SubtitleCueMatcher.CueSegment(4000L, 6000L, "Третья фраза.")
+        )
+        // Video advanced across cue 1 to cue 2 during active speech: must enqueue both [1, 2] without flush
+        val sequentialPlan = SubtitleCueMatcher.planSequentialDispatch(
+            cues = cues,
+            lastSpokenIdx = 0,
+            positionMs = 4300L,
+            lastPollPosMs = 1950L,
+            pendingQueueSize = 1
+        )
+        assertEquals(false, sequentialPlan.flushFirst)
+        assertEquals(listOf(1, 2), sequentialPlan.cueIndicesToSpeak)
+        assertEquals(2, sequentialPlan.newLastIdx)
+
+        // User sought backward or jumped far forward: must flush queue and speak active cue immediately
+        val seekPlan = SubtitleCueMatcher.planSequentialDispatch(
+            cues = cues,
+            lastSpokenIdx = 2,
+            positionMs = 300L,
+            lastPollPosMs = 4300L,
+            pendingQueueSize = 2
+        )
+        assertEquals(true, seekPlan.flushFirst)
+        assertEquals(listOf(0), seekPlan.cueIndicesToSpeak)
+        assertEquals(0, seekPlan.newLastIdx)
+
+        // Catch-up pacing accelerates smoothly when queued utterances back up
+        val normalRate = SubtitleCueMatcher.computeCatchUpSpeechRate(110, 1.0f, pendingQueueSize = 0, cueTextLen = 30, cueDurationMs = 2000L)
+        val catchUpRate = SubtitleCueMatcher.computeCatchUpSpeechRate(110, 1.0f, pendingQueueSize = 2, cueTextLen = 40, cueDurationMs = 2000L)
+        assertTrue(catchUpRate > normalRate + 0.25f)
+
+        // DOM fallback suppresses incremental partial-word churn while active utterance plays
+        assertEquals(false, SubtitleCueMatcher.shouldEnqueueDomFallback("We are", "We are spiritual", pendingQueueSize = 1))
+        assertEquals(true, SubtitleCueMatcher.shouldEnqueueDomFallback("We are", "New distinct phrase", pendingQueueSize = 1))
+    }
 }

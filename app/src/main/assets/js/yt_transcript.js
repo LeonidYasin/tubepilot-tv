@@ -785,13 +785,11 @@
           const txt = ev.segs.map((s) => s.utf8 || "").join("").replace(/\s+/g, " ").trim();
           if (!txt) continue;
           const startMs = Math.max(0, Number(ev.tStartMs) || 0);
-          const durMs = Math.max(1200, Number(ev.dDurationMs) || 2600);
+          const durMs = Math.max(600, Number(ev.dDurationMs) || 2600);
           cues.push({ startMs, endMs: startMs + durMs, text: txt });
         }
-        if (cues.length > 0) return cues;
       } catch (_) {}
-    }
-    if (raw.startsWith("<")) {
+    } else if (raw.startsWith("<")) {
       try {
         const doc = new DOMParser().parseFromString(raw, "text/xml");
         const nodes = Array.from(doc.querySelectorAll("text, p"));
@@ -805,13 +803,26 @@
           const startMs = startAttr != null ? Math.round(Number(startAttr) * 1000) : Math.round(Number(tAttr) || 0);
           const durMs = durAttr != null ? Math.round(Number(durAttr) * 1000) : Math.round(Number(dAttr) || 2600);
           if (!Number.isNaN(startMs)) {
-            cues.push({ startMs: Math.max(0, startMs), endMs: Math.max(0, startMs) + Math.max(1200, durMs || 2600), text: txt });
+            cues.push({ startMs: Math.max(0, startMs), endMs: Math.max(0, startMs) + Math.max(600, durMs || 2600), text: txt });
           }
         }
-        if (cues.length > 0) return cues;
       } catch (_) {}
     }
-    return cues;
+    if (cues.length === 0) return [];
+    cues.sort((a, b) => a.startMs - b.startMs);
+    const deduped = [];
+    for (const c of cues) {
+      const prev = deduped[deduped.length - 1];
+      if (prev && prev.text === c.text && Math.abs(c.startMs - prev.startMs) < 900) continue;
+      deduped.push({ startMs: c.startMs, endMs: c.endMs, text: c.text });
+    }
+    // Trim rolling ASR overlap so cue[i].endMs tracks next cue start rather than 6s scrolling lifetime
+    for (let i = 0; i + 1 < deduped.length; i++) {
+      if (deduped[i].endMs > deduped[i + 1].startMs + 150) {
+        deduped[i].endMs = Math.max(deduped[i].startMs + 600, deduped[i + 1].startMs);
+      }
+    }
+    return deduped;
   }
 
   function withRuTlangUrl(rawUrl, forceRuTranslate) {
@@ -825,6 +836,27 @@
     }
   }
 
+  async function fetchAndroidCaptionTracks(videoId) {
+    if (!videoId) return [];
+    try {
+      const resp = await fetch("/youtubei/v1/player?prettyPrint=false", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({
+          context: { client: { clientName: "ANDROID", clientVersion: "20.10.38", hl: "ru", gl: "RU" } },
+          videoId
+        })
+      });
+      if (!resp || !resp.ok) return [];
+      const data = await resp.json();
+      const tracks = data?.captions?.playerCaptionsTracklistRenderer?.captionTracks;
+      return Array.isArray(tracks) ? tracks : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
   async function extractRussianTimedCues() {
     const videoId = resolveCurrentVideoId();
     const mp = getActivePlayer();
@@ -833,7 +865,10 @@
       pr = (mp && typeof mp.getPlayerResponse === "function" ? mp.getPlayerResponse() : null) || window.ytInitialPlayerResponse || null;
     } catch (_) {}
 
-    const tracks = pr?.captions?.playerCaptionsTracklistRenderer?.captionTracks || [];
+    let tracks = pr?.captions?.playerCaptionsTracklistRenderer?.captionTracks || [];
+    if ((!Array.isArray(tracks) || tracks.length === 0) && videoId) {
+      tracks = await fetchAndroidCaptionTracks(videoId);
+    }
     let bestTrack = null;
     let isNativeRu = false;
     if (Array.isArray(tracks) && tracks.length > 0) {

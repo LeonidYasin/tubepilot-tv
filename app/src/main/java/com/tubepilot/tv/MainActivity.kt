@@ -248,9 +248,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private var liveSubCuesVideoId: String = ""
     private var liveSubCues: List<SubtitleCueMatcher.CueSegment> = emptyList()
     private var liveSubLastIdx: Int = -1
+    private var liveSubLastPosMs: Long = -1L
     private var liveSubLastDomText: String = ""
     private var liveSubDuckedVideo: Boolean = false
     private var liveSubLoadingVideoId: String = ""
+    private var liveSubFailedVideoId: String = ""
+    private var liveSubFailedAtMs: Long = 0L
+    private val pendingTtsUtteranceIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     private lateinit var jsOverrides: JsOverrideManager
     private fun navJs(): String = jsOverrides.loadModule("tv_nav.js")
@@ -1744,6 +1748,25 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun setupTts() {
         tts = TextToSpeech(this, this)
+        tts?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) {}
+            override fun onDone(utteranceId: String?) {
+                if (utteranceId != null) pendingTtsUtteranceIds.remove(utteranceId)
+            }
+            @Deprecated("Deprecated in Java")
+            override fun onError(utteranceId: String?) {
+                if (utteranceId != null) pendingTtsUtteranceIds.remove(utteranceId)
+            }
+            override fun onError(utteranceId: String?, errorCode: Int) {
+                if (utteranceId != null) pendingTtsUtteranceIds.remove(utteranceId)
+            }
+        })
+    }
+
+    private fun stopAndClearLiveTts() {
+        pendingTtsUtteranceIds.clear()
+        liveSubLastPosMs = -1L
+        tts?.stop()
     }
 
     override fun onInit(status: Int) {
@@ -1977,13 +2000,25 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     };
                   }
                 }
+                var syncTvRootClass = function(){
+                  try {
+                    var isTv = location.pathname.indexOf('/tv') === 0 || !!document.querySelector('ytlr-app');
+                    document.documentElement.classList.toggle('__tp_yt_tv', isTv);
+                  } catch(_) {}
+                };
+                syncTvRootClass();
+                if (!window.__tpTvClsHashBound) {
+                  window.__tpTvClsHashBound = true;
+                  window.addEventListener('hashchange', syncTvRootClass);
+                }
                 var ensureStyle = function(){
+                  syncTvRootClass();
                   if (document.getElementById('__tp_tv_perf_css')) return;
                   var host = document.head || document.documentElement;
                   if (!host) return;
                   var st = document.createElement('style');
                   st.id = '__tp_tv_perf_css';
-                  st.textContent = '#cinematics, #cinematics-container, ytd-watch-flexy #cinematics canvas, ytd-moving-thumbnail-renderer, ytd-video-preview, #preview, :fullscreen #secondary, :fullscreen #below, :fullscreen #masthead-container, :fullscreen ytd-miniplayer, ytd-watch-flexy[fullscreen] #secondary, ytd-watch-flexy[fullscreen] #below, ytd-watch-flexy[fullscreen] #masthead-container, ytd-watch-flexy[fullscreen] ytd-miniplayer, ytd-watch-flexy #chat-container { display: none !important; } #masthead-container, ytd-masthead, #chips-wrapper, .ytp-popup { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; } ytd-rich-item-renderer, ytd-compact-video-renderer { contain: layout style; } ytd-rich-item-renderer *, ytd-compact-video-renderer *, #masthead-container * { transition: none !important; animation-duration: 0.001ms !important; } *:focus, *:focus-visible { outline: none !important; } ytlr-app .ytp-caption-window-container { position: fixed !important; left: 0 !important; top: 0 !important; right: 0 !important; bottom: 0 !important; width: 100% !important; height: 100% !important; pointer-events: none !important; } ytlr-app .caption-window.ytp-caption-window-bottom { display: flex !important; flex-direction: column !important; justify-content: flex-end !important; height: auto !important; min-height: 46px !important; max-height: 28vh !important; top: auto !important; overflow: hidden !important; transform: none !important; } ytlr-app .caption-window.ytp-caption-window-bottom .captions-text { transform: none !important; display: block !important; } ytlr-app .caption-window.ytp-caption-window-bottom .caption-visual-line:not(:nth-last-child(-n+2)) { display: none !important; }';
+                  st.textContent = '#cinematics, #cinematics-container, ytd-watch-flexy #cinematics canvas, ytd-moving-thumbnail-renderer, ytd-video-preview, #preview, :fullscreen #secondary, :fullscreen #below, :fullscreen #masthead-container, :fullscreen ytd-miniplayer, ytd-watch-flexy[fullscreen] #secondary, ytd-watch-flexy[fullscreen] #below, ytd-watch-flexy[fullscreen] #masthead-container, ytd-watch-flexy[fullscreen] ytd-miniplayer, ytd-watch-flexy #chat-container { display: none !important; } #masthead-container, ytd-masthead, #chips-wrapper, .ytp-popup { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; } ytd-rich-item-renderer, ytd-compact-video-renderer { contain: layout style; } ytd-rich-item-renderer *, ytd-compact-video-renderer *, #masthead-container * { transition: none !important; animation-duration: 0.001ms !important; } *:focus, *:focus-visible { outline: none !important; } html.__tp_yt_tv .ytp-caption-window-container { position: fixed !important; left: 0 !important; top: 0 !important; right: 0 !important; bottom: 0 !important; width: 100% !important; height: 100% !important; pointer-events: none !important; z-index: 40 !important; } html.__tp_yt_tv .caption-window { display: flex !important; flex-direction: column !important; justify-content: flex-end !important; height: auto !important; min-height: 0 !important; max-height: 28vh !important; top: auto !important; overflow: hidden !important; transform: none !important; } html.__tp_yt_tv .caption-window.ytp-caption-window-top { bottom: 6% !important; } html.__tp_yt_tv .caption-window .captions-text { transform: none !important; display: block !important; position: static !important; top: auto !important; bottom: auto !important; } html.__tp_yt_tv .caption-window .caption-visual-line { transform: none !important; position: static !important; top: auto !important; bottom: auto !important; } html.__tp_yt_tv .caption-window .caption-visual-line:not(:nth-last-child(-n+2)) { display: none !important; } html.__tp_yt_tv .caption-window:not(:has(.caption-visual-line)) .ytp-caption-segment { transform: none !important; position: static !important; } html.__tp_yt_tv .caption-window:not(:has(.caption-visual-line)) .ytp-caption-segment:not(:nth-last-child(-n+6)) { display: none !important; }';
                   host.appendChild(st);
                 };
                 ensureStyle();
@@ -3774,7 +3809,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             liveSubTtsJob = null
             liveSubLastIdx = -1
             liveSubLastDomText = ""
-            tts?.stop()
+            stopAndClearLiveTts()
             tts?.setSpeechRate(1.0f)
             restoreVideoVolumeIfDucked()
             toast("Автоозвучка субтитров выключена")
@@ -3796,10 +3831,54 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         TelemetryLogBuffer.record("TTS", "Live Russian subtitle dubbing enabled=${prefs.liveSubtitleTtsEnabled}")
     }
 
+    private fun shouldRetryCueLoad(videoId: String): Boolean {
+        if (videoId.isBlank()) return false
+        if (videoId == liveSubCuesVideoId || videoId == liveSubLoadingVideoId) return false
+        if (videoId == liveSubFailedVideoId) {
+            val elapsed = android.os.SystemClock.elapsedRealtime() - liveSubFailedAtMs
+            if (elapsed in 0L..3_999L) return false
+        }
+        return true
+    }
+
+    private fun speakCuesForPosition(posMs: Long, playbackRate: Float) {
+        val plan = SubtitleCueMatcher.planSequentialDispatch(
+            cues = liveSubCues,
+            lastSpokenIdx = liveSubLastIdx,
+            positionMs = posMs,
+            lastPollPosMs = liveSubLastPosMs,
+            pendingQueueSize = pendingTtsUtteranceIds.size
+        )
+        liveSubLastPosMs = posMs
+        if (plan.cueIndicesToSpeak.isEmpty()) return
+        for ((offset, cueIdx) in plan.cueIndicesToSpeak.withIndex()) {
+            val cue = liveSubCues[cueIdx]
+            val cueDur = (cue.endMs - cue.startMs).coerceAtLeast(800L)
+            val queueMode = if (plan.flushFirst && offset == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+            if (queueMode == TextToSpeech.QUEUE_FLUSH) {
+                pendingTtsUtteranceIds.clear()
+            }
+            val uttId = "tp_sub_${cueIdx}_${seq.getAndIncrement()}"
+            val queueDepthBefore = pendingTtsUtteranceIds.size
+            pendingTtsUtteranceIds.add(uttId)
+            val sp = SubtitleCueMatcher.computeCatchUpSpeechRate(
+                baseSpeedPercent = prefs.liveTtsSpeedPercent,
+                playbackRate = playbackRate,
+                pendingQueueSize = queueDepthBefore,
+                cueTextLen = cue.text.length,
+                cueDurationMs = cueDur
+            )
+            tts?.setSpeechRate(sp)
+            tts?.speak(cue.text.take(400), queueMode, null, uttId)
+        }
+        liveSubLastIdx = plan.newLastIdx
+    }
+
     private fun syncLiveSubtitleTtsState() {
         if (!prefs.liveSubtitleTtsEnabled) {
             liveSubTtsJob?.cancel()
             liveSubTtsJob = null
+            stopAndClearLiveTts()
             restoreVideoVolumeIfDucked()
             return
         }
@@ -3809,13 +3888,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         if (!hasVideo || (!isMainYouTubeVisible() && !isNativePlayerVisible())) {
             liveSubTtsJob?.cancel()
             liveSubTtsJob = null
-            tts?.stop()
+            stopAndClearLiveTts()
             restoreVideoVolumeIfDucked()
             return
         }
-        if (vid.isNotBlank() && vid != liveSubCuesVideoId && vid != liveSubLoadingVideoId) {
+        if (shouldRetryCueLoad(vid)) {
             liveSubCues = emptyList()
             liveSubLastIdx = -1
+            liveSubLastPosMs = -1L
             liveSubLastDomText = ""
             loadRussianCuesAsync(vid)
         }
@@ -3826,13 +3906,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 val curUrl = youtubeWebView.url.orEmpty()
                 val curVid = if (isNativePlayerVisible()) nativePlayer.getTelemetrySnapshot().videoId else extractVideoIdFromUrl(curUrl)
                 if (!isYouTubeVideoUrl(curUrl) && !isNativePlayerVisible()) {
-                    tts?.stop()
+                    stopAndClearLiveTts()
                     restoreVideoVolumeIfDucked()
                     break
                 }
-                if (curVid.isNotBlank() && curVid != liveSubCuesVideoId && curVid != liveSubLoadingVideoId) {
+                if (shouldRetryCueLoad(curVid)) {
                     liveSubCues = emptyList()
                     liveSubLastIdx = -1
+                    liveSubLastPosMs = -1L
                     liveSubLastDomText = ""
                     loadRussianCuesAsync(curVid)
                 }
@@ -3850,15 +3931,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     } else if (liveSubDuckedVideo) {
                         restoreVideoVolumeIfDucked()
                     }
-                    val idx = SubtitleCueMatcher.findActiveCueIndex(liveSubCues, np.positionMs)
-                    if (idx >= 0 && idx != liveSubLastIdx) {
-                        liveSubLastIdx = idx
-                        val cue = liveSubCues[idx]
-                        val baseSp = prefs.liveTtsSpeedPercent / 100f
-                        val rate = (baseSp * np.speed).coerceIn(0.75f, 2.0f)
-                        tts?.setSpeechRate(rate)
-                        tts?.speak(cue.text.take(400), TextToSpeech.QUEUE_FLUSH, null, "tp_sub_$idx")
-                    }
+                    speakCuesForPosition(np.positionMs, np.speed)
                 } else {
                     val pollDone = CompletableDeferred<JSONObject?>()
                     val wantPct = prefs.liveTtsOrigVolumePercent
@@ -3904,23 +3977,24 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     liveSubDuckedVideo = (wantPct < 100)
                     val posMs = state.optLong("posMs", 0L)
                     val rate = state.optDouble("rate", 1.0).toFloat()
-                    val baseSp = prefs.liveTtsSpeedPercent / 100f
                     if (liveSubCues.isNotEmpty()) {
-                        val idx = SubtitleCueMatcher.findActiveCueIndex(liveSubCues, posMs)
-                        if (idx >= 0 && idx != liveSubLastIdx) {
-                            liveSubLastIdx = idx
-                            val cue = liveSubCues[idx]
-                            val cueDur = (cue.endMs - cue.startMs).coerceAtLeast(800L)
-                            val boost = if (cue.text.length > 65 && cueDur < 3200L) 1.15f else 1.0f
-                            tts?.setSpeechRate((baseSp * boost * rate).coerceIn(0.75f, 2.0f))
-                            tts?.speak(cue.text.take(400), TextToSpeech.QUEUE_FLUSH, null, "tp_sub_$idx")
-                        }
+                        speakCuesForPosition(posMs, rate)
                     } else {
                         val domClean = SubtitleCueMatcher.cleanCueText(state.optString("dom", ""))
-                        if (domClean.length >= 3 && domClean != liveSubLastDomText) {
+                        if (SubtitleCueMatcher.shouldEnqueueDomFallback(liveSubLastDomText, domClean, pendingTtsUtteranceIds.size)) {
                             liveSubLastDomText = domClean
-                            tts?.setSpeechRate((baseSp * rate).coerceIn(0.75f, 2.0f))
-                            tts?.speak(domClean.take(400), TextToSpeech.QUEUE_FLUSH, null, "tp_sub_dom")
+                            val uttId = "tp_sub_dom_${seq.getAndIncrement()}"
+                            val depthBefore = pendingTtsUtteranceIds.size
+                            pendingTtsUtteranceIds.add(uttId)
+                            val sp = SubtitleCueMatcher.computeCatchUpSpeechRate(
+                                baseSpeedPercent = prefs.liveTtsSpeedPercent,
+                                playbackRate = rate,
+                                pendingQueueSize = depthBefore,
+                                cueTextLen = domClean.length,
+                                cueDurationMs = 2400L
+                            )
+                            tts?.setSpeechRate(sp)
+                            tts?.speak(domClean.take(400), TextToSpeech.QUEUE_ADD, null, uttId)
                         }
                     }
                 }
@@ -3945,11 +4019,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             transcriptCallbacks.remove(reqId)
             liveSubLoadingVideoId = ""
             if (res == null || !res.optBoolean("ok", false)) {
-                TelemetryLogBuffer.record("TTS", "No timed cues for $videoId (${res?.optString("error")}); using live DOM caption fallback")
-                liveSubCuesVideoId = videoId
+                TelemetryLogBuffer.record("TTS", "No timed cues for $videoId (${res?.optString("error")}); will retry or use DOM fallback")
+                liveSubFailedVideoId = videoId
+                liveSubFailedAtMs = android.os.SystemClock.elapsedRealtime()
                 liveSubCues = emptyList()
                 return@launch
             }
+            liveSubFailedVideoId = ""
+            liveSubFailedAtMs = 0L
             val rawArr = res.optJSONArray("cues")
             val rawList = mutableListOf<SubtitleCueMatcher.CueSegment>()
             if (rawArr != null) {
@@ -3968,6 +4045,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             liveSubCues = SubtitleCueMatcher.mergeSegments(rawList)
             liveSubCuesVideoId = videoId
             liveSubLastIdx = -1
+            liveSubLastPosMs = -1L
             TelemetryLogBuffer.record("TTS", "Loaded ${liveSubCues.size} merged RU TTS cues (lang=${res.optString("language")}) for $videoId")
         }
     }
@@ -6050,6 +6128,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 put("fullscreen", customView != null || isNativePlayerVisible())
                 put("liveSubtitleTts", prefs.liveSubtitleTtsEnabled)
                 put("liveSubCuesCount", liveSubCues.size)
+                put("liveTtsQueueSize", pendingTtsUtteranceIds.size)
                 put("liveTtsOrigVolumePercent", prefs.liveTtsOrigVolumePercent)
                 put("liveTtsSpeedPercent", prefs.liveTtsSpeedPercent)
                 put("liveTtsVoiceName", prefs.liveTtsVoiceName)

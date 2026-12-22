@@ -42,7 +42,7 @@ object SubtitleCueMatcher {
             val endsSentence = cur.text.endsWith(".") || cur.text.endsWith("!") || cur.text.endsWith("?")
             val combinedLen = cur.text.length + 1 + next.text.length
             val curDur = cur.endMs - cur.startMs
-            val shouldJoin = !endsSentence && gapMs <= 900L && combinedLen <= 125 && curDur < 5500L
+            val shouldJoin = !endsSentence && gapMs <= 750L && combinedLen <= 95 && curDur < 3800L
             cur = if (shouldJoin) {
                 CueSegment(
                     startMs = cur.startMs,
@@ -56,6 +56,82 @@ object SubtitleCueMatcher {
         }
         merged += cur
         return merged
+    }
+
+    data class CueDispatchPlan(
+        val flushFirst: Boolean,
+        val cueIndicesToSpeak: List<Int>,
+        val newLastIdx: Int
+    )
+
+    /**
+     * Plans lossless sequential TTS enqueueing so faster foreign speech is accelerated
+     * rather than cut off mid-sentence via QUEUE_FLUSH. Flushes only on seek/jump/runaway.
+     */
+    fun planSequentialDispatch(
+        cues: List<CueSegment>,
+        lastSpokenIdx: Int,
+        positionMs: Long,
+        lastPollPosMs: Long,
+        pendingQueueSize: Int
+    ): CueDispatchPlan {
+        val idx = findActiveCueIndex(cues, positionMs)
+        if (idx < 0) return CueDispatchPlan(flushFirst = false, cueIndicesToSpeak = emptyList(), newLastIdx = lastSpokenIdx)
+
+        val jumped = lastPollPosMs >= 0L && kotlin.math.abs(positionMs - lastPollPosMs) > 3500L
+        val steppedBack = idx < lastSpokenIdx
+        val runawayQueue = pendingQueueSize >= 10
+        if (jumped || steppedBack || runawayQueue) {
+            return CueDispatchPlan(
+                flushFirst = true,
+                cueIndicesToSpeak = listOf(idx),
+                newLastIdx = idx
+            )
+        }
+        if (idx == lastSpokenIdx) {
+            return CueDispatchPlan(flushFirst = false, cueIndicesToSpeak = emptyList(), newLastIdx = lastSpokenIdx)
+        }
+        val indices = if (lastSpokenIdx < 0) {
+            listOf(idx)
+        } else {
+            val startIdx = maxOf(lastSpokenIdx + 1, idx - 5)
+            (startIdx..idx).toList()
+        }
+        return CueDispatchPlan(
+            flushFirst = false,
+            cueIndicesToSpeak = indices,
+            newLastIdx = idx
+        )
+    }
+
+    fun computeCatchUpSpeechRate(
+        baseSpeedPercent: Int,
+        playbackRate: Float,
+        pendingQueueSize: Int,
+        cueTextLen: Int,
+        cueDurationMs: Long
+    ): Float {
+        val base = (baseSpeedPercent / 100f) * playbackRate.coerceIn(0.5f, 2.5f)
+        val catchUp = when {
+            pendingQueueSize >= 3 -> 1.52f
+            pendingQueueSize == 2 -> 1.34f
+            pendingQueueSize == 1 -> 1.18f
+            cueTextLen > 65 && cueDurationMs < 2800L -> 1.10f
+            else -> 1.0f
+        }
+        return (base * catchUp).coerceIn(0.75f, 2.25f)
+    }
+
+    fun shouldEnqueueDomFallback(prevText: String, curText: String, pendingQueueSize: Int): Boolean {
+        val cur = cleanCueText(curText)
+        if (cur.length < 3) return false
+        val prev = cleanCueText(prevText)
+        if (cur == prev) return false
+        if (pendingQueueSize == 0) return true
+        if (prev.isNotEmpty() && cur.startsWith(prev) && (cur.length - prev.length) < 28) {
+            return false
+        }
+        return pendingQueueSize < 4
     }
 
     fun findActiveCueIndex(cues: List<CueSegment>, positionMs: Long): Int {
