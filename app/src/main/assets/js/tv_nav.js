@@ -244,7 +244,7 @@
     if (!el || !el.isConnected) return false;
     const r = el.getBoundingClientRect();
     if (r.width < 12 || r.height < 12) return false;
-    if (r.top < -40 || r.left < -40) return false;
+    if (r.top < -40 || r.left < -40 || r.top > window.innerHeight * 1.45 || r.left > window.innerWidth * 1.25) return false;
     return isElementVisibleFast(el, new WeakMap(), new WeakMap());
   }
 
@@ -488,19 +488,25 @@
   }
 
   function directionScore(curRect, candRect, dir) {
-    const dx = (candRect.left + candRect.width / 2) - (curRect.left + curRect.width / 2);
-    const dy = (candRect.top + candRect.height / 2) - (curRect.top + curRect.height / 2);
+    const cx = curRect.left + curRect.width / 2;
+    const cy = curRect.top + curRect.height / 2;
+    const tx = candRect.left + candRect.width / 2;
+    const ty = candRect.top + candRect.height / 2;
+    const dx = tx - cx;
+    const dy = ty - cy;
     let primary = 0;
     let cross = 0;
     let overlapBonus = 0;
     if (dir === "left" || dir === "right") {
       primary = Math.abs(dx);
-      cross = Math.abs(dy) * 3.0;
+      const gapY = cy < candRect.top ? (candRect.top - cy) : (cy > candRect.bottom ? (cy - candRect.bottom) : 0);
+      cross = gapY > 0 ? (gapY * 3.0 + Math.abs(dy) * 0.4) : (Math.abs(dy) * 0.25);
       const ovY = Math.min(curRect.bottom, candRect.bottom) - Math.max(curRect.top, candRect.top);
       if (ovY > 0) overlapBonus = -Math.min(240, ovY * 2.0);
     } else {
       primary = Math.abs(dy);
-      cross = Math.abs(dx) * 2.2;
+      const gapX = cx < candRect.left ? (candRect.left - cx) : (cx > candRect.right ? (cx - candRect.right) : 0);
+      cross = gapX > 0 ? (gapX * 2.4 + Math.abs(dx) * 0.35) : (Math.abs(dx) * 0.15);
       const ovX = Math.min(curRect.right, candRect.right) - Math.max(curRect.left, candRect.left);
       if (ovX > 0) overlapBonus = -Math.min(200, ovX * 1.5);
     }
@@ -797,15 +803,19 @@
         return focusPlayerEl(video, "Видео");
       } else if (dir === "down") {
         if (document.fullscreenElement) return focusPlayerEl(btns[idx]);
-        // Step straight down below the player to channel/Subscribe/Like/Actions
-        const belowBtn = document.querySelector(
-          "#below #subscribe-button button, #above-the-fold #subscribe-button button, #above-the-fold ytd-channel-name a, #below #actions button, #below a[href]"
-        );
-        if (belowBtn && isSingleElInteractive(belowBtn)) {
+        // Step straight down below the player to visible channel/Subscribe/Actions/Description
+        const belowCandidates = Array.from(document.querySelectorAll(
+          "#above-the-fold #subscribe-button button, #above-the-fold #owner a, #above-the-fold #actions button, #above-the-fold #description-inline-expander, #below #actions button, #below a[href]"
+        ));
+        const belowBtn = belowCandidates.find((b) => isSingleElInteractive(b)) || null;
+        if (belowBtn) {
           try { belowBtn.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" }); } catch (_) {}
           return focusPlayerEl(belowBtn);
         }
-        return null;
+        window.scrollBy(0, 220);
+        currentEl = null;
+        clearFocusRing();
+        return JSON.stringify({ ok: true, scrolled: true, hitTopEdge: false, hitBottomEdge: false });
       }
     }
     return null;
@@ -1521,7 +1531,7 @@
   }
 
   window.__tubePilotNav = {
-    version: 32,
+    version: 33,
     move,
     activate,
     openContextMenu,
