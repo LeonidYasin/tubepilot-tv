@@ -233,9 +233,25 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private val longOkRunnable = Runnable {
         longPressMenuTriggered = true
-        if (tvMenuOverlay.visibility != View.VISIBLE && readerOverlay.visibility != View.VISIBLE) {
-            openTvMenu()
+        if (tvMenuOverlay.visibility == View.VISIBLE || readerOverlay.visibility == View.VISIBLE) {
+            return@Runnable
         }
+        if (activeOverlayRoot() == null && !isFocusInNativeBar() && prefs.navMode == NavMode.SPATIAL) {
+            val wv = activeWebView()
+            wv.evaluateJavascript("window.__tubePilotNav && window.__tubePilotNav.openContextMenu ? window.__tubePilotNav.openContextMenu() : JSON.stringify({opened:false})") { raw ->
+                val unwrapped = runCatching {
+                    if (raw != null && raw.startsWith("\"")) JSONObject("{\"v\":$raw}").getString("v") else raw.orEmpty()
+                }.getOrDefault("")
+                val opened = runCatching { JSONObject(unwrapped).optBoolean("opened", false) }.getOrDefault(false)
+                if (!opened) {
+                    openTvMenu()
+                } else {
+                    TelemetryLogBuffer.record("KEY", "Long OK opened video card context menu")
+                }
+            }
+            return@Runnable
+        }
+        openTvMenu()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  if (window.__tubePilotNav && window.__tubePilotNav.version >= 27) return;
+  if (window.__tubePilotNav && window.__tubePilotNav.version >= 28) return;
 
   if (!document.getElementById("__tp_tv_focus_reset")) {
     try {
@@ -370,8 +370,12 @@
 
       if (!isElementVisibleFast(el, ariaCache, styleCache)) continue;
 
-      // Collapse each feed/Short card into a single primary video stop (ignore secondary '...' buttons/avatars)
+      // Collapse each feed/Short card or chip into a single primary stop
       if (!openPopup) {
+        const chipHost = el.closest && el.closest("yt-chip-cloud-chip-renderer");
+        if (chipHost && el !== chipHost) {
+          continue;
+        }
         const card = el.closest && el.closest(
           "ytd-rich-item-renderer, yt-lockup-view-model, ytd-grid-video-renderer, ytd-compact-video-renderer, ytd-video-renderer, ytm-video-with-context-renderer, ytm-rich-item-renderer, ytm-compact-video-renderer, ytm-shorts-lockup-view-model, ytm-shorts-lockup-view-model-v2, ytd-reel-item-renderer, ytlr-tile-renderer, ytlr-guide-entry-renderer, ytlr-button-renderer, ytlr-captions-button"
         );
@@ -1043,10 +1047,14 @@
     } else {
       try {
         if (location.pathname.indexOf("/watch") === 0) wakeUpYouTubePlayerControls();
-        if (typeof currentEl.click === "function") {
-          currentEl.click();
+        const clickTarget = (tag === "yt-chip-cloud-chip-renderer" ||
+          (currentEl.querySelector && currentEl.querySelector("button.ytChipShapeButtonReset")))
+          ? (currentEl.querySelector("button.ytChipShapeButtonReset, button, [role='tab']") || currentEl)
+          : currentEl;
+        if (typeof clickTarget.click === "function") {
+          clickTarget.click();
         } else {
-          currentEl.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+          clickTarget.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
         }
       } catch (_) {}
     }
@@ -1327,10 +1335,47 @@
     return JSON.stringify({ ok: !!c, foundTotal: candidates.length });
   }
 
+  function openContextMenu() {
+    if (isYoutubeTvPage() || !currentEl || !currentEl.isConnected) {
+      return JSON.stringify({ opened: false });
+    }
+    const card = currentEl.closest && currentEl.closest(
+      "ytd-rich-item-renderer, yt-lockup-view-model, ytd-compact-video-renderer, ytd-video-renderer, ytd-grid-video-renderer, ytd-playlist-video-renderer, ytm-video-with-context-renderer, ytm-rich-item-renderer"
+    );
+    if (!card) {
+      return JSON.stringify({ opened: false });
+    }
+    const menuBtn = card.querySelector(
+      "button[aria-label*='Ещё' i], button[aria-label*='More actions' i], button[aria-label*='Action menu' i], button[aria-label*='Меню' i], button[aria-label*='More' i]"
+    );
+    if (!menuBtn) {
+      return JSON.stringify({ opened: false });
+    }
+    try {
+      menuBtn.click();
+      const focusFirstMenuItem = () => {
+        const popup = findOpenPopupMenu();
+        if (!popup) return;
+        const items = collectCandidates();
+        if (items.length > 0) {
+          currentEl = items[0].el;
+          try { currentEl.focus({ preventScroll: true }); } catch (_) {}
+          drawRingFor(currentEl);
+        }
+      };
+      setTimeout(focusFirstMenuItem, 180);
+      setTimeout(focusFirstMenuItem, 420);
+      return JSON.stringify({ opened: true, what: "card_menu" });
+    } catch (_) {
+      return JSON.stringify({ opened: false });
+    }
+  }
+
   window.__tubePilotNav = {
-    version: 27,
+    version: 28,
     move,
     activate,
+    openContextMenu,
     focusCurrentOrPickDown,
     isActiveInputFocused,
     submitActiveInput,
