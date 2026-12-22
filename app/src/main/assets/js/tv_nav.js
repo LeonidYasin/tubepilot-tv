@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  if (window.__tubePilotNav && window.__tubePilotNav.version >= 23) return;
+  if (window.__tubePilotNav && window.__tubePilotNav.version >= 24) return;
 
   if (!document.getElementById("__tp_tv_focus_reset")) {
     try {
@@ -79,17 +79,24 @@
     if (targetEl && targetEl.closest && targetEl.closest("#masthead-container, ytd-masthead, #chips-wrapper, ytd-feed-filter-chip-bar-renderer, ytm-mobile-topbar-renderer, .ytp-popup")) {
       return 0;
     }
-    let bottom = 0;
     const sels = ["#masthead-container", "ytd-masthead", "#chips-wrapper", "ytm-mobile-topbar-renderer"];
+    const rects = [];
     for (let i = 0; i < sels.length; i++) {
       const h = document.querySelector(sels[i]);
       if (!h) continue;
       const st = window.getComputedStyle(h);
-      if (st.display === "none" || st.visibility === "hidden") continue;
+      if (st.display === "none" || st.visibility === "hidden" || parseFloat(st.opacity || "1") < 0.05) continue;
       if (st.position !== "fixed" && st.position !== "sticky") continue;
       const hr = h.getBoundingClientRect();
-      if (hr.height > 10 && hr.top <= 4 && hr.bottom > bottom && hr.bottom < window.innerHeight * 0.4) {
-        bottom = hr.bottom;
+      if (hr.height > 10 && hr.top >= -4 && hr.bottom < window.innerHeight * 0.4) {
+        rects.push({ top: hr.top, bottom: hr.bottom });
+      }
+    }
+    rects.sort((a, b) => a.top - b.top);
+    let bottom = 0;
+    for (let i = 0; i < rects.length; i++) {
+      if (rects[i].top <= bottom + 8 && rects[i].bottom > bottom) {
+        bottom = rects[i].bottom;
       }
     }
     return bottom;
@@ -110,11 +117,20 @@
       clearFocusRing();
       return;
     }
+    const isProgress = !!(target.classList &&
+      (target.classList.contains("ytp-progress-bar") || target.classList.contains("ytp-progress-bar-container")));
     const minTop = getStickyHeaderBottom(target);
     const left = Math.max(0, r.left - 2);
-    const top = Math.max(minTop, r.top - 2);
+    let rawTop = r.top - 2;
+    let rawBottom = r.bottom + 2;
+    if (isProgress && rawBottom - rawTop < 18) {
+      const midY = (rawTop + rawBottom) / 2;
+      rawTop = midY - 9;
+      rawBottom = midY + 9;
+    }
+    const top = Math.max(minTop, rawTop);
     const right = Math.min(window.innerWidth, r.right + 2);
-    const bottom = Math.min(window.innerHeight, r.bottom + 2);
+    const bottom = Math.min(window.innerHeight, rawBottom);
     if (right <= left + 4 || bottom <= top + 4) {
       clearFocusRing();
       return;
@@ -363,6 +379,15 @@
   }
 
   function pickInitial(items) {
+    if (isDesktopWatchPage() && (window.scrollY || 0) < 180) {
+      const video = getPlayerVideo();
+      if (video) {
+        const vr = video.getBoundingClientRect();
+        if (vr.width > 120 && vr.height > 80 && vr.bottom > 80) {
+          return video;
+        }
+      }
+    }
     const vw = window.innerWidth;
     const vh = window.innerHeight;
     let best = null;
@@ -594,11 +619,10 @@
   function getPlayerControlButtons() {
     const root = document.querySelector(".html5-video-player .ytp-chrome-controls");
     if (!root) return [];
-    const btns = Array.from(root.querySelectorAll(
-      "button.ytp-play-button, a.ytp-next-button, button.ytp-mute-button, button.ytp-subtitles-button, button.ytp-settings-button, button.ytp-size-button, button.ytp-fullscreen-button"
-    )).filter((b) => {
+    const btns = Array.from(root.querySelectorAll("button, a.ytp-next-button, [role='button']")).filter((b) => {
+      if (b.disabled || b.getAttribute("aria-disabled") === "true") return false;
       const r = b.getBoundingClientRect();
-      if (r.width < 12 || r.height < 12) return false;
+      if (r.width < 16 || r.height < 16) return false;
       const st = window.getComputedStyle(b);
       return st.display !== "none" && st.visibility !== "hidden" && parseFloat(st.opacity || "1") >= 0.05;
     });
@@ -1234,7 +1258,7 @@
   }
 
   window.__tubePilotNav = {
-    version: 23,
+    version: 24,
     move,
     activate,
     focusCurrentOrPickDown,

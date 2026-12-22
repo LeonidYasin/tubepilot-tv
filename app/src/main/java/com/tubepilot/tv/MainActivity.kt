@@ -1461,7 +1461,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                   if (!host) return;
                   var st = document.createElement('style');
                   st.id = '__tp_tv_perf_css';
-                  st.textContent = '#cinematics, #cinematics-container, ytd-watch-flexy #cinematics canvas, ytd-moving-thumbnail-renderer, :fullscreen #secondary, :fullscreen #below, :fullscreen #masthead-container, :fullscreen ytd-miniplayer, ytd-watch-flexy[fullscreen] #secondary, ytd-watch-flexy[fullscreen] #below, ytd-watch-flexy[fullscreen] #masthead-container, ytd-watch-flexy[fullscreen] ytd-miniplayer, ytd-watch-flexy #chat-container { display: none !important; } *:focus, *:focus-visible { outline: none !important; }';
+                  st.textContent = '#cinematics, #cinematics-container, ytd-watch-flexy #cinematics canvas, ytd-moving-thumbnail-renderer, ytd-video-preview, #preview, :fullscreen #secondary, :fullscreen #below, :fullscreen #masthead-container, :fullscreen ytd-miniplayer, ytd-watch-flexy[fullscreen] #secondary, ytd-watch-flexy[fullscreen] #below, ytd-watch-flexy[fullscreen] #masthead-container, ytd-watch-flexy[fullscreen] ytd-miniplayer, ytd-watch-flexy #chat-container { display: none !important; } #masthead-container, ytd-masthead, #chips-wrapper, .ytp-popup { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; } ytd-rich-item-renderer, ytd-compact-video-renderer { contain: layout style; } ytd-rich-item-renderer *, ytd-compact-video-renderer *, #masthead-container * { transition: none !important; animation-duration: 0.001ms !important; } *:focus, *:focus-visible { outline: none !important; }';
                   host.appendChild(st);
                 };
                 ensureStyle();
