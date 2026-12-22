@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  if (window.__tubePilotNav && window.__tubePilotNav.version >= 37) return;
+  if (window.__tubePilotNav && window.__tubePilotNav.version >= 38) return;
 
   if (!document.getElementById("__tp_tv_focus_reset")) {
     try {
@@ -623,6 +623,13 @@
     const beforeRect = beforeEl ? beforeEl.getBoundingClientRect() : null;
     const beforeHref = location.href;
     const beforeSig = captureTvSceneSig();
+    const wdBefore = document.querySelector("ytlr-watch-default");
+    const wasWatchHidden = !!(wdBefore && wdBefore.classList && wdBefore.classList.contains("w5tnte"));
+    const aeBefore = document.activeElement;
+    const wasOnWatchSeekBar = !!(
+      (beforeEl && (beforeEl.tagName === "YTLR-MULTI-MARKERS-PLAYER-BAR-RENDERER" || beforeEl.tagName === "YTLR-PROGRESS-BAR" || (beforeEl.closest && beforeEl.closest("ytlr-multi-markers-player-bar-renderer, ytlr-progress-bar")))) ||
+      (aeBefore && (aeBefore.tagName === "YTLR-MULTI-MARKERS-PLAYER-BAR-RENDERER" || aeBefore.tagName === "YTLR-PROGRESS-BAR" || (aeBefore.closest && aeBefore.closest("ytlr-multi-markers-player-bar-renderer, ytlr-progress-bar"))))
+    );
 
     dispatchTvKey(pair[0], pair[1]);
 
@@ -635,11 +642,17 @@
       const afterEl = findTvFocusedElement();
       const afterRect = afterEl ? afterEl.getBoundingClientRect() : null;
       const afterSig = captureTvSceneSig();
+      const wdAfter = document.querySelector("ytlr-watch-default");
+      const isWatchHiddenNow = !!(wdAfter && wdAfter.classList && wdAfter.classList.contains("w5tnte"));
       const movedRect = !!(beforeRect && afterRect &&
         (Math.abs(beforeRect.top - afterRect.top) > 3 || Math.abs(beforeRect.left - afterRect.left) > 3));
       const anythingChanged = beforeEl !== afterEl || movedRect || beforeHref !== location.href || beforeSig !== afterSig;
 
-      if (dir === "up" && !anythingChanged) {
+      // On youtube.com/tv#/watch, UP from the SeekBar closes the OSD back into w5tnte instead of moving higher;
+      // treat UP from SeekBar (or OSD-close on UP) as reaching the top edge so user jumps straight to TubePilot toolbar!
+      const escapedWatchTop = dir === "up" && location.href.indexOf("/watch") !== -1 && (wasOnWatchSeekBar || (!wasWatchHidden && isWatchHiddenNow));
+
+      if (dir === "up" && (!anythingChanged || escapedWatchTop)) {
         clearFocusRing();
         if (window.TubePilotNative && typeof window.TubePilotNative.focusTopBar === "function") {
           window.TubePilotNative.focusTopBar();
@@ -1707,7 +1720,7 @@
   }
 
   window.__tubePilotNav = {
-    version: 37,
+    version: 38,
     move,
     activate,
     openContextMenu,
