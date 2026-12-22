@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  if (window.__tubePilotNav && window.__tubePilotNav.version >= 29) return;
+  if (window.__tubePilotNav && window.__tubePilotNav.version >= 30) return;
 
   if (!document.getElementById("__tp_tv_focus_reset")) {
     try {
@@ -132,7 +132,7 @@
     let maxBottom = window.innerHeight;
     let minLeft = 0;
     let maxRight = window.innerWidth;
-    const popupClip = target.closest && target.closest(".ytp-popup.ytp-settings-menu, tp-yt-iron-dropdown, #guide-inner-content, tp-yt-app-drawer[opened]");
+    const popupClip = target.closest && target.closest(".ytp-popup.ytp-settings-menu, tp-yt-iron-dropdown, tp-yt-paper-dialog, #guide-inner-content, tp-yt-app-drawer[opened]");
     if (popupClip) {
       const pr = popupClip.getBoundingClientRect();
       if (pr.width > 20 && pr.height > 20) {
@@ -256,6 +256,14 @@
       if (pr.width > 20 && pr.height > 20 && st.display !== "none" && st.visibility !== "hidden" &&
         ytpSet.querySelector(".ytp-menuitem, [role='menuitem'], [role='menuitemcheckbox'], [role='menuitemradio'], button, input[type='range']")) {
         return ytpSet;
+      }
+    }
+    const dlgs = document.querySelectorAll("tp-yt-paper-dialog:not([aria-hidden='true']), ytd-popup-container tp-yt-paper-dialog");
+    for (let i = dlgs.length - 1; i >= 0; i--) {
+      const d = dlgs[i];
+      if (!d.hasAttribute("aria-hidden") && d.offsetWidth > 100 && d.offsetHeight > 60 && window.getComputedStyle(d).display !== "none" &&
+        d.querySelector("button, a[href], input, [role='checkbox'], tp-yt-paper-checkbox")) {
+        return d;
       }
     }
     const ironDds = document.querySelectorAll("tp-yt-iron-dropdown:not([aria-hidden='true'])");
@@ -1193,19 +1201,54 @@
       }
     }
 
-    const openPopup = document.querySelector(
-      "tp-yt-iron-dropdown:not([aria-hidden='true']), ytd-popup-container tp-yt-iron-dropdown:not([style*='display: none']), [role='menu']"
+    const openPopup = document.querySelectorAll(
+      "tp-yt-iron-dropdown:not([aria-hidden='true']), ytd-popup-container tp-yt-iron-dropdown, [role='menu']"
     );
-    if (openPopup && isVisibleOverlay(openPopup)) {
+    for (let i = openPopup.length - 1; i >= 0; i--) {
+      const dd = openPopup[i];
+      if (dd.hasAttribute("aria-hidden")) continue;
+      if (window.getComputedStyle(dd).display === "none") continue;
+      if (!isVisibleOverlay(dd)) continue;
       try {
-        if (typeof openPopup.close === "function") {
-          openPopup.close();
+        if (typeof dd.close === "function") {
+          dd.close();
           return JSON.stringify({ dismissed: true, what: "popup_menu_close" });
         }
-        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, which: 27, bubbles: true }));
-        document.dispatchEvent(new KeyboardEvent("keyup", { key: "Escape", code: "Escape", keyCode: 27, which: 27, bubbles: true }));
+        dd.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, which: 27, bubbles: true }));
+        dd.dispatchEvent(new KeyboardEvent("keyup", { key: "Escape", code: "Escape", keyCode: 27, which: 27, bubbles: true }));
         if (document.body) document.body.click();
         return JSON.stringify({ dismissed: true, what: "popup_menu" });
+      } catch (_) {}
+    }
+
+    const paperDlgs = document.querySelectorAll(
+      "tp-yt-paper-dialog:not([aria-hidden='true']), ytd-popup-container tp-yt-paper-dialog, [role='dialog']"
+    );
+    for (let i = paperDlgs.length - 1; i >= 0; i--) {
+      const dlg = paperDlgs[i];
+      if (dlg.hasAttribute("aria-hidden")) continue;
+      if (window.getComputedStyle(dlg).display === "none") continue;
+      if (!isVisibleOverlay(dlg)) continue;
+      try {
+        const closeBtn = dlg.querySelector("button[aria-label*='Закрыть' i], button[aria-label*='Close' i], #close-button button");
+        if (closeBtn && closeBtn.getBoundingClientRect().width > 8) {
+          closeBtn.click();
+          return JSON.stringify({ dismissed: true, what: "dialog_close_btn" });
+        }
+        if (typeof dlg.close === "function") {
+          dlg.close();
+          return JSON.stringify({ dismissed: true, what: "dialog_close_fn" });
+        }
+        dlg.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, which: 27, bubbles: true }));
+        return JSON.stringify({ dismissed: true, what: "dialog_esc" });
+      } catch (_) {}
+    }
+
+    const expandedDesc = document.querySelector("#description-inline-expander[is-expanded] #collapse");
+    if (expandedDesc && expandedDesc.getBoundingClientRect().height > 10 && expandedDesc.getBoundingClientRect().width > 10) {
+      try {
+        expandedDesc.click();
+        return JSON.stringify({ dismissed: true, what: "description_collapse" });
       } catch (_) {}
     }
 
@@ -1316,7 +1359,21 @@
     }
   }, true);
 
+  function resetNavForUrlChange() {
+    lastNavHref = location.href;
+    currentEl = null;
+    lastPlayerCtrlBtn = null;
+    clearFocusRing();
+  }
+  window.addEventListener("popstate", resetNavForUrlChange, { passive: true });
+  document.addEventListener("yt-navigate-start", resetNavForUrlChange, { passive: true });
+  document.addEventListener("yt-navigate-finish", resetNavForUrlChange, { passive: true });
+
   setInterval(() => {
+    if (lastNavHref !== location.href) {
+      resetNavForUrlChange();
+      return;
+    }
     const ring = document.getElementById(RING_ID);
     if (!ring || ring.style.display === "none") return;
     if (isTvWatchOsdHidden()) {
@@ -1328,10 +1385,12 @@
       clearFocusRing();
       return;
     }
-    if (!isYoutubeTvPage() && (!currentEl || !currentEl.isConnected)) {
-      clearFocusRing();
+    if (!isYoutubeTvPage()) {
+      if (!currentEl || !currentEl.isConnected || currentEl.getBoundingClientRect().width < 4 || !isElementVisibleFast(currentEl, new WeakMap(), new WeakMap())) {
+        clearFocusRing();
+      }
     }
-  }, 700);
+  }, 500);
 
   function scrollToComments() {
     const candidates = Array.from(document.querySelectorAll("ytd-comments#comments, ytd-comments, #comments, ytm-comment-section-renderer"));
@@ -1396,7 +1455,7 @@
   }
 
   window.__tubePilotNav = {
-    version: 29,
+    version: 30,
     move,
     activate,
     openContextMenu,
