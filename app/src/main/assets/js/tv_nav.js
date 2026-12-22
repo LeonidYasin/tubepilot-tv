@@ -418,10 +418,14 @@
 
       if (!isElementVisibleFast(el, ariaCache, styleCache)) continue;
 
-      // Collapse each feed/Short card or chip into a single primary stop
+      // Collapse each feed/Short card, chip, or collapsed description box into a single primary stop
       if (!openPopup) {
         const chipHost = el.closest && el.closest("yt-chip-cloud-chip-renderer");
         if (chipHost && el !== chipHost) {
+          continue;
+        }
+        const collapsedDesc = el.closest && el.closest("#description-inline-expander:not([is-expanded])");
+        if (collapsedDesc && el !== collapsedDesc) {
           continue;
         }
         const card = el.closest && el.closest(
@@ -1531,7 +1535,7 @@
   }
 
   window.__tubePilotNav = {
-    version: 33,
+    version: 34,
     move,
     activate,
     openContextMenu,
