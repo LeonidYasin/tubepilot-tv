@@ -1,41 +1,65 @@
-# TubePilot TV
+**English** · [Русский](README.ru.md)
 
-Лёгкий Kotlin Android TV-браузер на системном `WebView` для ТВ-приставок (**Xiaomi Mi Box 4**, **Vontar X3** и др.) и смартфонов:
+# TubePilot TV — Android TV & Phone YouTube Browser with AI Summary, Live Voice Dubbing & MCP
 
-- **Ускорение загрузки и блокировка трекеров (`AdTrackBlocker`, `v0.15.7`):** локальная заглушка `204` для рекламных и трекинговых запросов (`doubleclick.net`, `googlesyndication.com`, `googleadservices.com`, `/pagead/`, `/api/stats/ads`, `/ptracking`) в `shouldInterceptRequest()` — не затрагивает `googlevideo.com`, API и авторизацию, экономит секунды ожидания и CPU на ТВ-приставке.
-- **Оптимизация воспроизведения и субтитров на Android TV (`v0.14.17–v0.17.8`):** принудительное предпочтение аппаратного `H.264 (avc1)`, ограничение >32fps в `MediaCapabilities`, отключение тяжёлого фонового DOM в полноэкранном режиме (`onShowCustomView`), фиксация контейнера rollup-субтитров в ТВ-режиме (`youtube.com/tv`, `html.__tp_yt_tv` вне `<ytlr-app>`, 2 актуальные строки у нижнего края без уезда вверх за границы окна), а также **универсальная озвучка во всех режимах (`🗣`, `SubtitleCueMatcher` + `TextToSpeech`)**: ПК- и мобильный YouTube, ТВ-режим, Shorts, полноэкранный режим, экспериментальный `SurfaceView`-плеер (`btnNativeTtsDub`), многоэкранный Split-режим, произвольные вкладки (`textTracks` HTML5 `<video>` + чтение текста веб-страниц и ИИ-ответов выбранным мужским/женским голосом с настройкой тембра, скорости и языка).
-- **Нетронутый веб-YouTube** (`https://www.youtube.com/`) с адаптивным User-Agent (**Авто**: мобильная версия в портрете на телефоне, ПК-версия на ТВ и в ландшафте; также ручной выбор ПК / Мобильный / Smart TV) и автоматическим предпочтением аппаратного `H.264` во встроенном WebView-плеере.
-- **Неперекрывающий интерфейс:** компактная верхняя панель быстрого доступа (`◀`, `🏠`, `↻`, `🔍 Поиск`, `⭐`, `📄`, `✨ ИИ`, `🗂 Вкл.`, динамические вкладки в верхней строке, `⊞` Split-режим, `☰`) располагается над WebView и не закрывает кнопки сайта; при просмотре видео на весь экран или в ТВ-режиме её можно скрыть.
-- **Одновременно 2 / 3 / 4 вкладки рядом (`SplitLayoutPlanner`, `v0.17.1`):** кнопка **`⊞`** в верхней панели или в менеджере вкладок **`🗂`** (а также MCP-инструмент `tubepilot_split_view`) позволяет открыть 2, 3 или 4 вкладки одновременно рядом (`1×2`, `1+2`, сетка `2×2`) с подсветкой активного экрана и переключением прямо из верхней панели.
-- **Встроенный Streamable HTTP MCP-сервер (`POST :8778/mcp`, `v0.17.0–v0.17.1`) и CLI `tubepilot` для Antigravity и OpenCode:** полноценное агентное управление браузером на смартфоне (`127.0.0.1:8778/mcp`) и ТВ-приставке (`192.168.0.101:8778/mcp`): выделенный Google-поиск (`tubepilot_google_search` со структурированной выдачей), Яндекс, DuckDuckGo, Bing, YouTube и маркетплейсы (Ozon, Wildberries, Avito, hh.ru), индексация и чтение страниц (`tubepilot_extract_page`), клики/ввод/прокрутка, управление multi-pane сеткой (`tubepilot_split_view`), hot-reload JS-скриптов без перекомпиляции APK (`tubepilot_update_js`, `/api/v1/js_override`), скриншоты, пульт и обход VPN (`tubepilot_bypass_vpn`).
-- **Произвольные вкладки, прямой доступ к рос. сайтам мимо VPN (`TunXBox`), чтение сайтов и ИИ-действия (`BrowserTabManager`, `page_reader.js`, `AiActionPlan`):** открывайте Google, Яндекс, Avito, Ozon, Wildberries, hh.ru, LinkedIn, Facebook, Reddit в отдельных вкладках; чекбокс/кнопка **`🌐 Мимо VPN`** автоматически включает «Защиту РФ» и добавляет домен в прямое правило `TunXBox` (`:8766`); передавайте отмеченные вкладки в веб-ИИ и выполняйте предложенные действия (`{"actions":[...]}`) через **`⚡ Действия`**.
-- **Телеметрия всех фоновых вкладок (`:8778`):** `POST /mcp`, `GET /api/v1/tabs`, `GET /api/v1/snapshot?tabId=...`, `POST /api/v1/eval`.
-- **Локальное «⭐ Избранное» и вход в YouTube:** сохранение любимых видео и каналов без аккаунта Google, плюс панель извлечения кода активации (`youtube.com/tv` → `yt.be/activate`) и импорт cookies.
-- **Управление с TV-пульта (3 режима):**
-  - `D-Pad (по элементам)` — быстрая пространственная подсветка кликабельных элементов (`assets/js/tv_nav.js` v36 с горячим обновлением через `JsOverrideManager`: точный переход по X с панели плеера к `#above-the-fold` (`Подписаться ↔ 👍 Лайк ↔ 👎 Дизлайк ↔ Поделиться ↔ Сохранить`), доступ к описанию `#description-inline-expander` (`OK` раскрыть, `BACK` свернуть с возвратом фокуса) и всем комментариям (`#comments` с ветками ответов и `Читать дальше` на `OK`), плавная постраничная D-Pad-прокрутка транскрипта и комментариев в `readerOverlay`, скоупинг панелей YouTube, автосброс призрачных рамок, безопасный `BACK` без западней, классическая навигация вокруг плеера 2026).
-  - `Виртуальный курсор` — плавный курсор с ускорением, автоскроллом у краёв экрана и тапами (`CursorOverlayView`).
-  - `Плеер` — перемотка ±10 сек, пауза/воспроизведение и fullscreen.
-  - Открытие TV-меню по долгому нажатию **`BACK`** (`> 0.5 с`, удобно для пультов Mi Box, где кнопка меню занята системой), по иконке **`☰`** или по аппаратной кнопке `MENU`; выход с просмотра в `youtube.com/tv` на верхнюю панель — 2–3 нажатия **`Вверх`** без закрытия видео.
-  - Встроенная **автоозвучка субтитров на русском языке (`🗣 RU`)** дополнена быстрой настройкой **`🎚`** (громкость оригинала `0%–100%` включая полное отключение, выбор голоса из `tts.voices`, скорость `0.85x–1.6x` и переход в системные настройки TTS Android).
-- **Транскрипт YouTube и Gemini-подобная панель резюме:** при открытии ролика (`/watch`) в фоне автоматически проверяются субтитры и подсвечивается `✨ ИИ`. По умолчанию открывается классическое лаконичное резюме (**`📝 Суть`** — суть видео в 3–5 предложениях без списков и таймкодов); чипсами доступны **`📖 Подробно`**, **`⏱ Таймкоды`** (`[MM:SS]` для перемотки), **`💭 +Комменты`** (анализ всей страницы ролика: описание + транскрипт + до 60 комментариев зрителей) и **`💬 Спросить`**, а готовые ответы сохраняются в «📚 История саммари».
-- **Ленивый пул фоновых вкладок веб-ИИ (`WebAiPoolManager`):** `DeepSeek Web`, `Claude Web`, `ChatGPT Web`, `Qwen Web`, `Gemini Web`, `Grok Web`, произвольный URL и прямой OpenAI-совместимый API. Сохраняет общую авторизацию через `CookieManager` и ограничивает число живых вкладок в памяти (по умолчанию `1` на устройствах с ≤ 2.5 ГБ ОЗУ).
-- **Интеграция с TunXBox (`:8766`):** живой статус VPN, просмотр и переключение профилей, перезапуск туннеля с пульта (`TunXboxClient`).
-- **Обнаружение ТВ-приставки и Wi-Fi OTA-обновление (`UDP :8779` + `:8778`):** маяк `LanDiscoveryBeacon` (включается по умолчанию на Android TV) отвечает на multicast/broadcast и позволяет найти приставку через `GET /api/v1/health`, снимать телеметрию (`/api/v1/logs`, `/api/v1/screenshot`, `/api/v1/snapshot`, `/api/v1/key`) и накатывать новые APK по Wi-Fi (`POST /api/v1/update/apk` с проверкой SHA-256 и подписи через `scripts/push_to_tv.py`).
-- **Обязательное системное меню:** «О программе» (с диагностикой WebView, ABI, LAN IP, ОЗУ и встроенным журналом действий/ошибок), встроенный `README` и «Справка».
+[![Release](https://img.shields.io/github/v/release/LeonidYasin/tubepilot-tv?display_name=tag&style=flat-square)](https://github.com/LeonidYasin/tubepilot-tv/releases)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg?style=flat-square)](LICENSE)
+[![Platform](https://img.shields.io/badge/Platform-Android%20%7C%20Android%20TV-3ddc84?style=flat-square)](#quick-start--installation)
+[![Kotlin](https://img.shields.io/badge/Kotlin-Android%20WebView-7F52FF?style=flat-square)](#build-on-device-arm64-android--desktop)
+[![Website](https://img.shields.io/badge/Website-GitHub%20Pages-0ea5e9?style=flat-square)](https://leonidyasin.github.io/tubepilot-tv/)
 
-## Поиск ТВ-приставки и обновление по Wi-Fi
+**TubePilot TV** is a lightweight, open-source Kotlin **Android TV** (Xiaomi Mi Box 4, Vontar X3, Leanback boxes) and **Android Smartphone** YouTube & web browser built on the system `WebView` + `Media3 / ExoPlayer`. It adds full TV D-Pad remote navigation across Desktop, Mobile (`m.youtube.com`), and Smart TV (`youtube.com/tv`) layouts, **real-time AI subtitle voice dubbing (`🗣` Male/Female TTS)**, a **Gemini-style AI summary & transcript dock (`✨ AI`)**, **2–4 simultaneous split-screen tabs (`⊞`)**, an embedded **Streamable HTTP MCP server (`:8778/mcp`)**, and **per-domain direct routing via [TunXBox](https://github.com/LeonidYasin/TunXBox)**.
+
+- [Project Website & Guide](https://leonidyasin.github.io/tubepilot-tv/) · [Download Latest APK (`v0.17.9`)](https://github.com/LeonidYasin/tubepilot-tv/releases/latest) · [Русская документация](README.ru.md) · [Navigation & Troubleshooting](README.ru.md#поиск-тв-приставки-и-обновление-по-wi-fi)
+
+<p align="center">
+  <img src="screenshots/tv-ai-dock-comments.png" alt="TubePilot TV side AI Summary, Transcript and Comments Dock on Android TV" width="760">
+</p>
+
+## Key Capabilities
+
+| Area | What TubePilot TV Provides (`v0.17.9`) |
+|---|---|
+| **Universal D-Pad Navigation (`tv_nav.js v41`)** | Crisp spatial highlight ring across **Desktop**, **Mobile (`m.youtube.com`)**, and **Smart TV (`youtube.com/tv`)** YouTube, plus a smoothed virtual cursor mode and direct `±10s` Player mode. Includes deduplicated feed cards, horizontal action-row traversal (`Channel ↔ Subscribe ↔ Like ↔ Dislike ↔ Share ↔ More`), bottom-sheet/engagement panel `BACK` handling without traps, and `UP`-edge jump to the compact Top Toolbar. |
+| **Live AI Subtitle Voice Dubbing (`🗣`)** | Works across **Desktop**, **Mobile**, **TV (`youtube.com/tv`)**, **Shorts**, **Fullscreen**, **Split-Screen**, **`Media3 SurfaceView` player**, and arbitrary HTML5 `<video>` / article tabs. Uses `SubtitleCueMatcher` + Android `TextToSpeech` with auto-translated tracks (`tlang=ru`), Male/Female offline/network voice picker, speed (`0.85x–1.6x`), and original video audio ducking (`0%–100%`). |
+| **Gemini-Style AI Summary & Transcript (`✨ AI`)** | Background subtitle pre-check (`json3`, `xml`, `youtubei`, DOM) highlights `✨ AI` whenever captions are ready. Opens a non-blocking dock (`📝 Brief`, `📖 Detailed`, `⏱ Clickable [MM:SS] Timestamps`, `💭 +Comments` analyzing video description + transcript + up to 60 viewer comments, `💬 Ask`) with local `📚 History` cache. |
+| **Lazy Background Web-AI Pool (`WebAiPoolManager`)** | Reuses signed-in cookies for `DeepSeek`, `Claude`, `ChatGPT`, `Qwen`, `Gemini`, `Grok`, or any OpenAI-compatible API, capping concurrent alive tabs (default `1` on ≤ 2.5 GB RAM TV boxes). |
+| **Split-Screen Multitasking (`⊞`)** | Open **2, 3, or 4** tabs side-by-side (`1×2`, `1+2`, `2×2`)—e.g. YouTube + Google Search + DeepSeek—and switch panes from the compact top bar without overlapping video buttons. |
+| **Fast Ad/Tracker Stripping (`AdTrackBlocker`)** | Lightweight in-process `204` blocker for `doubleclick.net`, `googlesyndication.com`, `googleadservices.com`, `/pagead/`, `/api/stats/ads`, and `/ptracking` without breaking `googlevideo.com` streams or Google login. |
+| **Native `Media3 / ExoPlayer` & H.264 Guard** | Optional dedicated `SurfaceView` native playback + WebView hardware `H.264 (avc1)` preference and >32fps clamping for stutter-free playback on low-RAM Android TV hardware, plus fixed bottom-pinned `youtube.com/tv` captions. |
+| **Streamable HTTP MCP (`:8778/mcp`) & TunXBox Bypass** | Built-in LAN/localhost MCP & REST server for AI agents (Antigravity, OpenCode): search, page extraction, clicks, typing, scrolling, screenshots, remote key injection, **JS hot-reload (`/api/v1/js_override`)**, UDP `:8779` TV discovery, Wi-Fi APK OTA updates, and one-tap **🌐 Bypass VPN** rules synced with [TunXBox](https://github.com/LeonidYasin/TunXBox) (`:8766`). |
+| **No Account Lock-In & System Menu** | Local `⭐ Favorites` bookmarks without Google login, TV code helper (`yt.be/activate`), encrypted `Android Keystore` autofill via QR, full System Menu (`About` live diagnostics, bundled `README`, remote `Help`). |
+
+## Screenshots
+
+| Desktop / TV Watch & Description Focus | Smart TV Leanback + Live Subtitle TTS (`🗣`) | Mobile Portrait Mode (`m.youtube.com`) |
+|---|---|---|
+| <img src="screenshots/tv-desktop-watch.png" alt="Desktop Watch Mode with D-Pad Ring" width="280"> | <img src="screenshots/tv-leanback-tts-subtitles.png" alt="Smart TV Leanback Mode with Live TTS Subtitles" width="280"> | <img src="screenshots/mobile-portrait-watch.png" alt="Mobile Portrait Watch Navigation" width="160"> |
+
+## Quick Start / Installation
+
+1. Download **`tubepilot-tv-v0.17.9-debug.apk`** from [**Releases**](https://github.com/LeonidYasin/tubepilot-tv/releases/latest).
+2. Install on your **Android TV** box (`Xiaomi Mi Box 4`, `Vontar X3`, etc.) or **Android Phone**.
+3. Open **Auto UA Profile** (switches cleanly between Desktop/TV in landscape and Mobile `m.youtube.com` in portrait) or pick `ПК` / `Мобильный` / `ТВ` from the Top Bar.
+4. Hold **BACK** (`> 0.5s`) or press **`☰`** to open the TV Menu, choose your **D-Pad / Cursor / Player** remote mode, configure **🗣 Live Voice Dubbing**, or copy the LAN OTA token.
+
+### Updating Android TV Over Wi-Fi (`scripts/push_to_tv.py`)
 
 ```bash
-# Найти приставку в локальной сети (UDP 8779 + fallback /24 scan :8778):
+# Discover TV boxes on local Wi-Fi (UDP :8779 + /24 HTTP :8778 fallback):
 python3 scripts/push_to_tv.py --discover
 
-# Отправить новый APK и запустить установку (токен из Меню → Настройки → Копировать OTA-токен):
-python3 scripts/push_to_tv.py --apk app/build/outputs/apk/debug/tubepilot-tv-v0.17.8-debug.apk --token <TOKEN>
+# Push signed APK and trigger OTA installer:
+python3 scripts/push_to_tv.py --apk app/build/outputs/apk/debug/tubepilot-tv-v0.17.9-debug.apk --token <TOKEN>
 ```
 
-## Сборка на устройстве (ARM64 Android / AGY)
+## Build (ARM64 Android & Desktop)
 
 ```bash
+# Standard desktop/CI build:
+./gradlew testDebugUnitTest assembleDebug
+
+# On-device ARM64 Android (AGY) build:
 mkdir -p "$PREFIX/tmp"
 GRADLE_USER_HOME="$HOME/.gradle" \
 JAVA_HOME="$PREFIX/lib/jvm/java-17-openjdk" \
@@ -46,4 +70,10 @@ bash gradlew --no-daemon testDebugUnitTest assembleDebug \
   -Pandroid.aapt2FromMavenOverride="$PREFIX/bin/aapt2"
 ```
 
-Готовый APK сохраняется в `app/build/outputs/apk/debug/tubepilot-tv-v0.17.8-debug.apk`.
+The built APK is written to `app/build/outputs/apk/debug/tubepilot-tv-v0.17.9-debug.apk`.
+
+## License & Contact
+
+- **License:** GNU GPL v3.0 — see [LICENSE](LICENSE).
+- **Author & Maintainer:** Leonid Yasin ([@LeonidYasin](https://github.com/LeonidYasin)) · [leonidyasin@gmail.com](mailto:leonidyasin@gmail.com)
+- **Companion Project:** [TunXBox — Open-source Sing-Box & ByeDPI client for Android TV & Phone](https://github.com/LeonidYasin/TunXBox)

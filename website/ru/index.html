@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>TubePilot TV — Android TV и мобильный YouTube-браузер с ИИ-резюме, озвучкой субтитров и MCP</title>
+  <meta name="description" content="Открытый Kotlin-браузер для Android TV и смартфонов: навигация пультом в ПК, мобильном (m.youtube.com) и ТВ-режиме, синхронная TTS-озвучка субтитров, ИИ-док резюме и комментариев, сплит-экран и встроенный MCP-сервер.">
+  <link rel="canonical" href="https://leonidyasin.github.io/tubepilot-tv/ru/">
+  <link rel="alternate" hreflang="en" href="https://leonidyasin.github.io/tubepilot-tv/">
+  <link rel="alternate" hreflang="ru" href="https://leonidyasin.github.io/tubepilot-tv/ru/">
+  <link rel="alternate" hreflang="x-default" href="https://leonidyasin.github.io/tubepilot-tv/">
+  <link rel="manifest" href="../site-manifest.json">
+  <link rel="icon" type="image/svg+xml" href="../favicon.svg">
+  <link rel="stylesheet" href="../site.css">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="TubePilot TV">
+  <meta property="og:title" content="TubePilot TV — Android TV YouTube-браузер с ИИ, озвучкой и MCP">
+  <meta property="og:description" content="Удобное управление пультом D-Pad во всех режимах YouTube, живая русская озвучка субтитров, док-панель ИИ с таймкодами и комментариями, 2–4 вкладки рядом и обновление по Wi-Fi.">
+  <meta property="og:url" content="https://leonidyasin.github.io/tubepilot-tv/ru/">
+  <meta property="og:image" content="https://leonidyasin.github.io/tubepilot-tv/screenshots/tv-ai-dock-comments.png">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "TubePilot TV",
+    "url": "https://leonidyasin.github.io/tubepilot-tv/ru/",
+    "operatingSystem": "Android 5.0 or later",
+    "applicationCategory": "MultimediaApplication",
+    "softwareVersion": "0.17.9",
+    "isAccessibleForFree": true,
+    "license": "https://www.gnu.org/licenses/gpl-3.0.html",
+    "downloadUrl": "https://github.com/LeonidYasin/tubepilot-tv/releases/latest",
+    "codeRepository": "https://github.com/LeonidYasin/tubepilot-tv",
+    "inLanguage": "ru",
+    "description": "Лёгкий Android TV и мобильный YouTube-браузер с управлением пультом, синхронной озвучкой субтитров, ИИ-резюме и сервером MCP."
+  }
+  </script>
+</head>
+<body>
+  <header>
+    <a class="brand" href="./">TubePilot TV <span style="color:#facc15">· v0.17.9</span></a>
+    <nav aria-label="Навигация">
+      <a href="../" lang="en">English</a>
+      <a href="#features">Возможности</a>
+      <a href="#screenshots">Скриншоты</a>
+      <a href="https://github.com/LeonidYasin/tubepilot-tv/releases/latest">Скачать APK</a>
+      <a href="https://github.com/LeonidYasin/tubepilot-tv">GitHub ↗</a>
+    </nav>
+  </header>
+  <main>
+    <section class="hero">
+      <div>
+        <h1>YouTube на Android TV и смартфоне. С пультом, ИИ и озвучкой.</h1>
+        <p class="lead">TubePilot TV — открытый Kotlin-браузер для ТВ-приставок (Xiaomi Mi Box 4, Vontar X3) и телефонов: точная D-Pad навигация в ПК, мобильном (<code>m.youtube.com</code>) и ТВ-режиме, синхронная озвучка субтитров и док-панель ИИ.</p>
+        <div class="buttons">
+          <a class="button" href="https://github.com/LeonidYasin/tubepilot-tv/releases/latest">Скачать свежий APK</a>
+          <a class="button secondary" href="https://github.com/LeonidYasin/tubepilot-tv/blob/main/README.ru.md">Документация на GitHub</a>
+        </div>
+        <div class="chips">
+          <span class="chip">GPL v3.0</span>
+          <span class="chip">Android TV + Смартфон</span>
+          <span class="chip">Озвучка субтитров 🗣</span>
+          <span class="chip">MCP :8778</span>
+        </div>
+      </div>
+      <div class="panel">
+        <img class="shot" src="../screenshots/tv-ai-dock-comments.png" alt="Док-панель ИИ и комментариев TubePilot TV">
+      </div>
+    </section>
+
+    <section id="features">
+      <h2>Ключевые возможности</h2>
+      <div class="grid">
+        <div class="card">
+          <h3>D-Pad во всех режимах</h3>
+          <p>Пространственная жёлтая рамка для ПК, мобильной версии (<code>m.youtube.com</code>) и <code>youtube.com/tv</code>, виртуальный курсор и режим перемотки плеера.</p>
+        </div>
+        <div class="card">
+          <h3>Живая озвучка субтитров (🗣)</h3>
+          <p>Синхронная русская/многоязычная TTS-озвучка во всех режимах с выбором мужских и женских голосов, скорости и приглушением оригинала (<code>0%–100%</code>).</p>
+        </div>
+        <div class="card">
+          <h3>ИИ-резюме и транскрипт (✨)</h3>
+          <p>Краткий пересказ, подробный разбор, кликабельные таймкоды <code>[MM:SS]</code> и анализ комментариев через фоновый пул Web-ИИ или OpenAI API.</p>
+        </div>
+        <div class="card">
+          <h3>MCP-сервер и Wi-Fi OTA</h3>
+          <p>Встроенный HTTP MCP-сервер (<code>:8778/mcp</code>), горячее обновление JS без пересборки, 2–4 вкладки рядом (<code>⊞</code>) и обход VPN через TunXBox.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="screenshots">
+      <h2>Скриншоты</h2>
+      <div class="grid">
+        <div class="card">
+          <img class="shot" src="../screenshots/tv-desktop-watch.png" alt="Просмотр видео на Android TV">
+          <p>Просмотр на Android TV с D-Pad фокусом и компактной верхней панелью.</p>
+        </div>
+        <div class="card">
+          <img class="shot" src="../screenshots/tv-leanback-tts-subtitles.png" alt="ТВ-режим с субтитрами">
+          <p>Режим <code>youtube.com/tv</code> с ровными нижними субтитрами и озвучкой.</p>
+        </div>
+        <div class="card">
+          <img class="shot" src="../screenshots/mobile-portrait-watch.png" alt="Мобильный портретный режим">
+          <p>Мобильный режим <code>m.youtube.com</code> на смартфоне.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer>
+    GNU GPL v3.0 · Автор: <a href="https://github.com/LeonidYasin">@LeonidYasin</a> · Партнёрский VPN-клиент: <a href="https://github.com/LeonidYasin/TunXBox">TunXBox</a>
+  </footer>
+</body>
+</html>

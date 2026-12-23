@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  if (window.__tubePilotNav && window.__tubePilotNav.version >= 39) return;
+  if (window.__tubePilotNav && window.__tubePilotNav.version >= 40) return;
 
   if (!document.getElementById("__tp_tv_focus_reset")) {
     try {
@@ -78,10 +78,10 @@
 
   function getStickyHeaderBottom(targetEl) {
     if (document.fullscreenElement || isYoutubeTvPage()) return 0;
-    if (targetEl && targetEl.closest && targetEl.closest("#masthead-container, ytd-masthead, #chips-wrapper, ytd-feed-filter-chip-bar-renderer, ytm-mobile-topbar-renderer, .ytp-popup")) {
+    if (targetEl && targetEl.closest && targetEl.closest("#masthead-container, ytd-masthead, #chips-wrapper, ytd-feed-filter-chip-bar-renderer, ytm-mobile-topbar-renderer, ytm-feed-filter-chip-bar-renderer, #player-container-id, .ytp-popup")) {
       return 0;
     }
-    const sels = ["#masthead-container", "ytd-masthead", "#chips-wrapper", "ytm-mobile-topbar-renderer"];
+    const sels = ["#masthead-container", "ytd-masthead", "#chips-wrapper", "ytm-mobile-topbar-renderer", "ytm-feed-filter-chip-bar-renderer", "#player-container-id.sticky-player"];
     const rects = [];
     for (let i = 0; i < sels.length; i++) {
       const h = document.querySelector(sels[i]);
@@ -201,6 +201,9 @@
   function isElementVisibleFast(el, ariaCache, styleCache) {
     if (!el || el.id === RING_ID) return false;
     if (el.disabled || el.getAttribute("aria-disabled") === "true") return false;
+    if (el.classList && (el.classList.contains("ytmA11yStylesHiddenButton") || el.classList.contains("ytwPlayerMiddleControlsA11ySeekButton"))) {
+      return false;
+    }
 
     const isTvGuide = el.tagName === "YTLR-GUIDE-ENTRY-RENDERER" ||
       (el.closest && !!el.closest("ytlr-guide-entry-renderer"));
@@ -209,12 +212,20 @@
       return st.display !== "none" && st.visibility !== "hidden";
     }
 
+    const isMobileCard = el.tagName === "YTM-VIDEO-WITH-CONTEXT-RENDERER" ||
+      el.tagName === "YTM-RICH-ITEM-RENDERER" ||
+      el.tagName === "YTM-COMPACT-VIDEO-RENDERER" ||
+      el.tagName === "YTM-SHORTS-LOCKUP-VIEW-MODEL" ||
+      el.tagName === "YTM-SHORTS-LOCKUP-VIEW-MODEL-V2";
+
     // Fast native Chromium C++ visibility check avoids thousands of getComputedStyle calls
     if (typeof el.checkVisibility === "function") {
-      if (!el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) {
+      if (!el.checkVisibility({ checkOpacity: false, checkVisibilityCSS: true })) {
         return false;
       }
-      if (el.closest && el.closest("[aria-hidden='true']")) return false;
+      if (!isMobileCard && el.closest && el.closest("[aria-hidden='true']")) return false;
+      const stSelf = window.getComputedStyle(el);
+      if (parseFloat(stSelf.opacity || "1") < 0.05) return false;
       return true;
     }
 
@@ -222,11 +233,11 @@
     let depth = 0;
     while (cur && cur !== document.body && depth < 8) {
       const hiddenAttr = ariaCache.get(cur);
-      if (hiddenAttr === true) return false;
+      if (hiddenAttr === true && !isMobileCard) return false;
       if (hiddenAttr === undefined) {
         const isAriaHidden = !!(cur.getAttribute && cur.getAttribute("aria-hidden") === "true");
         ariaCache.set(cur, isAriaHidden);
-        if (isAriaHidden) return false;
+        if (isAriaHidden && !isMobileCard) return false;
       }
       let st = styleCache.get(cur);
       if (!st) {
@@ -260,6 +271,15 @@
         return ytpSet;
       }
     }
+    const mobileSheet = document.querySelector("bottom-sheet-container, ytm-bottom-sheet-renderer.bottom-sheet-renderer-open, ytm-menu-popup-renderer");
+    if (mobileSheet) {
+      const sr = mobileSheet.getBoundingClientRect();
+      const st = window.getComputedStyle(mobileSheet);
+      if (sr.width > 160 && sr.height > 80 && st.display !== "none" && st.visibility !== "hidden" &&
+        mobileSheet.querySelector("button, a, [role='menuitem'], [role='option'], ytm-menu-item, ytm-list-item-renderer, [role='button']")) {
+        return mobileSheet;
+      }
+    }
     const dlgs = document.querySelectorAll("tp-yt-paper-dialog:not([aria-hidden='true']), ytd-popup-container tp-yt-paper-dialog");
     for (let i = dlgs.length - 1; i >= 0; i--) {
       const d = dlgs[i];
@@ -281,9 +301,9 @@
       drawer.querySelector("ytd-guide-entry-renderer a#endpoint, ytd-guide-entry-renderer a")) {
       return drawer.querySelector("#guide-content, #contentContainer") || drawer;
     }
-    const engPanel = document.querySelector("ytd-engagement-panel-section-list-renderer[visibility='ENGAGEMENT_PANEL_VISIBILITY_EXPANDED']");
+    const engPanel = document.querySelector("ytd-engagement-panel-section-list-renderer[visibility='ENGAGEMENT_PANEL_VISIBILITY_EXPANDED'], ytm-engagement-panel-section-list-renderer[visibility='ENGAGEMENT_PANEL_VISIBILITY_EXPANDED']");
     if (engPanel && engPanel.offsetWidth > 120 && engPanel.offsetHeight > 120 && window.getComputedStyle(engPanel).display !== "none" &&
-      (!currentEl || engPanel.contains(currentEl) || engPanel.getAttribute("target-id") === "engagement-panel-searchable-transcript")) {
+      (!currentEl || engPanel.contains(currentEl) || engPanel.getAttribute("target-id") === "engagement-panel-searchable-transcript" || isMobileYouTubePage())) {
       return engPanel;
     }
     return null;
@@ -294,21 +314,25 @@
       wakeUpYouTubePlayerControls();
     }
 
+    const atTop = !canScrollUp();
     const openPopup = findOpenPopupMenu();
     const selector = openPopup ? (
       (openPopup.id === "guide-content" || openPopup.id === "contentContainer" || openPopup.tagName === "TP-YT-APP-DRAWER") ? [
         "ytd-guide-entry-renderer a#endpoint",
         "ytd-guide-entry-renderer a[href]"
-      ].join(",") : (openPopup.tagName === "YTD-ENGAGEMENT-PANEL-SECTION-LIST-RENDERER") ? [
+      ].join(",") : (openPopup.tagName === "YTD-ENGAGEMENT-PANEL-SECTION-LIST-RENDERER" || openPopup.tagName === "YTM-ENGAGEMENT-PANEL-SECTION-LIST-RENDERER") ? [
         "ytd-transcript-segment-renderer",
         "transcript-segment-view-model",
         "ytd-macro-markers-list-item-renderer",
         "ytd-comment-thread-renderer #content-text",
         "ytd-comment-view-model #content-text",
+        "ytm-comment-thread-renderer",
+        "ytm-comment-renderer",
         "tp-yt-paper-button",
         "#more",
         "#less",
         "yt-chip-cloud-chip-renderer",
+        "ytm-chip-cloud-chip-renderer",
         "button",
         "a[href]",
         "[role='tab']",
@@ -318,8 +342,11 @@
         "[role='menuitem']",
         "[role='menuitemcheckbox']",
         "[role='menuitemradio']",
+        "[role='option']",
         "ytd-menu-service-item-renderer",
         "ytd-menu-navigation-item-renderer",
+        "ytm-menu-item",
+        "ytm-list-item-renderer",
         "tp-yt-paper-item",
         "a[href]",
         "button",
@@ -331,14 +358,18 @@
       "ytd-compact-video-renderer a#video-title",
       "ytd-video-renderer a#video-title",
       "ytd-rich-item-renderer a#thumbnail",
-      "ytm-shorts-lockup-view-model a[href]",
-      "ytm-shorts-lockup-view-model-v2 a[href]",
-      "ytm-video-with-context-renderer a.media-item-thumbnail-container",
-      "ytm-rich-item-renderer a.media-item-thumbnail-container",
-      "ytm-compact-video-renderer a",
+      "ytm-rich-item-renderer",
+      "ytm-video-with-context-renderer",
+      "ytm-compact-video-renderer",
+      "ytm-shorts-lockup-view-model",
+      "ytm-shorts-lockup-view-model-v2",
       "#above-the-fold #description-inline-expander:not([is-expanded])",
       "#above-the-fold #description-inline-expander #collapse",
+      "yt-video-metadata-view-model",
       "ytm-video-description-header-renderer",
+      "yt-channel-bar-header-view-model",
+      "yt-video-metadata-carousel-view-model",
+      "ytm-comments-entry-point-header-renderer",
       "ytd-comments#comments #content-text",
       "ytd-comments#comments tp-yt-paper-button",
       "ytd-comments#comments #more",
@@ -351,12 +382,19 @@
       "button.ytp-settings-button",
       "button.ytp-fullscreen-button",
       ".ytp-progress-bar",
+      ".ytPlayerProgressBarDragContainer",
       "button.ytmClosedCaptioningButtonButton",
       "button.player-settings-icon",
       "button.fullscreen-icon",
+      "button.ytwPlayerTimeDisplayPill",
+      "button.player-middle-controls-prev-next-button",
       "button.ytwAutonavToggleButtonHost",
       "button.player-control-play-pause-icon",
+      "button.ytSpecButtonShapeNextHost",
       "yt-chip-cloud-chip-renderer",
+      "ytm-chip-cloud-chip-renderer",
+      "chip-bar-view-model button",
+      "ytm-pivot-bar-item-renderer",
       "yt-searchbox input[name='search_query']",
       "yt-searchbox button.ytSearchboxComponentSearchButton",
       "ytd-searchbox input#search",
@@ -391,6 +429,10 @@
 
     const vw = window.innerWidth;
     const vh = window.innerHeight;
+    const isMob = isMobileYouTubePage();
+    const canUp = canScrollUp();
+    const canDown = canScrollDown();
+    const inPivotBar = !!(currentEl && currentEl.closest && currentEl.closest("ytm-pivot-bar-renderer"));
     const popRect = openPopup ? openPopup.getBoundingClientRect() : null;
     const all = (openPopup || document).querySelectorAll(selector);
     const items = [];
@@ -403,9 +445,16 @@
       const el = all[i];
       if (seen.has(el)) continue;
 
+      if (!openPopup && isMob) {
+        if (canUp && el.closest && el.closest("ytm-mobile-topbar-renderer, ytm-feed-filter-chip-bar-renderer")) continue;
+        if (!inPivotBar && canDown && (el.tagName === "YTM-PIVOT-BAR-ITEM-RENDERER" || (el.closest && el.closest("ytm-pivot-bar-renderer")))) continue;
+      }
+
       const r = el.getBoundingClientRect();
       // Reject zero-sized, offscreen-left/top skip links, fullscreen backdrops, and far off-screen elements
       if (r.width < 12 || r.height < 12) continue;
+      if (el.tagName === "VIDEO" && isMobileWatchPage() && !document.fullscreenElement && (window.scrollY || 0) > 60) continue;
+      if (atTop && r.bottom <= 4) continue;
       if (r.top < -vh * 0.45 || r.top > vh * 1.45) continue;
       if (r.left < -40 || r.left > vw * 1.25) continue;
       if (r.width > vw * 0.96 && r.height > vh * 0.92 && el.tagName !== "VIDEO") continue;
@@ -422,7 +471,7 @@
 
       // Collapse each feed/Short card, chip, or collapsed description box into a single primary stop
       if (!openPopup) {
-        const chipHost = el.closest && el.closest("yt-chip-cloud-chip-renderer");
+        const chipHost = el.closest && el.closest("yt-chip-cloud-chip-renderer, ytm-chip-cloud-chip-renderer");
         if (chipHost && el !== chipHost) {
           continue;
         }
@@ -430,10 +479,22 @@
         if (collapsedDesc && el !== collapsedDesc) {
           continue;
         }
-        const card = el.closest && el.closest(
-          "ytd-rich-item-renderer, yt-lockup-view-model, ytd-grid-video-renderer, ytd-compact-video-renderer, ytd-video-renderer, ytm-video-with-context-renderer, ytm-rich-item-renderer, ytm-compact-video-renderer, ytm-shorts-lockup-view-model, ytm-shorts-lockup-view-model-v2, ytd-reel-item-renderer, ytlr-tile-renderer, ytlr-guide-entry-renderer, ytlr-button-renderer, ytlr-captions-button"
-        );
+        const mobileCarousel = el.closest && el.closest("yt-video-metadata-carousel-view-model, ytm-comments-entry-point-header-renderer");
+        if (mobileCarousel && el !== mobileCarousel) {
+          continue;
+        }
+        const mobileMeta = el.closest && el.closest("yt-video-metadata-view-model, ytm-video-description-header-renderer");
+        if (mobileMeta && el !== mobileMeta && !el.closest("slim-video-action-bar-renderer, ytm-slim-video-action-bar-renderer, yt-channel-bar-header-view-model")) {
+          continue;
+        }
+        const cardSelector = "ytd-rich-item-renderer, yt-lockup-view-model, ytd-grid-video-renderer, ytd-compact-video-renderer, ytd-video-renderer, ytm-rich-item-renderer, ytm-video-with-context-renderer, ytm-compact-video-renderer, ytm-shorts-lockup-view-model, ytm-shorts-lockup-view-model-v2, ytd-reel-item-renderer, ytlr-tile-renderer, ytlr-guide-entry-renderer, ytlr-button-renderer, ytlr-captions-button";
+        let card = el.closest && el.closest(cardSelector);
         if (card) {
+          while (card.parentElement) {
+            const outerCard = card.parentElement.closest(cardSelector);
+            if (!outerCard) break;
+            card = outerCard;
+          }
           const isYtlrSelf = (el === card);
           if (!isYtlrSelf && !card.tagName.startsWith("YTLR-")) {
             if (el.tagName === "BUTTON" || el.getAttribute("role") === "button" || /меню|actions|ещё|more|добавить|watch later|очередь/i.test(el.getAttribute("aria-label") || "")) {
@@ -452,7 +513,7 @@
   }
 
   function pickInitial(items) {
-    if (isDesktopWatchPage() && (window.scrollY || 0) < 180) {
+    if (isAnyWebWatchPage() && (window.scrollY || 0) < 180) {
       const video = getPlayerVideo();
       if (video) {
         const vr = video.getBoundingClientRect();
@@ -726,8 +787,20 @@
     return JSON.stringify({ ok: true, hitTopEdge: false, leanback: true });
   }
 
+  function isMobileYouTubePage() {
+    return location.hostname.indexOf("m.youtube.com") !== -1;
+  }
+
   function isDesktopWatchPage() {
-    return location.pathname.indexOf("/watch") === 0 && !isYoutubeTvPage() && location.hostname.indexOf("m.youtube.com") === -1;
+    return location.pathname.indexOf("/watch") === 0 && !isYoutubeTvPage() && !isMobileYouTubePage();
+  }
+
+  function isMobileWatchPage() {
+    return location.pathname.indexOf("/watch") === 0 && isMobileYouTubePage();
+  }
+
+  function isAnyWebWatchPage() {
+    return isDesktopWatchPage() || isMobileWatchPage();
   }
 
   function getPlayerVideo() {
@@ -739,24 +812,38 @@
   }
 
   function getPlayerProgressBar() {
-    const el = document.querySelector(".html5-video-player .ytp-progress-bar, .ytp-progress-bar-container .ytp-progress-bar, .ytp-progress-bar-container");
+    const el = document.querySelector(".html5-video-player .ytp-progress-bar, .ytp-progress-bar-container .ytp-progress-bar, .ytp-progress-bar-container, .ytPlayerProgressBarDragContainer, ytm-progress-bar .progress-bar-line");
     if (!el) return null;
     const r = el.getBoundingClientRect();
     return (r.width > 40 && r.height >= 4) ? el : null;
   }
 
   function getPlayerControlButtons() {
-    const root = document.querySelector(".html5-video-player .ytp-chrome-controls");
+    const root = isMobileWatchPage()
+      ? (document.querySelector("#player-control-overlay, #movie_player, #player-container-id") || document)
+      : document.querySelector(".html5-video-player .ytp-chrome-controls");
     if (!root) return [];
-    const btns = Array.from(root.querySelectorAll("button, a.ytp-next-button")).filter((b) => {
+    const selector = isMobileWatchPage()
+      ? "button.ytwAutonavToggleButtonHost, button.ytmClosedCaptioningButtonButton, button.player-settings-icon, button.player-middle-controls-prev-next-button, button.player-control-play-pause-icon, button.ytwPlayerTimeDisplayPill, button.fullscreen-icon"
+      : "button, a.ytp-next-button";
+    const btns = Array.from(root.querySelectorAll(selector)).filter((b) => {
       if (b.disabled || b.getAttribute("aria-disabled") === "true") return false;
-      if (b.classList && b.classList.contains("ytp-time-contents")) return false;
+      if (b.classList && (
+        b.classList.contains("ytp-time-contents") ||
+        b.classList.contains("ytmA11yStylesHiddenButton") ||
+        b.classList.contains("ytwPlayerMiddleControlsA11ySeekButton")
+      )) return false;
       const r = b.getBoundingClientRect();
-      if (r.width < 16 || r.height < 16) return false;
+      if (r.width < 12 || r.height < 12) return false;
       const st = window.getComputedStyle(b);
       return st.display !== "none" && st.visibility !== "hidden" && parseFloat(st.opacity || "1") >= 0.05;
     });
-    btns.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
+    btns.sort((a, b) => {
+      const ar = a.getBoundingClientRect();
+      const br = b.getBoundingClientRect();
+      if (Math.abs(ar.top - br.top) > 28) return ar.top - br.top;
+      return ar.left - br.left;
+    });
     return btns;
   }
 
@@ -782,13 +869,19 @@
       "#above-the-fold #top-row button-view-model button",
       "ytm-slim-video-information-renderer button",
       "ytm-slim-video-action-bar-renderer button",
-      "slim-video-action-bar-renderer button"
+      "slim-video-action-bar-renderer button",
+      "yt-channel-bar-header-view-model",
+      "yt-channel-bar-header-view-model a[href]",
+      "yt-channel-bar-header-view-model button",
+      "ytm-slim-video-metadata-section-renderer button.ytSpecButtonShapeNextHost",
+      "yt-video-metadata-view-model button.ytSpecButtonShapeNextHost"
     ].join(",");
     const raw = Array.from(document.querySelectorAll(selectors)).filter((el) => isSingleElInteractive(el));
     const uniq = [];
     const seen = new Set();
     let seenOwnerLink = false;
     raw.forEach((el) => {
+      if (el.closest && el.closest("ytm-video-with-context-renderer, ytm-rich-item-renderer, ytm-mobile-topbar-renderer")) return;
       const r = el.getBoundingClientRect();
       if (r.width < 12 || r.height < 12) return;
       // Avoid focusing both channel avatar <a> and channel title <a> inside #owner
@@ -829,21 +922,72 @@
   }
 
   function handleWatchAboveFoldNav(dir) {
-    if (!isDesktopWatchPage() || !currentEl || !currentEl.isConnected) return null;
-    const inTopRow = !!(currentEl.closest && (
-      currentEl.closest("#above-the-fold #top-row") ||
-      currentEl.closest("ytm-slim-video-action-bar-renderer") ||
-      currentEl.closest("slim-video-action-bar-renderer")
-    ));
+    if (!isAnyWebWatchPage() || !currentEl || !currentEl.isConnected) return null;
+    const isMobWatch = isMobileWatchPage();
+    if (isMobWatch) {
+      const curTag = currentEl.tagName || "";
+      const isMobMeta = curTag === "YT-VIDEO-METADATA-VIEW-MODEL" || curTag === "YTM-VIDEO-DESCRIPTION-HEADER-RENDERER";
+      const isMobComments = curTag === "YT-VIDEO-METADATA-CAROUSEL-VIEW-MODEL" || curTag === "YTM-COMMENTS-ENTRY-POINT-HEADER-RENDERER";
+      if (isMobMeta) {
+        if (dir === "down") {
+          const target = pickWatchAboveFoldByX(null);
+          if (target) {
+            try { target.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" }); } catch (_) {}
+            return focusPlayerEl(target);
+          }
+        } else if (dir === "up") {
+          if ((window.scrollY || 0) > 0) window.scrollTo(0, 0);
+          wakeUpYouTubePlayerControls();
+          const btns = getPlayerControlButtons();
+          if (btns.length) {
+            const target = (lastPlayerCtrlBtn && btns.indexOf(lastPlayerCtrlBtn) !== -1) ? lastPlayerCtrlBtn : btns[0];
+            lastPlayerCtrlBtn = target;
+            return focusPlayerEl(target);
+          }
+          const bar = getPlayerProgressBar();
+          if (bar) return focusPlayerEl(bar, "Полоса перемотки");
+          const v = getPlayerVideo();
+          if (v) return focusPlayerEl(v, "Видео");
+        }
+        return null;
+      }
+      if (isMobComments) {
+        if (dir === "up") {
+          const target = pickWatchAboveFoldByX(currentEl.getBoundingClientRect());
+          if (target) {
+            try { target.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" }); } catch (_) {}
+            return focusPlayerEl(target);
+          }
+        }
+        return null;
+      }
+    }
+
+    const inTopRow = !!(
+      (isMobWatch && currentEl.tagName === "YT-CHANNEL-BAR-HEADER-VIEW-MODEL") ||
+      (isMobWatch && currentEl.classList && currentEl.classList.contains("ytSpecButtonShapeNextHost") &&
+        currentEl.closest && currentEl.closest("ytm-slim-video-metadata-section-renderer")) ||
+      (currentEl.closest && (
+        currentEl.closest("#above-the-fold #top-row") ||
+        currentEl.closest("ytm-slim-video-action-bar-renderer") ||
+        currentEl.closest("slim-video-action-bar-renderer") ||
+        currentEl.closest("yt-channel-bar-header-view-model")
+      ))
+    );
     if (!inTopRow) return null;
 
-    const row = getWatchAboveFoldRowButtons();
+    const allRow = getWatchAboveFoldRowButtons();
+    if (!allRow.length) return null;
+    const curRect = currentEl.getBoundingClientRect();
+    const row = isMobWatch
+      ? allRow.filter((it) => Math.abs((it.r.top + it.r.height / 2) - (curRect.top + curRect.height / 2)) <= 30)
+      : allRow;
     if (!row.length) return null;
 
     if (dir === "left" || dir === "right") {
       let idx = row.findIndex((it) => it.el === currentEl || (it.el.contains && it.el.contains(currentEl)) || (currentEl.contains && currentEl.contains(it.el)));
       if (idx === -1) {
-        const curCx = currentEl.getBoundingClientRect().left + currentEl.getBoundingClientRect().width / 2;
+        const curCx = curRect.left + curRect.width / 2;
         idx = 0;
         let minDx = Infinity;
         row.forEach((it, i) => {
@@ -871,8 +1015,24 @@
       return focusPlayerEl(row[idx].el);
     }
 
+    if (dir === "down" && isMobWatch) {
+      const mobComm = document.querySelector("yt-video-metadata-carousel-view-model, ytm-comments-entry-point-header-renderer");
+      if (mobComm && isSingleElInteractive(mobComm)) {
+        try { mobComm.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" }); } catch (_) {}
+        return focusPlayerEl(mobComm);
+      }
+    }
+
     if (dir === "up") {
-      const curRect = currentEl.getBoundingClientRect();
+      if (isMobWatch) {
+        const mobMeta = document.querySelector("yt-video-metadata-view-model, ytm-video-description-header-renderer");
+        if (mobMeta && isSingleElInteractive(mobMeta)) {
+          try { mobMeta.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" }); } catch (_) {}
+          return focusPlayerEl(mobMeta);
+        }
+        const higherRow = allRow.some((it) => it.r.bottom <= curRect.top + 6);
+        if (higherRow) return null;
+      }
       const btns = getPlayerControlButtons();
       if (btns.length) {
         wakeUpYouTubePlayerControls();
@@ -893,13 +1053,23 @@
   }
 
   function handleClassicPlayerNav(dir) {
-    if (!isDesktopWatchPage() || findOpenPopupMenu()) return null;
+    if (!isAnyWebWatchPage() || findOpenPopupMenu()) return null;
+    const isMobWatch = isMobileWatchPage();
     const video = getPlayerVideo();
     if (!video) return null;
-    const player = document.querySelector(".html5-video-player");
-    const isProgress = !!(currentEl && currentEl.classList &&
-      (currentEl.classList.contains("ytp-progress-bar") || currentEl.classList.contains("ytp-progress-bar-container")));
-    const inControls = !!(currentEl && currentEl.closest && currentEl.closest(".ytp-chrome-controls"));
+    const player = document.querySelector(".html5-video-player, #movie_player, #player-container-id");
+    const isProgress = !!(currentEl && currentEl.classList && (
+      currentEl.classList.contains("ytp-progress-bar") ||
+      currentEl.classList.contains("ytp-progress-bar-container") ||
+      currentEl.classList.contains("ytPlayerProgressBarDragContainer") ||
+      currentEl.classList.contains("progress-bar-line")
+    ));
+    const inControls = !isProgress && !!(currentEl && (
+      (currentEl.closest && currentEl.closest(".ytp-chrome-controls")) ||
+      (isMobWatch && currentEl.matches && currentEl.matches(
+        "button.ytwAutonavToggleButtonHost, button.ytmClosedCaptioningButtonButton, button.player-settings-icon, button.player-middle-controls-prev-next-button, button.player-control-play-pause-icon, button.ytwPlayerTimeDisplayPill, button.fullscreen-icon"
+      ))
+    ));
     const onVideo = !!(currentEl && currentEl.tagName === "VIDEO");
     const isAutohide = !!(player && player.classList && player.classList.contains("ytp-autohide"));
 
@@ -966,7 +1136,7 @@
       } else if (dir === "down") {
         const btns = getPlayerControlButtons();
         if (btns.length) {
-          const fallbackPlay = btns.find((b) => b.classList && b.classList.contains("ytp-play-button")) || btns[0];
+          const fallbackPlay = btns.find((b) => b.classList && (b.classList.contains("ytp-play-button") || b.classList.contains("player-control-play-pause-icon"))) || btns[0];
           const target = (lastPlayerCtrlBtn && btns.indexOf(lastPlayerCtrlBtn) !== -1) ? lastPlayerCtrlBtn : fallbackPlay;
           lastPlayerCtrlBtn = target;
           return focusPlayerEl(target);
@@ -996,6 +1166,13 @@
         return focusPlayerEl(video, "Видео");
       } else if (dir === "down") {
         if (document.fullscreenElement) return focusPlayerEl(btns[idx]);
+        if (isMobWatch) {
+          const mobMeta = document.querySelector("yt-video-metadata-view-model, ytm-video-description-header-renderer");
+          if (mobMeta && isSingleElInteractive(mobMeta)) {
+            try { mobMeta.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" }); } catch (_) {}
+            return focusPlayerEl(mobMeta);
+          }
+        }
         // Step straight down below the player aligned horizontally with active control button
         const refRect = currentEl.getBoundingClientRect();
         const alignedBtn = pickWatchAboveFoldByX(refRect);
@@ -1004,7 +1181,7 @@
           return focusPlayerEl(alignedBtn);
         }
         const belowCandidates = Array.from(document.querySelectorAll(
-          "#above-the-fold #subscribe-button button, #above-the-fold #owner a, #above-the-fold #actions button, #above-the-fold #description-inline-expander, #below #actions button, #below a[href]"
+          "#above-the-fold #subscribe-button button, #above-the-fold #owner a, #above-the-fold #actions button, #above-the-fold #description-inline-expander, #below #actions button, #below a[href], yt-channel-bar-header-view-model a, yt-channel-bar-header-view-model button, button.ytSpecButtonShapeNextHost"
         ));
         const belowBtn = belowCandidates.find((b) => isSingleElInteractive(b)) || null;
         if (belowBtn) {
@@ -1076,6 +1253,10 @@
       }
     } else if (!currentEl || !currentEl.isConnected || !isSingleElInteractive(currentEl)) {
       currentEl = pickInitial(items);
+    } else if (dir === "up" && isMobileYouTubePage() && !openPopup && !canScrollUp() &&
+      currentEl.getBoundingClientRect().top <= 56 &&
+      currentEl.closest && currentEl.closest("ytm-mobile-topbar-renderer")) {
+      hitTopEdge = true;
     } else {
       const curRect = currentEl.getBoundingClientRect();
       let best = null;
@@ -1286,8 +1467,12 @@
       return JSON.stringify({ ok: true, tag, isInput: false, voice: true });
     }
     try { currentEl.focus(); } catch (_) {}
-    const isProgress = !!(currentEl.classList &&
-      (currentEl.classList.contains("ytp-progress-bar") || currentEl.classList.contains("ytp-progress-bar-container")));
+    const isProgress = !!(currentEl.classList && (
+      currentEl.classList.contains("ytp-progress-bar") ||
+      currentEl.classList.contains("ytp-progress-bar-container") ||
+      currentEl.classList.contains("ytPlayerProgressBarDragContainer") ||
+      currentEl.classList.contains("progress-bar-line")
+    ));
     if (tag === "video") {
       if (currentEl.paused) currentEl.play().catch(() => {});
       else currentEl.pause();
@@ -1304,6 +1489,20 @@
     } else {
       try {
         if (location.pathname.indexOf("/watch") === 0) wakeUpYouTubePlayerControls();
+        const isMobileCardTag = tag === "ytm-rich-item-renderer" ||
+          tag === "ytm-video-with-context-renderer" ||
+          tag === "ytm-compact-video-renderer" ||
+          tag === "ytm-shorts-lockup-view-model" ||
+          tag === "ytm-shorts-lockup-view-model-v2";
+        const useNativeTouch = isMobileYouTubePage() &&
+          window.TubePilotNative &&
+          typeof window.TubePilotNative.tapNormalizedPoint === "function" &&
+          !!(
+            (currentEl.matches && currentEl.matches(
+              "button.ytwAutonavToggleButtonHost, button.ytmClosedCaptioningButtonButton, button.player-settings-icon, button.player-middle-controls-prev-next-button, button.player-control-play-pause-icon, button.ytwPlayerTimeDisplayPill, button.fullscreen-icon, button.ytSpecButtonShapeNextHost, yt-channel-bar-header-view-model, yt-video-metadata-view-model, ytm-video-description-header-renderer, yt-video-metadata-carousel-view-model, ytm-comments-entry-point-header-renderer, yt-chip-cloud-chip-renderer, ytm-chip-cloud-chip-renderer, chip-bar-view-model button"
+            )) ||
+            (currentEl.closest && currentEl.closest("bottom-sheet-container, ytm-bottom-sheet-renderer.bottom-sheet-renderer-open"))
+          );
         const inMiniGuide = currentEl.closest && currentEl.closest("ytd-mini-guide-entry-renderer");
         const isMiniMore = inMiniGuide && (
           currentEl.getAttribute("href") === "#" ||
@@ -1312,6 +1511,20 @@
         if (isMiniMore) {
           const guideBtn = document.querySelector("#guide-button button, button[aria-label*='Гид' i], button[aria-label*='Guide' i]");
           if (guideBtn) guideBtn.click();
+        } else if (isMobileCardTag) {
+          const cardLink = currentEl.querySelector("a.media-item-thumbnail-container, a[href*='/watch'], a[href*='/shorts'], a[href], h3 a, a") || currentEl;
+          if (typeof cardLink.click === "function") {
+            cardLink.click();
+          } else {
+            cardLink.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+          }
+        } else if (useNativeTouch) {
+          const r = currentEl.getBoundingClientRect();
+          if (r.width > 4 && r.height > 4 && r.left >= 0 && r.right <= window.innerWidth && r.top >= 0 && r.bottom <= window.innerHeight) {
+            window.TubePilotNative.tapNormalizedPoint((r.left + r.width / 2) / window.innerWidth, (r.top + r.height / 2) / window.innerHeight);
+          } else if (typeof currentEl.click === "function") {
+            currentEl.click();
+          }
         } else if (currentEl.id === "description-inline-expander" && !currentEl.hasAttribute("is-expanded")) {
           const expander = currentEl;
           const expandBtn = expander.querySelector("#expand");
@@ -1422,10 +1635,13 @@
 
     const closeSelectors = [
       "ytd-engagement-panel-section-list-renderer[visibility='ENGAGEMENT_PANEL_VISIBILITY_EXPANDED'] #visibility-button button",
-      "ytm-engagement-panel-section-list-renderer button[aria-label*='Закрыть' i]",
-      "ytm-engagement-panel-section-list-renderer button[aria-label*='Close' i]",
-      "ytm-bottom-sheet-renderer button[aria-label*='Закрыть' i]",
-      "ytm-bottom-sheet-renderer button[aria-label*='Close' i]",
+      "ytm-engagement-panel-section-list-renderer[visibility='ENGAGEMENT_PANEL_VISIBILITY_EXPANDED'] button[aria-label*='Закрыть' i]",
+      "ytm-engagement-panel-section-list-renderer[visibility='ENGAGEMENT_PANEL_VISIBILITY_EXPANDED'] button[aria-label*='Close' i]",
+      "ytm-engagement-panel-section-list-renderer[visibility='ENGAGEMENT_PANEL_VISIBILITY_EXPANDED'] ytm-engagement-panel-title-header-renderer button",
+      "ytm-bottom-sheet-renderer.bottom-sheet-renderer-open button[aria-label*='Закрыть' i]",
+      "ytm-bottom-sheet-renderer.bottom-sheet-renderer-open button[aria-label*='Close' i]",
+      "bottom-sheet-container button[aria-label*='Закрыть' i]",
+      "bottom-sheet-container button[aria-label*='Close' i]",
       "ytm-menu-popup-renderer button[aria-label*='Закрыть' i]",
       "ytm-menu-popup-renderer button[aria-label*='Close' i]",
       "tp-yt-paper-dialog:not([aria-hidden='true']) button[aria-label*='Закрыть' i]",
@@ -1436,16 +1652,33 @@
     for (let i = 0; i < closeSelectors.length; i++) {
       const sel = closeSelectors[i];
       const btn = document.querySelector(sel);
-      if (btn && isVisibleOverlay(btn.closest("ytd-engagement-panel-section-list-renderer, ytm-engagement-panel-section-list-renderer, ytm-bottom-sheet-renderer, ytm-menu-popup-renderer, tp-yt-paper-dialog, [role='dialog']") || btn)) {
-        try { btn.click(); return JSON.stringify({ dismissed: true, what: sel }); } catch (_) {}
+      if (btn && isVisibleOverlay(btn.closest("ytd-engagement-panel-section-list-renderer, ytm-engagement-panel-section-list-renderer, bottom-sheet-container, ytm-bottom-sheet-renderer, ytm-menu-popup-renderer, tp-yt-paper-dialog, [role='dialog']") || btn)) {
+        try {
+          if (isMobileYouTubePage() && window.TubePilotNative && typeof window.TubePilotNative.tapNormalizedPoint === "function") {
+            const br = btn.getBoundingClientRect();
+            if (br.width > 4 && br.height > 4 && br.top >= 0 && br.bottom <= window.innerHeight) {
+              window.TubePilotNative.tapNormalizedPoint((br.left + br.width / 2) / window.innerWidth, (br.top + br.height / 2) / window.innerHeight);
+              return JSON.stringify({ dismissed: true, what: sel + "_tap" });
+            }
+          }
+          btn.click();
+          return JSON.stringify({ dismissed: true, what: sel });
+        } catch (_) {}
       }
     }
 
-    const mobileSheet = document.querySelector("bottom-sheet-container .bottom-sheet-content, ytm-bottom-sheet-renderer, ytm-menu-popup-renderer");
-    if (mobileSheet && isVisibleOverlay(mobileSheet)) {
-      const backdrop = document.querySelector(".bottom-sheet-backdrop, tp-yt-iron-overlay-backdrop.opened");
+    const mobileSheet = document.querySelector("bottom-sheet-container .bottom-sheet-content, bottom-sheet-container, ytm-bottom-sheet-renderer.bottom-sheet-renderer-open:not(.media-item-menu), ytm-menu-popup-renderer");
+    if (mobileSheet && mobileSheet.getBoundingClientRect().width > 160 && mobileSheet.getBoundingClientRect().height > 80 && isVisibleOverlay(mobileSheet)) {
+      const backdrop = document.querySelector(".bottom-sheet-backdrop, .scrim, tp-yt-iron-overlay-backdrop.opened");
       if (backdrop) {
-        try { backdrop.click(); return JSON.stringify({ dismissed: true, what: "mobile_sheet_backdrop" }); } catch (_) {}
+        try {
+          backdrop.click();
+          return JSON.stringify({ dismissed: true, what: "mobile_sheet_backdrop" });
+        } catch (_) {}
+      }
+      if (window.TubePilotNative && typeof window.TubePilotNative.tapNormalizedPoint === "function") {
+        window.TubePilotNative.tapNormalizedPoint(0.5, 0.14);
+        return JSON.stringify({ dismissed: true, what: "mobile_sheet_backdrop_tap" });
       }
     }
 
@@ -1771,7 +2004,7 @@
   }
 
   window.__tubePilotNav = {
-    version: 39,
+    version: 41,
     move,
     activate,
     openContextMenu,

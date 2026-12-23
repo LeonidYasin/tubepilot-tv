@@ -28,6 +28,7 @@ import android.text.TextWatcher
 import android.text.method.LinkMovementMethod
 import android.util.Base64
 import android.view.Gravity
+import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.PixelCopy
@@ -2045,12 +2046,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun syncTtsDubButtonAppearance(btn: Button) {
         val ttsLangUp = prefs.liveTtsTargetLang.uppercase()
+        val isCompactPortrait = resources.configuration.screenWidthDp in 1..520
         btn.visibility = View.VISIBLE
         btn.text = when {
-            isSpeaking -> "⏹ Стоп TTS"
+            isSpeaking -> "⏹ Стоп"
             prefs.liveSubtitleTtsEnabled -> {
                 if (prefs.liveTtsOrigVolumePercent <= 0) "🗣 $ttsLangUp 🔇▾" else "🗣 $ttsLangUp ${prefs.liveTtsOrigVolumePercent}%▾"
             }
+            isCompactPortrait -> "🗣"
             else -> "🗣 Озвучка"
         }
         btn.contentDescription = "Озвучка и настройки голоса (все режимы: язык, голос, тембр, громкость)"
@@ -6977,8 +6980,17 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     runCatching {
                         PixelCopy.request(window, bmp, { result ->
-                            copyOk = (result == PixelCopy.SUCCESS)
-                            latch.countDown()
+                            if (result == PixelCopy.SUCCESS) {
+                                copyOk = true
+                                latch.countDown()
+                            } else {
+                                runCatching {
+                                    val canvas = Canvas(bmp)
+                                    window.decorView.draw(canvas)
+                                    copyOk = true
+                                }
+                                latch.countDown()
+                            }
                         }, mainHandler)
                     }.onFailure {
                         runCatching {
@@ -7514,8 +7526,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 val x = (normX.coerceIn(0.01f, 0.99f)) * w
                 val y = (normY.coerceIn(0.01f, 0.99f)) * h
                 val now = SystemClock.uptimeMillis()
-                val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0)
-                val up = MotionEvent.obtain(now, now + 35L, MotionEvent.ACTION_UP, x, y, 0)
+                val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0).apply {
+                    source = InputDevice.SOURCE_TOUCHSCREEN
+                }
+                val up = MotionEvent.obtain(now, now + 40L, MotionEvent.ACTION_UP, x, y, 0).apply {
+                    source = InputDevice.SOURCE_TOUCHSCREEN
+                }
+                wv.requestFocus()
                 wv.dispatchTouchEvent(down)
                 wv.dispatchTouchEvent(up)
                 down.recycle()
