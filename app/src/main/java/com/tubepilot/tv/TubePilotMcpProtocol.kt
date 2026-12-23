@@ -258,6 +258,7 @@ object TubePilotMcpProtocol {
                         .put("selector", JSONObject().put("type", "string").put("description", "CSS selector fallback"))
                         .put("text", JSONObject().put("type", "string").put("description", "Visible text, label, or aria-label substring"))
                         .put("nth", JSONObject().put("type", "integer").put("description", "0-based match index when multiple elements match (default 0)"))
+                        .put("native_tap", JSONObject().put("type", "boolean").put("description", "Dispatch real Android touchscreen MotionEvent tap at element coordinates (default true, required by React drawers on Avito)"))
                         .put("wait_sec", JSONObject().put("type", "number").put("description", "Seconds to wait after clicking so drawers/navigation settle (default 0.3)"))
                 )
             )

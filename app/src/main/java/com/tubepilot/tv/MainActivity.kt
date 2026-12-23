@@ -7607,14 +7607,48 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 return parsed ?: res
             }
 
+            private fun dispatchNativeTapOnTab(tabId: String?, normX: Float, normY: Float): Boolean {
+                return runOnMainBlocking {
+                    val wv = resolveTabWebView(tabId)
+                    val w = wv.width
+                    val h = wv.height
+                    if (w <= 0 || h <= 0) return@runOnMainBlocking false
+                    val x = normX.coerceIn(0.01f, 0.99f) * w
+                    val y = normY.coerceIn(0.01f, 0.99f) * h
+                    val now = SystemClock.uptimeMillis()
+                    val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0).apply {
+                        source = InputDevice.SOURCE_TOUCHSCREEN
+                    }
+                    val up = MotionEvent.obtain(now, now + 40L, MotionEvent.ACTION_UP, x, y, 0).apply {
+                        source = InputDevice.SOURCE_TOUCHSCREEN
+                    }
+                    wv.requestFocus()
+                    wv.dispatchTouchEvent(down)
+                    wv.dispatchTouchEvent(up)
+                    down.recycle()
+                    up.recycle()
+                    true
+                }
+            }
+
             private fun runPageAction(tabId: String?, actionObj: JSONObject): JSONObject {
+                val useNativeTap = actionObj.optString("op") == "click" && actionObj.optBoolean("nativeTap", true)
+                if (useNativeTap) actionObj.put("nativeOnly", true)
                 evalJs(pageReaderJs(), tabId)
                 val res = evalJs(
                     "window.__tubePilotPageReader ? window.__tubePilotPageReader.executeAction(${actionObj}) : JSON.stringify({ok:false,error:'pageReader unavailable'})",
                     tabId
                 )
-                val parsed = runCatching { JSONObject(res.optString("result", "")) }.getOrNull()
-                return parsed ?: res
+                val parsed = runCatching { JSONObject(res.optString("result", "")) }.getOrNull() ?: return res
+                if (useNativeTap && parsed.optBoolean("ok", false) && parsed.has("nx") && parsed.has("ny")) {
+                    val nx = parsed.optDouble("nx", -1.0).toFloat()
+                    val ny = parsed.optDouble("ny", -1.0).toFloat()
+                    if (nx in 0.0f..1.0f && ny in 0.0f..1.0f) {
+                        val tapped = dispatchNativeTapOnTab(tabId, nx, ny)
+                        parsed.put("nativeTap", tapped)
+                    }
+                }
+                return parsed
             }
 
             override fun clickTool(args: JSONObject): JSONObject {
@@ -7625,6 +7659,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 if (args.has("selector")) payload.put("selector", args.optString("selector"))
                 if (args.has("text")) payload.put("text", args.optString("text"))
                 if (args.has("nth")) payload.put("nth", args.optInt("nth", 0))
+                payload.put("nativeTap", args.optBoolean("native_tap", true))
                 val res = runPageAction(tabId, payload)
                 val waitMs = (args.optDouble("wait_sec", 0.3) * 1000.0).toLong().coerceIn(0L, 10_000L)
                 if (waitMs > 0) Thread.sleep(waitMs)

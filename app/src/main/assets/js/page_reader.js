@@ -1,6 +1,6 @@
 (function () {
-  if (window.__tubePilotPageReaderVersion === 2) return;
-  window.__tubePilotPageReaderVersion = 2;
+  if (window.__tubePilotPageReaderVersion === 3) return;
+  window.__tubePilotPageReaderVersion = 3;
 
   function isVisible(el) {
     if (!el || !el.getBoundingClientRect) return false;
@@ -245,12 +245,24 @@
       if (!target) {
         return JSON.stringify({ ok: false, op: op, error: 'Элемент не найден (' + (action.el || action.selector || action.text || '?') + ')' });
       }
-      target.scrollIntoView({ behavior: 'auto', block: 'center' });
+      var preRect = target.getBoundingClientRect ? target.getBoundingClientRect() : null;
+      var vh = window.innerHeight || 600;
+      if (!preRect || preRect.top < 56 || preRect.bottom > vh - 16) {
+        target.scrollIntoView({ behavior: 'auto', block: 'center' });
+      }
       if (op === 'click') {
-        dispatchReactClick(target);
+        var r = target.getBoundingClientRect ? target.getBoundingClientRect() : null;
+        var vw = window.innerWidth || 360;
+        var nx = r && vw > 0 ? Math.max(0.01, Math.min(0.99, (r.left + r.width / 2) / vw)) : null;
+        var ny = r && vh > 0 ? Math.max(0.01, Math.min(0.99, (r.top + r.height / 2) / vh)) : null;
+        if (!action.nativeOnly) {
+          dispatchReactClick(target);
+        }
         return JSON.stringify({
           ok: true,
           op: op,
+          nx: nx,
+          ny: ny,
           text: cleanLabel(target.innerText || target.getAttribute('aria-label') || '').slice(0, 80),
           marker: target.getAttribute('data-marker') || '',
           detail: 'click ' + (action.el || action.marker || action.selector || action.text || '')
