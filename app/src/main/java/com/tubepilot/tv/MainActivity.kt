@@ -7610,9 +7610,21 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             private fun dispatchNativeTapOnTab(tabId: String?, normX: Float, normY: Float): Boolean {
                 return runOnMainBlocking {
                     val wv = resolveTabWebView(tabId)
-                    val w = wv.width
-                    val h = wv.height
+                    val dm = resources.displayMetrics
+                    val w = wv.width.takeIf { it > 0 }
+                        ?: youtubeWebView.width.takeIf { it > 0 }
+                        ?: dm.widthPixels
+                    val h = wv.height.takeIf { it > 0 }
+                        ?: youtubeWebView.height.takeIf { it > 0 }
+                        ?: (dm.heightPixels * 0.82f).toInt().coerceAtLeast(1)
                     if (w <= 0 || h <= 0) return@runOnMainBlocking false
+                    if (wv.width <= 0 || wv.height <= 0) {
+                        wv.measure(
+                            View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
+                            View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY)
+                        )
+                        wv.layout(0, 0, w, h)
+                    }
                     val x = normX.coerceIn(0.01f, 0.99f) * w
                     val y = normY.coerceIn(0.01f, 0.99f) * h
                     val now = SystemClock.uptimeMillis()
@@ -7643,9 +7655,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 if (useNativeTap && parsed.optBoolean("ok", false) && parsed.has("nx") && parsed.has("ny")) {
                     val nx = parsed.optDouble("nx", -1.0).toFloat()
                     val ny = parsed.optDouble("ny", -1.0).toFloat()
-                    if (nx in 0.0f..1.0f && ny in 0.0f..1.0f) {
-                        val tapped = dispatchNativeTapOnTab(tabId, nx, ny)
-                        parsed.put("nativeTap", tapped)
+                    val tapped = if (nx in 0.0f..1.0f && ny in 0.0f..1.0f) {
+                        dispatchNativeTapOnTab(tabId, nx, ny)
+                    } else false
+                    parsed.put("nativeTap", tapped)
+                    if (!tapped) {
+                        actionObj.put("nativeOnly", false)
+                        evalJs("window.__tubePilotPageReader && window.__tubePilotPageReader.executeAction(${actionObj})", tabId)
                     }
                 }
                 return parsed
