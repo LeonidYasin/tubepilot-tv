@@ -365,6 +365,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }
         })
         applyToolbarUi()
+        applyToolbarTooltips()
         applyNavModeUi()
         updateMenuLabels()
         startTelemetryServer()
@@ -712,7 +713,6 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         btnIpBadge.setOnClickListener {
             showIpRouteInfoDialog()
         }
-        applyToolbarTooltips()
 
         btnReaderExecuteActions.setOnClickListener { showExecuteActionsConfirmDialog() }
         btnTabsSendSelectedToAi.setOnClickListener {
@@ -1617,6 +1617,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         tabsOverlay.visibility = View.GONE
         syncOverlayFocusContainment()
         applyToolbarUi()
+        applyToolbarTooltips()
         applyNavModeUi()
         val prev = tabsReturnFocusView
         tabsReturnFocusView = null
@@ -1918,15 +1919,15 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         TooltipCompat.setTooltipText(findViewById(R.id.tbSearch), "Поиск или ввод URL / адреса сайта")
         TooltipCompat.setTooltipText(findViewById(R.id.tbBookmark), "Сохранить страницу в избранное")
         TooltipCompat.setTooltipText(findViewById(R.id.tbTranscript), "Транскрипт видео / текст страницы")
-        TooltipCompat.setTooltipText(tbComments, "Описание и комментарии под видео")
-        TooltipCompat.setTooltipText(tbTtsDub, "Живая озвучка субтитров и текста (TTS)")
-        TooltipCompat.setTooltipText(tbSummarize, "Резюме видео или страницы через ИИ")
-        TooltipCompat.setTooltipText(tbAiTab, "Менеджер вкладок и веб-ИИ")
-        TooltipCompat.setTooltipText(tbSplitMode, "Открыть 2 / 3 / 4 вкладки рядом (Split)")
-        TooltipCompat.setTooltipText(tbTvCode, "Код входа в YouTube TV (yt.be/activate)")
-        TooltipCompat.setTooltipText(tbNativePlayer, "Аппаратный Media3 плеер (0 потерь кадров)")
-        TooltipCompat.setTooltipText(tbToggleUa, "Переключить вид: ПК / Мобильный / Авто")
-        TooltipCompat.setTooltipText(tbExitTvMode, "Переключить обычный YouTube / ТВ-режим")
+        TooltipCompat.setTooltipText(findViewById(R.id.tbComments), "Описание и комментарии под видео")
+        TooltipCompat.setTooltipText(findViewById(R.id.tbTtsDub), "Живая озвучка субтитров и текста (TTS)")
+        TooltipCompat.setTooltipText(findViewById(R.id.tbSummarize), "Резюме видео или страницы через ИИ")
+        TooltipCompat.setTooltipText(findViewById(R.id.tbAiTab), "Менеджер вкладок и веб-ИИ")
+        TooltipCompat.setTooltipText(findViewById(R.id.tbSplitMode), "Открыть 2 / 3 / 4 вкладки рядом (Split)")
+        TooltipCompat.setTooltipText(findViewById(R.id.tbTvCode), "Код входа в YouTube TV (yt.be/activate)")
+        TooltipCompat.setTooltipText(findViewById(R.id.tbNativePlayer), "Аппаратный Media3 плеер (0 потерь кадров)")
+        TooltipCompat.setTooltipText(findViewById(R.id.tbToggleUa), "Переключить вид: ПК / Мобильный / Авто")
+        TooltipCompat.setTooltipText(findViewById(R.id.tbExitTvMode), "Переключить обычный YouTube / ТВ-режим")
         TooltipCompat.setTooltipText(findViewById(R.id.tbHideBar), "Свернуть верхнюю панель")
         TooltipCompat.setTooltipText(findViewById(R.id.tbMenu), "Меню, настройки и справка")
         TooltipCompat.setTooltipText(tvAddressUrl, "Тап — изменить/ввести URL • Удержание — скопировать")
@@ -1934,15 +1935,19 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun isCurrentTabDirectBypass(url: String): Boolean {
-        val tab = browserTabs.getTab(activePaneId)
+        val tab = if (::browserTabs.isInitialized) browserTabs.getTab(activePaneId) else null
         if (tab != null) return tab.directBypass
         return SearchUrlResolver.isRussianDomain(url)
     }
 
     private fun refreshAddressBarUi() {
         if (!::addressBar.isInitialized || !::tvAddressUrl.isInitialized || !::btnIpBadge.isInitialized) return
-        val curUrl = activeWebView().url.orEmpty().ifBlank {
-            browserTabs.getTab(activePaneId)?.url.orEmpty()
+        val curUrl = when {
+            !::youtubeWebView.isInitialized -> ""
+            !::browserTabs.isInitialized || !::webAiPool.isInitialized -> youtubeWebView.url.orEmpty()
+            else -> activeWebView().url.orEmpty().ifBlank {
+                browserTabs.getTab(activePaneId)?.url.orEmpty()
+            }
         }
         val direct = isCurrentTabDirectBypass(curUrl)
         val prefix = if (direct) "🏠 " else "🔒 "
@@ -2754,6 +2759,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         tvMenuOverlay.visibility = View.GONE
         syncOverlayFocusContainment()
         applyToolbarUi()
+        applyToolbarTooltips()
         applyNavModeUi()
         val prev = menuReturnFocusView
         menuReturnFocusView = null
@@ -3947,6 +3953,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         readerOverlay.visibility = View.GONE
         syncOverlayFocusContainment()
         applyToolbarUi()
+        applyToolbarTooltips()
         applyNavModeUi()
         val prev = readerReturnFocusView
         readerReturnFocusView = null
