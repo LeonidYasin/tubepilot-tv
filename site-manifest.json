@@ -1,0 +1,9 @@
+{
+  "name": "TubePilot TV",
+  "short_name": "TubePilot",
+  "description": "Lightweight Android TV & smartphone YouTube browser with D-Pad spatial navigation, AI summary dock, live subtitle TTS dubbing, split-screen tabs, and Streamable HTTP MCP server.",
+  "start_url": "/tubepilot-tv/",
+  "display": "standalone",
+  "background_color": "#0b1120",
+  "theme_color": "#0b1120"
+}

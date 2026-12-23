@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /tubepilot-tv/
+Sitemap: https://leonidyasin.github.io/tubepilot-tv/sitemap.xml

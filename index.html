@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>TubePilot TV — Android TV &amp; Phone YouTube Browser with AI Summary, Live Voice Dubbing &amp; MCP</title>
+  <meta name="description" content="Open-source Kotlin Android TV &amp; smartphone YouTube browser featuring D-Pad spatial navigation across Desktop, Mobile and Smart TV layouts, live TTS voice dubbing, Gemini-style AI summary dock, split-screen tabs, and Streamable HTTP MCP server.">
+  <link rel="canonical" href="https://leonidyasin.github.io/tubepilot-tv/">
+  <link rel="alternate" hreflang="en" href="https://leonidyasin.github.io/tubepilot-tv/">
+  <link rel="alternate" hreflang="ru" href="https://leonidyasin.github.io/tubepilot-tv/ru/">
+  <link rel="alternate" hreflang="x-default" href="https://leonidyasin.github.io/tubepilot-tv/">
+  <link rel="manifest" href="site-manifest.json">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="stylesheet" href="site.css">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="TubePilot TV">
+  <meta property="og:title" content="TubePilot TV — Android TV &amp; Phone YouTube Browser with AI &amp; MCP">
+  <meta property="og:description" content="Full TV D-Pad remote navigation, real-time AI subtitle voice dubbing, AI summary dock with viewer comments analysis, split-screen tabs, and LAN OTA/MCP control.">
+  <meta property="og:url" content="https://leonidyasin.github.io/tubepilot-tv/">
+  <meta property="og:image" content="https://leonidyasin.github.io/tubepilot-tv/screenshots/tv-ai-dock-comments.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="TubePilot TV — Android TV &amp; Phone YouTube Browser">
+  <meta name="twitter:description" content="Open-source Android TV YouTube &amp; web browser with D-Pad spatial nav, live subtitle dubbing, AI summary dock, and MCP server.">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "TubePilot TV",
+    "url": "https://leonidyasin.github.io/tubepilot-tv/",
+    "operatingSystem": "Android 5.0 or later",
+    "applicationCategory": "MultimediaApplication",
+    "softwareVersion": "0.17.9",
+    "isAccessibleForFree": true,
+    "license": "https://www.gnu.org/licenses/gpl-3.0.html",
+    "downloadUrl": "https://github.com/LeonidYasin/tubepilot-tv/releases/latest",
+    "codeRepository": "https://github.com/LeonidYasin/tubepilot-tv",
+    "inLanguage": ["en", "ru"],
+    "description": "Lightweight Kotlin Android TV and smartphone YouTube browser with D-Pad spatial navigation, live TTS subtitle dubbing, AI summary & comments dock, split-screen tabs, and Streamable HTTP MCP server."
+  }
+  </script>
+</head>
+<body>
+  <header>
+    <a class="brand" href="./">TubePilot TV <span style="color:#facc15">· v0.17.9</span></a>
+    <nav aria-label="Main navigation">
+      <a href="ru/" lang="ru">Русский</a>
+      <a href="#features">Features</a>
+      <a href="#screenshots">Screenshots</a>
+      <a href="https://github.com/LeonidYasin/tubepilot-tv/releases/latest">Download APK</a>
+      <a href="https://github.com/LeonidYasin/tubepilot-tv">GitHub ↗</a>
+    </nav>
+  </header>
+  <main>
+    <section class="hero">
+      <div>
+        <h1>YouTube for Android TV &amp; Phone. Rebuilt for D-Pad, AI &amp; Speed.</h1>
+        <p class="lead">TubePilot TV is a fast open-source Android TV and mobile browser on system WebView + Media3 ExoPlayer with spatial yellow-ring remote navigation across Desktop, Mobile (<code>m.youtube.com</code>), and Leanback TV modes.</p>
+        <div class="buttons">
+          <a class="button" href="https://github.com/LeonidYasin/tubepilot-tv/releases/latest">Download Latest APK</a>
+          <a class="button secondary" href="https://github.com/LeonidYasin/tubepilot-tv">View Source on GitHub</a>
+        </div>
+        <div class="chips">
+          <span class="chip">GPL v3.0</span>
+          <span class="chip">Android TV &amp; Phone</span>
+          <span class="chip">Live TTS Dubbing</span>
+          <span class="chip">MCP :8778</span>
+        </div>
+      </div>
+      <div class="panel">
+        <img class="shot" src="screenshots/tv-ai-dock-comments.png" alt="TubePilot TV AI summary and comments dock on Android TV">
+      </div>
+    </section>
+
+    <section id="features">
+      <h2>Core Capabilities</h2>
+      <div class="grid">
+        <div class="card">
+          <h3>D-Pad Across Every Mode</h3>
+          <p>Spatial focus navigation across Desktop YouTube, Mobile Portrait (<code>m.youtube.com</code>), and Smart TV (<code>youtube.com/tv</code>), plus Virtual Cursor and Player seek modes.</p>
+        </div>
+        <div class="card">
+          <h3>Live Subtitle Dubbing (🗣)</h3>
+          <p>Real-time translated TTS dubbing with offline/network Male &amp; Female voices, speed controls, and automatic original track volume ducking across all player modes.</p>
+        </div>
+        <div class="card">
+          <h3>Gemini-Style AI Dock (✨)</h3>
+          <p>Background transcript fetcher + lazy WebAI pool (DeepSeek, Claude, ChatGPT, Qwen, Gemini, Grok) with clickable timestamps, comments synthesis, and local history cache.</p>
+        </div>
+        <div class="card">
+          <h3>MCP Server &amp; Wi-Fi OTA</h3>
+          <p>Built-in Streamable HTTP MCP server (<code>:8778/mcp</code>), 1-second JS hot-reload (<code>/api/v1/js_override</code>), 2–4 pane split screen, and TunXBox direct bypass integration.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="screenshots">
+      <h2>Screenshots</h2>
+      <div class="grid">
+        <div class="card">
+          <img class="shot" src="screenshots/tv-desktop-watch.png" alt="TubePilot TV Watch Mode">
+          <p>Desktop Watch mode with D-Pad focus ring on description expander and clean TopBar.</p>
+        </div>
+        <div class="card">
+          <img class="shot" src="screenshots/tv-leanback-tts-subtitles.png" alt="Smart TV Leanback Subtitles">
+          <p><code>youtube.com/tv</code> Leanback with pinned bottom subtitles and live voice dubbing.</p>
+        </div>
+        <div class="card">
+          <img class="shot" src="screenshots/mobile-portrait-watch.png" alt="Mobile Portrait Watch">
+          <p>Smartphone portrait navigation on <code>m.youtube.com</code> with full remote &amp; toolbar access.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer>
+    GNU GPL v3.0 · Maintained by <a href="https://github.com/LeonidYasin">@LeonidYasin</a> · Companion VPN client: <a href="https://github.com/LeonidYasin/TunXBox">TunXBox</a>
+  </footer>
+</body>
+</html>
