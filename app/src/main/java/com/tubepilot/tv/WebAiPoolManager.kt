@@ -129,6 +129,15 @@ class WebAiPoolManager(
         }
     }
 
+    fun closeProvider(providerId: String): Boolean {
+        val removed = pool.remove(providerId) ?: return false
+        if (visibleProviderId == providerId) {
+            visibleProviderId = null
+        }
+        destroyEntry(removed)
+        return true
+    }
+
     fun unloadInactiveTabs() {
         val toRemove = pool.keys.filter { it != visibleProviderId }
         toRemove.forEach { id ->

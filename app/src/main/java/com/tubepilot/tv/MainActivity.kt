@@ -245,6 +245,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private var splitPaneCount: Int = 1
     private var activePaneId: String = "youtube"
     private val splitPaneOrder = mutableListOf<String>()
+    private var confirmedRuProtectionAtMs: Long = 0L
+    private val confirmedDirectHosts = mutableSetOf<String>()
 
     private var liveSubTtsJob: kotlinx.coroutines.Job? = null
     private var liveSubCuesVideoId: String = ""
@@ -1207,8 +1209,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             aiIds.forEach { add(it) }
         }
         val stripSig = "$activePaneId|${panes.joinToString(",")}|${allIds.joinToString(",")}"
+        val expectedChildren = allIds.size + 1 + if (allIds.size >= 3) 1 else 0
         tbTabsStrip.visibility = View.VISIBLE
-        if (tbTabsStrip.tag == stripSig && tbTabsStrip.childCount == allIds.size + 1) {
+        if (tbTabsStrip.tag == stripSig && tbTabsStrip.childCount == expectedChildren) {
             return
         }
         tbTabsStrip.tag = stripSig
@@ -1217,39 +1220,86 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         allIds.forEach { id ->
             val isActive = (id == activePaneId)
             val inSplit = panes.contains(id) && panes.size > 1
-            val pill = Button(this).apply {
-                text = (if (isActive) "• " else "") + shortLabelForTabId(id)
-                isAllCaps = false
-                textSize = 11.5f
-                gravity = Gravity.CENTER
-                minWidth = 0
-                minimumWidth = 0
-                minHeight = 0
-                minimumHeight = 0
-                backgroundTintList = null
-                setBackgroundResource(R.drawable.tv_button_bg)
-                setTextColor(
-                    when {
-                        isActive -> ContextCompat.getColor(this@MainActivity, R.color.tv_focus)
-                        inSplit -> 0xFF93C5FD.toInt()
-                        else -> ContextCompat.getColor(this@MainActivity, R.color.tv_text_primary)
+            val textColor = when {
+                isActive -> ContextCompat.getColor(this@MainActivity, R.color.tv_focus)
+                inSplit -> 0xFF93C5FD.toInt()
+                else -> ContextCompat.getColor(this@MainActivity, R.color.tv_text_primary)
+            }
+            if (id == "youtube") {
+                val pill = Button(this).apply {
+                    text = (if (isActive) "• " else "") + shortLabelForTabId(id)
+                    isAllCaps = false
+                    textSize = 11.5f
+                    gravity = Gravity.CENTER
+                    minWidth = 0
+                    minimumWidth = 0
+                    minHeight = 0
+                    minimumHeight = 0
+                    backgroundTintList = null
+                    setBackgroundResource(R.drawable.tv_button_bg)
+                    setTextColor(textColor)
+                    setPadding((7 * dp).toInt(), 0, (7 * dp).toInt(), 0)
+                    isFocusable = true
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        (34 * dp).toInt()
+                    ).apply { marginEnd = (3 * dp).toInt() }
+                    setOnClickListener { switchToYouTube() }
+                }
+                tbTabsStrip.addView(pill)
+            } else {
+                val capsule = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setBackgroundResource(R.drawable.tv_button_bg)
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        (34 * dp).toInt()
+                    ).apply { marginEnd = (3 * dp).toInt() }
+                }
+                val btnSelect = TextView(this).apply {
+                    text = (if (isActive) "• " else "") + shortLabelForTabId(id)
+                    textSize = 11.5f
+                    gravity = Gravity.CENTER_VERTICAL
+                    setTextColor(textColor)
+                    setPadding((8 * dp).toInt(), 0, (3 * dp).toInt(), 0)
+                    isFocusable = true
+                    isClickable = true
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    setOnClickListener {
+                        when {
+                            browserTabs.getTab(id) != null -> switchToCustomTab(id)
+                            else -> switchToProviderTab(WebAiProviderRegistry.getById(id, prefs.customWebAiUrl))
+                        }
                     }
-                )
-                setPadding((7 * dp).toInt(), 0, (7 * dp).toInt(), 0)
-                isFocusable = true
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    (34 * dp).toInt()
-                ).apply { marginEnd = (3 * dp).toInt() }
-                setOnClickListener {
-                    when {
-                        id == "youtube" -> switchToYouTube()
-                        browserTabs.getTab(id) != null -> switchToCustomTab(id)
-                        else -> switchToProviderTab(WebAiProviderRegistry.getById(id, prefs.customWebAiUrl))
+                    setOnLongClickListener {
+                        openTabsHub()
+                        true
                     }
                 }
+                val btnClosePill = TextView(this).apply {
+                    text = "×"
+                    contentDescription = "Закрыть вкладку ${shortLabelForTabId(id)}"
+                    textSize = 14f
+                    gravity = Gravity.CENTER
+                    setTextColor(if (isActive) 0xFFFCA5A5.toInt() else ContextCompat.getColor(this@MainActivity, R.color.tv_text_secondary))
+                    setPadding((5 * dp).toInt(), 0, (8 * dp).toInt(), 0)
+                    minWidth = (22 * dp).toInt()
+                    isFocusable = true
+                    isClickable = true
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    setOnClickListener { closeTabById(id) }
+                }
+                capsule.addView(btnSelect)
+                capsule.addView(btnClosePill)
+                tbTabsStrip.addView(capsule)
             }
-            tbTabsStrip.addView(pill)
         }
         val btnQuickNew = Button(this).apply {
             text = "+"
@@ -1272,10 +1322,75 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             setOnClickListener { showOpenUrlDialog(defaultNewTab = true) }
         }
         tbTabsStrip.addView(btnQuickNew)
+        if (allIds.size >= 3) {
+            val btnCloseAll = Button(this).apply {
+                text = "×Все"
+                contentDescription = "Закрыть все дополнительные вкладки"
+                isAllCaps = false
+                textSize = 11f
+                gravity = Gravity.CENTER
+                minWidth = 0
+                minimumWidth = 0
+                minHeight = 0
+                minimumHeight = 0
+                backgroundTintList = null
+                setBackgroundResource(R.drawable.tv_button_bg)
+                setTextColor(0xFFFCA5A5.toInt())
+                setPadding((6 * dp).toInt(), 0, (6 * dp).toInt(), 0)
+                isFocusable = true
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    (34 * dp).toInt()
+                ).apply { marginEnd = (3 * dp).toInt() }
+                setOnClickListener { closeAllExtraTabs() }
+            }
+            tbTabsStrip.addView(btnCloseAll)
+        }
         tbTabsStrip.post {
             tbTabsStrip.requestLayout()
             topToolbar.requestLayout()
         }
+    }
+
+    private fun closeTabById(tabId: String) {
+        if (tabId == "youtube") return
+        selectedTabIdsForAi -= tabId
+        val wasActive = (activePaneId == tabId)
+        val closedCustom = browserTabs.closeTab(tabId)
+        val closedAi = if (!closedCustom) webAiPool.closeProvider(tabId) else false
+        if (!closedCustom && !closedAi) return
+        splitPaneOrder.remove(tabId)
+        if (wasActive || activePaneId == tabId) {
+            val fallback = browserTabs.listTabs().lastOrNull()?.id
+                ?: webAiPool.loadedProviderIds().lastOrNull()
+            activePaneId = fallback ?: "youtube"
+        }
+        applyWorkspaceLayout()
+        applyNavModeUi()
+        updateMenuLabels()
+        if (tabsOverlay.visibility == View.VISIBLE) {
+            refreshTabsHubUi()
+        }
+    }
+
+    private fun closeAllExtraTabs() {
+        val customIds = browserTabs.listTabs().map { it.id }
+        customIds.forEach {
+            selectedTabIdsForAi -= it
+            browserTabs.closeTab(it)
+            splitPaneOrder.remove(it)
+        }
+        val aiIds = webAiPool.loadedProviderIds().toList()
+        aiIds.forEach {
+            webAiPool.closeProvider(it)
+            splitPaneOrder.remove(it)
+        }
+        activePaneId = "youtube"
+        splitPaneCount = 1
+        applyWorkspaceLayout()
+        applyNavModeUi()
+        updateMenuLabels()
+        toast("Закрыты все дополнительные вкладки")
     }
 
     private fun isMainYouTubeVisible(): Boolean {
@@ -1306,20 +1421,20 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         updateMenuLabels()
     }
 
-    private fun openNewBrowserTabInternal(url: String, directBypass: Boolean? = null): BrowserTabManager.CustomTab {
+    private fun openNewBrowserTabInternal(url: String, directBypass: Boolean? = null, skipAsyncBypass: Boolean = false): BrowserTabManager.CustomTab {
         val effectiveBypass = directBypass ?: SearchUrlResolver.isRussianDomain(url)
         val ua = resolveYouTubeUserAgent().let { if (it == SMART_TV_UA) DESKTOP_CHROME_UA else it }
         val tab = browserTabs.openNewTab(url, ua, isMobile = (ua == MOBILE_ANDROID_UA), directBypass = effectiveBypass)
         attachPaneTouchHook(tab.webView, tab.id)
-        if (effectiveBypass) {
+        if (effectiveBypass && !skipAsyncBypass) {
             ensureTunXboxBypassForUrl(url, explicit = (directBypass == true))
         }
         return tab
     }
 
-    private fun openNewBrowserTab(url: String, directBypass: Boolean? = null): BrowserTabManager.CustomTab {
+    private fun openNewBrowserTab(url: String, directBypass: Boolean? = null, skipAsyncBypass: Boolean = false): BrowserTabManager.CustomTab {
         if (isNativePlayerVisible()) closeNativePlayer(suppressCurrent = false)
-        val tab = openNewBrowserTabInternal(url, directBypass)
+        val tab = openNewBrowserTabInternal(url, directBypass, skipAsyncBypass)
         activePaneId = tab.id
         ensurePaneInSplitOrder(tab.id)
         applyWorkspaceLayout()
@@ -1363,6 +1478,17 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             val clean = SearchUrlResolver.registrableDirectHost(raw)
             clean.takeIf { it.isNotBlank() }
         }.distinct()
+        val nowMs = System.currentTimeMillis()
+        val ruRecentlyConfirmed = (nowMs - confirmedRuProtectionAtMs) in 0L..180_000L
+        if (action == "add" && ruRecentlyConfirmed && normalized.isNotEmpty() &&
+            normalized.all { confirmedDirectHosts.contains(it) || SearchUrlResolver.isRussianDomain(it) }
+        ) {
+            return JSONObject()
+                .put("ok", true)
+                .put("cached", true)
+                .put("ruProtection", true)
+                .put("domains", org.json.JSONArray(normalized))
+        }
         val res = if (action == "enable_ru") {
             tunXboxClient.configureRuProtection(baseUrl, token, enabled = true, reload = reload)
         } else {
@@ -1378,6 +1504,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         return res.fold(
             onSuccess = { obj ->
                 val ruOn = obj.optBoolean("ruProtection", true)
+                if (ruOn) confirmedRuProtectionAtMs = System.currentTimeMillis()
+                if (action == "add") confirmedDirectHosts.addAll(normalized)
+                if (action == "remove") confirmedDirectHosts.removeAll(normalized.toSet())
                 val count = obj.optInt("count", obj.optJSONArray("domains")?.length() ?: 0)
                 lastTunXboxSummary = "TunXBox: РФ=${if (ruOn) "прямо" else "выкл"} • Direct правил: $count"
                 TelemetryLogBuffer.record("VPN", "Direct bypass ($action): domains=$normalized ok=true")
@@ -7053,7 +7182,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
                 val tabDeferred = CompletableDeferred<Pair<BrowserTabManager.CustomTab, CompletableDeferred<Boolean>>>()
                 mainHandler.post {
-                    val tab = openNewBrowserTab(targetUrl, directBypass = directBypass)
+                    val tab = openNewBrowserTab(targetUrl, directBypass = directBypass, skipAsyncBypass = true)
                     val waiter = browserTabs.prepareLoadWaiter(tab.id)
                     tabDeferred.complete(tab to waiter)
                 }
@@ -7062,14 +7191,27 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     runBlocking { withTimeoutOrNull(waitMs) { waiter.await() } }
                 }
                 val finalInfo = runOnMainBlocking {
+                    val curTitle = tab.webView.title ?: tab.title
+                    val antiBot = SearchUrlResolver.isAntiBotTitle(curTitle)
                     JSONObject()
                         .put("ok", true)
                         .put("tabId", tab.id)
                         .put("url", tab.webView.url ?: tab.url)
-                        .put("title", tab.webView.title ?: tab.title)
+                        .put("title", curTitle)
                         .put("directBypass", tab.directBypass)
+                        .apply {
+                            if (antiBot) {
+                                put("blockedByAntiBot", true)
+                                put("note", "Site returned anti-bot / IP rate-limit check (HTTP 429/CAPTCHA). Do NOT open duplicate tabs or loop retries; ask the user to complete verification manually or use a search engine.")
+                            }
+                        }
                 }
-                if (bypassRes != null) finalInfo.put("bypassResult", bypassRes)
+                if (bypassRes != null) {
+                    finalInfo.put("bypassResult", bypassRes)
+                    if (directBypass && !bypassRes.optBoolean("ok", false)) {
+                        finalInfo.put("bypassWarning", "Direct bypass failed (${bypassRes.optString("error")}); page may have loaded through VPN.")
+                    }
+                }
                 return finalInfo
             }
 
@@ -7098,11 +7240,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 val tid = args.optString("tab_id", "").trim()
                 if (tid.isBlank()) return JSONObject().put("ok", false).put("error", "Missing tab_id")
                 val closed = runOnMainBlocking {
-                    selectedTabIdsForAi -= tid
-                    val ok = browserTabs.closeTab(tid)
-                    if (ok && activePaneId == tid) activePaneId = "youtube"
-                    if (ok) applyWorkspaceLayout()
-                    ok
+                    val had = (browserTabs.getTab(tid) != null) || webAiPool.loadedProviderIds().contains(tid)
+                    if (had) closeTabById(tid)
+                    had
                 }
                 return JSONObject().put("ok", closed).put("tabId", tid)
             }
@@ -7148,12 +7288,25 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 }
                 return runOnMainBlocking {
                     val wv = resolveTabWebView(tabId)
+                    val curTitle = wv.title.orEmpty()
+                    val antiBot = SearchUrlResolver.isAntiBotTitle(curTitle)
                     JSONObject()
                         .put("ok", true)
                         .put("url", wv.url ?: targetUrl)
-                        .put("title", wv.title.orEmpty())
+                        .put("title", curTitle)
                         .put("directBypass", directBypass)
-                        .apply { if (bypassRes != null) put("bypassResult", bypassRes) }
+                        .apply {
+                            if (bypassRes != null) {
+                                put("bypassResult", bypassRes)
+                                if (directBypass && !bypassRes.optBoolean("ok", false)) {
+                                    put("bypassWarning", "Direct bypass failed (${bypassRes.optString("error")}); page may have loaded through VPN.")
+                                }
+                            }
+                            if (antiBot) {
+                                put("blockedByAntiBot", true)
+                                put("note", "Site returned anti-bot / IP rate-limit check (HTTP 429/CAPTCHA). Do NOT open duplicate tabs or loop retries; ask the user to complete verification manually or use a search engine.")
+                            }
+                        }
                 }
             }
 

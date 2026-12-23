@@ -361,6 +361,11 @@ class CoreLogicTest {
 
         assertEquals("ozon.ru", SearchUrlResolver.registrableDirectHost("https://www.ozon.ru/search/?text=ssd"))
         assertEquals("hh.ru", SearchUrlResolver.registrableDirectHost("https://spb.hh.ru/vacancy/123"))
+
+        assertTrue(SearchUrlResolver.isAntiBotTitle("Доступ ограничен: проблема с IP"))
+        assertTrue(SearchUrlResolver.isAntiBotTitle("Just a moment..."))
+        assertTrue(SearchUrlResolver.isAntiBotTitle("CAPTCHA check"))
+        assertFalse(SearchUrlResolver.isAntiBotTitle("iPhone 15 — объявления на Авито"))
     }
 
     @Test

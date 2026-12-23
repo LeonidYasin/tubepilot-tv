@@ -114,6 +114,19 @@ object SearchUrlResolver {
         return RU_ECOSYSTEM_HOSTS.any { root -> host == root || host.endsWith(".$root") }
     }
 
+    fun isAntiBotTitle(title: String?): Boolean {
+        val low = title.orEmpty().lowercase()
+        if (low.isBlank()) return false
+        return low.contains("доступ ограничен") ||
+            low.contains("проблема с ip") ||
+            low.contains("captcha") ||
+            low.contains("проверка безопасности") ||
+            low.contains("just a moment") ||
+            low.contains("checking your browser") ||
+            low.contains("robot or human") ||
+            low.contains("access denied")
+    }
+
     fun resolve(rawInput: String, target: SearchTarget): String {
         val trimmed = rawInput.trim()
         if (trimmed.isEmpty()) {
