@@ -169,9 +169,24 @@ def push_apk(host: str, port: int, apk_path: Path, token: str, install: bool = T
         raise RuntimeError(f"HTTP {exc.code}: {body}") from exc
 
 
+def fetch_update_status(host: str, port: int, token: str) -> Dict:
+    headers = {}
+    if token:
+        headers["Authorization"] = f"Bearer {token.strip()}"
+    url = f"http://{host}:{port}/api/v1/update/status"
+    req = urllib.request.Request(url, headers=headers, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return json.loads(resp.read().decode("utf-8", errors="replace"))
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"HTTP {exc.code}: {body}") from exc
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="TubePilot TV LAN discovery & Wi-Fi APK updater")
     parser.add_argument("--discover", action="store_true", help="Discover TV boxes on LAN and exit")
+    parser.add_argument("--status", action="store_true", help="Query exact last/pending update status from device")
     parser.add_argument("--host", default="", help="Target TV/device IP (optional; auto-discovers if omitted)")
     parser.add_argument("--port", type=int, default=DEFAULT_HTTP_PORT, help="HTTP port (default: 8778)")
     parser.add_argument("--apk", default="", help="Path to APK file to push")
@@ -179,16 +194,11 @@ def main() -> int:
     parser.add_argument("--no-install", action="store_true", help="Verify & stage APK without launching installer")
     args = parser.parse_args()
 
-    if args.discover or not args.apk:
+    if args.discover or (not args.apk and not args.status):
         devs = discover_devices(port=args.port)
         print(json.dumps({"ok": True, "devices": devs}, ensure_ascii=False, indent=2))
-        if not args.apk:
+        if not args.apk and not args.status:
             return 0 if devs else 1
-
-    apk_path = Path(args.apk)
-    if not apk_path.is_file():
-        print(f"APK not found: {apk_path}", file=sys.stderr)
-        return 2
 
     target_host = args.host.strip()
     target_port = args.port
@@ -202,8 +212,23 @@ def main() -> int:
         target_port = int(target.get("port", args.port))
         print(f"Auto-selected {target.get('deviceModel', 'TV')} at {target_host}:{target_port} (v{target.get('versionName')})")
 
+    if args.status and not args.apk:
+        st = fetch_update_status(target_host, target_port, args.token)
+        print(json.dumps(st, ensure_ascii=False, indent=2))
+        return 0
+
+    apk_path = Path(args.apk)
+    if not apk_path.is_file():
+        print(f"APK not found: {apk_path}", file=sys.stderr)
+        return 2
+
     result = push_apk(target_host, target_port, apk_path, args.token, install=not args.no_install)
     print(json.dumps(result, ensure_ascii=False, indent=2))
+    status = result.get("status", "")
+    reason = result.get("reason", "")
+    msg = result.get("message", "")
+    if status or msg:
+        print(f"[OTA] status={status} reason={reason} launched={result.get('installerLaunched')} notifPosted={result.get('notificationPosted')} :: {msg}", file=sys.stderr)
     return 0 if (result.get("ok") or result.get("verified")) else 1
 
 

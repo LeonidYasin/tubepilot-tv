@@ -103,8 +103,9 @@ class DebugTelemetryServer(
                 uri == "/" && method == "GET" -> newFixedLengthResponse(
                     Response.Status.OK,
                     "text/plain; charset=utf-8",
-                    "TubePilot TV Telemetry :$listeningPort\nEndpoints: POST /mcp, /api/v1/health, /api/v1/status, /api/v1/tabs, /api/v1/logs, /api/v1/screenshot, /api/v1/snapshot?tabId=..., /api/v1/ui_audit, POST /api/v1/eval, POST /api/v1/key, POST /api/v1/action, POST /api/v1/update/apk"
+                    "TubePilot TV Telemetry :$listeningPort\nEndpoints: POST /mcp, /api/v1/health, /api/v1/status, /api/v1/update/status, /api/v1/tabs, /api/v1/logs, /api/v1/screenshot, /api/v1/snapshot?tabId=..., /api/v1/ui_audit, POST /api/v1/eval, POST /api/v1/key, POST /api/v1/action, POST /api/v1/update/apk"
                 )
+                uri == "/api/v1/update/status" && method == "GET" -> jsonOk(ApkPushInstaller.getStatusJson(appContext))
                 uri == "/mcp" && method == "POST" -> {
                     val mcpResp = backend.handleMcp(body)
                     newFixedLengthResponse(

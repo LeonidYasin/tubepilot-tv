@@ -9,13 +9,13 @@
 
 **TubePilot TV** — лёгкий Kotlin Android TV- и смартфон-браузер на системном `WebView` + `Media3 / ExoPlayer` для ТВ-приставок (**Xiaomi Mi Box 4**, **Vontar X3** и др.) и телефонов.
 
-- [Сайт проекта и документация](https://leonidyasin.github.io/tubepilot-tv/) · [Скачать актуальный APK (`v0.17.9`)](https://github.com/LeonidYasin/tubepilot-tv/releases/latest) · [English README](README.md)
+- [Сайт проекта и документация](https://leonidyasin.github.io/tubepilot-tv/) · [Скачать актуальный APK (`v0.17.10`)](https://github.com/LeonidYasin/tubepilot-tv/releases/latest) · [English README](README.md)
 
 <p align="center">
   <img src="screenshots/tv-ai-dock-comments.png" alt="Док-панель ИИ-саммари, транскрипта и комментариев в TubePilot TV" width="760">
 </p>
 
-## Основные возможности (`v0.17.9`)
+## Основные возможности (`v0.17.10`)
 
 - **Ускорение загрузки и блокировка трекеров (`AdTrackBlocker`):** локальная заглушка `204` для рекламных и трекинговых запросов (`doubleclick.net`, `googlesyndication.com`, `googleadservices.com`, `/pagead/`, `/api/stats/ads`, `/ptracking`) в `shouldInterceptRequest()` — не затрагивает `googlevideo.com`, API и авторизацию, экономит секунды ожидания и CPU на ТВ-приставке.
 - **Универсальная синхронная озвучка субтитров во всех режимах (`🗣`, `SubtitleCueMatcher` + `TextToSpeech`):** ПК- и мобильный YouTube, ТВ-режим (`youtube.com/tv`), Shorts, полноэкранный режим, экспериментальный `SurfaceView`-плеер, многоэкранный Split-режим, произвольные HTML5 `<video>` вкладки и чтение веб-страниц/ответов ИИ выбранным мужским/женским голосом с настройкой громкости оригинала (`0%–100%`), скорости (`0.85x–1.6x`), языка и тембра (`🎚`).
@@ -37,8 +37,11 @@
 # Найти приставку в локальной сети (UDP 8779 + fallback /24 scan :8778):
 python3 scripts/push_to_tv.py --discover
 
+# Проверить точный статус установки последнего обновления (и почему оно ждёт подтверждения/разрешения):
+python3 scripts/push_to_tv.py --host 192.168.0.100 --token <TOKEN> --status
+
 # Отправить новый APK и запустить установку (токен из Меню → Настройки → Копировать OTA-токен):
-python3 scripts/push_to_tv.py --apk app/build/outputs/apk/debug/tubepilot-tv-v0.17.9-debug.apk --token <TOKEN>
+python3 scripts/push_to_tv.py --apk app/build/outputs/apk/debug/tubepilot-tv-v0.17.10-debug.apk --token <TOKEN>
 ```
 
 ## Сборка на устройстве (ARM64 Android / AGY)
@@ -54,4 +57,4 @@ bash gradlew --no-daemon testDebugUnitTest assembleDebug \
   -Pandroid.aapt2FromMavenOverride="$PREFIX/bin/aapt2"
 ```
 
-Готовый APK сохраняется в `app/build/outputs/apk/debug/tubepilot-tv-v0.17.9-debug.apk`.
+Готовый APK сохраняется в `app/build/outputs/apk/debug/tubepilot-tv-v0.17.10-debug.apk`.

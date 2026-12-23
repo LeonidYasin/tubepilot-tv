@@ -529,4 +529,87 @@ class CoreLogicTest {
         assertEquals(SubtitleCueMatcher.VoiceGender.FEMALE, SubtitleCueMatcher.classifyVoiceGender("ru-ru-x-dfc-local"))
         assertEquals(SubtitleCueMatcher.VoiceGender.FEMALE, SubtitleCueMatcher.classifyVoiceGender("ru-ru-x-ruc-local"))
     }
+
+    @Test
+    fun apkPushInstallerReportsHonestPlanAndReconcilesState() {
+        val noPerm = ApkPushInstaller.resolveInstallPlan(
+            installRequested = true,
+            canRequestInstalls = false,
+            appInForeground = true,
+            notificationsEnabled = true,
+            targetVersionName = "0.17.10",
+            targetVersionCode = 72L,
+            currentVersionCode = 70L
+        )
+        assertEquals("awaiting_permission", noPerm.status)
+        assertFalse(noPerm.installerLaunched)
+        assertFalse(noPerm.shouldOpenInstallerNow)
+        assertTrue(noPerm.shouldPostNotification)
+        assertEquals("unknown_sources_permission_required", noPerm.reason)
+
+        val bgWithNotif = ApkPushInstaller.resolveInstallPlan(
+            installRequested = true,
+            canRequestInstalls = true,
+            appInForeground = false,
+            notificationsEnabled = true,
+            targetVersionName = "0.17.10",
+            targetVersionCode = 72L,
+            currentVersionCode = 70L
+        )
+        assertEquals("pending_user_confirmation", bgWithNotif.status)
+        assertFalse(bgWithNotif.installerLaunched)
+        assertFalse(bgWithNotif.shouldOpenInstallerNow)
+        assertTrue(bgWithNotif.shouldPostNotification)
+        assertEquals("app_in_background_notification_posted", bgWithNotif.reason)
+
+        val bgNoNotif = ApkPushInstaller.resolveInstallPlan(
+            installRequested = true,
+            canRequestInstalls = true,
+            appInForeground = false,
+            notificationsEnabled = false,
+            targetVersionName = "0.17.10",
+            targetVersionCode = 72L,
+            currentVersionCode = 70L
+        )
+        assertEquals("app_in_background_notifications_disabled", bgNoNotif.reason)
+        assertFalse(bgNoNotif.installerLaunched)
+
+        val fgReady = ApkPushInstaller.resolveInstallPlan(
+            installRequested = true,
+            canRequestInstalls = true,
+            appInForeground = true,
+            notificationsEnabled = true,
+            targetVersionName = "0.17.10",
+            targetVersionCode = 72L,
+            currentVersionCode = 70L
+        )
+        assertEquals("installer_opened", fgReady.status)
+        assertTrue(fgReady.installerLaunched)
+        assertTrue(fgReady.shouldOpenInstallerNow)
+
+        val installed = ApkPushInstaller.reconcilePersistedState(
+            savedStatus = "pending_user_confirmation",
+            savedReason = "app_in_background_notification_posted",
+            savedMessage = "pending",
+            pendingVersionCode = 72L,
+            pendingVersionName = "0.17.10",
+            currentVersionCode = 72L,
+            stagedFileExists = true
+        )
+        assertEquals("installed", installed.status)
+        assertTrue(installed.verifiedInstalled)
+        assertEquals("version_code_reached", installed.reason)
+
+        val missing = ApkPushInstaller.reconcilePersistedState(
+            savedStatus = "pending_user_confirmation",
+            savedReason = "app_in_background_notification_posted",
+            savedMessage = "pending",
+            pendingVersionCode = 72L,
+            pendingVersionName = "0.17.10",
+            currentVersionCode = 70L,
+            stagedFileExists = false
+        )
+        assertEquals("expired_or_missing", missing.status)
+        assertFalse(missing.verifiedInstalled)
+    }
 }

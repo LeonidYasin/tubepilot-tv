@@ -6505,6 +6505,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 put("hasVaultEmail", hasVaultEmail)
                 put("hasVaultPassword", hasVaultPassword)
                 put("lastError", TelemetryLogBuffer.lastError)
+                put("lastUpdate", ApkPushInstaller.getStatusJson(this@MainActivity))
             }
         }
 
@@ -7447,6 +7448,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     override fun onPause() {
         super.onPause()
+        ApkPushInstaller.isAppForeground = false
         CookieManager.getInstance().flush()
         liveSubTtsJob?.cancel()
         liveSubTtsJob = null
@@ -7459,10 +7461,20 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         youtubeWebView.onPause()
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (ApkPushInstaller.isAppForeground) {
+            ApkPushInstaller.checkPendingUpdateOnResume(this, intent)
+        }
+    }
+
     override fun onResume() {
         super.onResume()
+        ApkPushInstaller.isAppForeground = true
         youtubeWebView.onResume()
         syncLiveSubtitleTtsState()
+        ApkPushInstaller.checkPendingUpdateOnResume(this, intent)
     }
 
     override fun onDestroy() {

@@ -10,7 +10,7 @@
 
 **TubePilot TV** is a lightweight, open-source Kotlin **Android TV** (Xiaomi Mi Box 4, Vontar X3, Leanback boxes) and **Android Smartphone** YouTube & web browser built on the system `WebView` + `Media3 / ExoPlayer`. It adds full TV D-Pad remote navigation across Desktop, Mobile (`m.youtube.com`), and Smart TV (`youtube.com/tv`) layouts, **real-time AI subtitle voice dubbing (`🗣` Male/Female TTS)**, a **Gemini-style AI summary & transcript dock (`✨ AI`)**, **2–4 simultaneous split-screen tabs (`⊞`)**, an embedded **Streamable HTTP MCP server (`:8778/mcp`)**, and **per-domain direct routing via [TunXBox](https://github.com/LeonidYasin/TunXBox)**.
 
-- [Project Website & Guide](https://leonidyasin.github.io/tubepilot-tv/) · [Download Latest APK (`v0.17.9`)](https://github.com/LeonidYasin/tubepilot-tv/releases/latest) · [Русская документация](README.ru.md) · [Navigation & Troubleshooting](README.ru.md#поиск-тв-приставки-и-обновление-по-wi-fi)
+- [Project Website & Guide](https://leonidyasin.github.io/tubepilot-tv/) · [Download Latest APK (`v0.17.10`)](https://github.com/LeonidYasin/tubepilot-tv/releases/latest) · [Русская документация](README.ru.md) · [Navigation & Troubleshooting](README.ru.md#поиск-тв-приставки-и-обновление-по-wi-fi)
 
 <p align="center">
   <img src="screenshots/tv-ai-dock-comments.png" alt="TubePilot TV side AI Summary, Transcript and Comments Dock on Android TV" width="760">
@@ -18,7 +18,7 @@
 
 ## Key Capabilities
 
-| Area | What TubePilot TV Provides (`v0.17.9`) |
+| Area | What TubePilot TV Provides (`v0.17.10`) |
 |---|---|
 | **Universal D-Pad Navigation (`tv_nav.js v41`)** | Crisp spatial highlight ring across **Desktop**, **Mobile (`m.youtube.com`)**, and **Smart TV (`youtube.com/tv`)** YouTube, plus a smoothed virtual cursor mode and direct `±10s` Player mode. Includes deduplicated feed cards, horizontal action-row traversal (`Channel ↔ Subscribe ↔ Like ↔ Dislike ↔ Share ↔ More`), bottom-sheet/engagement panel `BACK` handling without traps, and `UP`-edge jump to the compact Top Toolbar. |
 | **Live AI Subtitle Voice Dubbing (`🗣`)** | Works across **Desktop**, **Mobile**, **TV (`youtube.com/tv`)**, **Shorts**, **Fullscreen**, **Split-Screen**, **`Media3 SurfaceView` player**, and arbitrary HTML5 `<video>` / article tabs. Uses `SubtitleCueMatcher` + Android `TextToSpeech` with auto-translated tracks (`tlang=ru`), Male/Female offline/network voice picker, speed (`0.85x–1.6x`), and original video audio ducking (`0%–100%`). |
@@ -38,7 +38,7 @@
 
 ## Quick Start / Installation
 
-1. Download **`tubepilot-tv-v0.17.9-debug.apk`** from [**Releases**](https://github.com/LeonidYasin/tubepilot-tv/releases/latest).
+1. Download **`tubepilot-tv-v0.17.10-debug.apk`** from [**Releases**](https://github.com/LeonidYasin/tubepilot-tv/releases/latest).
 2. Install on your **Android TV** box (`Xiaomi Mi Box 4`, `Vontar X3`, etc.) or **Android Phone**.
 3. Open **Auto UA Profile** (switches cleanly between Desktop/TV in landscape and Mobile `m.youtube.com` in portrait) or pick `ПК` / `Мобильный` / `ТВ` from the Top Bar.
 4. Hold **BACK** (`> 0.5s`) or press **`☰`** to open the TV Menu, choose your **D-Pad / Cursor / Player** remote mode, configure **🗣 Live Voice Dubbing**, or copy the LAN OTA token.
@@ -49,8 +49,11 @@
 # Discover TV boxes on local Wi-Fi (UDP :8779 + /24 HTTP :8778 fallback):
 python3 scripts/push_to_tv.py --discover
 
-# Push signed APK and trigger OTA installer:
-python3 scripts/push_to_tv.py --apk app/build/outputs/apk/debug/tubepilot-tv-v0.17.9-debug.apk --token <TOKEN>
+# Check honest install/pending status from a device:
+python3 scripts/push_to_tv.py --host 192.168.0.100 --token <TOKEN> --status
+
+# Push signed APK and trigger OTA notification/installer:
+python3 scripts/push_to_tv.py --apk app/build/outputs/apk/debug/tubepilot-tv-v0.17.10-debug.apk --token <TOKEN>
 ```
 
 ## Build (ARM64 Android & Desktop)
@@ -70,7 +73,7 @@ bash gradlew --no-daemon testDebugUnitTest assembleDebug \
   -Pandroid.aapt2FromMavenOverride="$PREFIX/bin/aapt2"
 ```
 
-The built APK is written to `app/build/outputs/apk/debug/tubepilot-tv-v0.17.9-debug.apk`.
+The built APK is written to `app/build/outputs/apk/debug/tubepilot-tv-v0.17.10-debug.apk`.
 
 ## License & Contact
 
