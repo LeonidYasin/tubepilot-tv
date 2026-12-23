@@ -38,6 +38,8 @@ object TubePilotMcpProtocol {
         fun youtubeInfoTool(args: JSONObject): JSONObject
         fun bypassVpnTool(args: JSONObject): JSONObject
         fun googleSearchTool(args: JSONObject): JSONObject
+        fun avitoSearchTool(args: JSONObject): JSONObject
+        fun avitoItemTool(args: JSONObject): JSONObject
         fun updateJsTool(args: JSONObject): JSONObject
         fun splitViewTool(args: JSONObject): JSONObject
     }
@@ -115,6 +117,8 @@ object TubePilotMcpProtocol {
                 "tubepilot_youtube_info" -> backend.youtubeInfoTool(args)
                 "tubepilot_bypass_vpn" -> backend.bypassVpnTool(args)
                 "tubepilot_google_search" -> backend.googleSearchTool(args)
+                "tubepilot_avito_search" -> backend.avitoSearchTool(args)
+                "tubepilot_avito_item" -> backend.avitoItemTool(args)
                 "tubepilot_update_js" -> backend.updateJsTool(args)
                 "tubepilot_split_view" -> backend.splitViewTool(args)
                 else -> return mcpError(id, -32602, "Unknown tool: $name")
@@ -245,27 +249,34 @@ object TubePilotMcpProtocol {
         put(
             tool(
                 "tubepilot_click",
-                "Click an interactive element on active or specified tab_id by element index (el from tubepilot_extract_page), CSS selector, or visible text substring.",
+                "Click an interactive element on active or specified tab_id by element index (el), data-marker (marker), CSS selector, or visible text/label (with optional nth match index and wait_sec).",
                 schema(
                     JSONObject()
                         .put("tab_id", tabIdProp())
-                        .put("el", JSONObject().put("type", "integer").put("description", "1-based index [N] from tubepilot_extract_page"))
+                        .put("el", JSONObject().put("type", "integer").put("description", "1-based index [N] from tubepilot_extract_page or tubepilot_avito_search"))
+                        .put("marker", JSONObject().put("type", "string").put("description", "Exact or partial data-marker attribute (e.g. 'entry-button/button-geo', 'entry-button/button-filters')"))
                         .put("selector", JSONObject().put("type", "string").put("description", "CSS selector fallback"))
-                        .put("text", JSONObject().put("type", "string").put("description", "Visible text or aria-label substring fallback"))
+                        .put("text", JSONObject().put("type", "string").put("description", "Visible text, label, or aria-label substring"))
+                        .put("nth", JSONObject().put("type", "integer").put("description", "0-based match index when multiple elements match (default 0)"))
+                        .put("wait_sec", JSONObject().put("type", "number").put("description", "Seconds to wait after clicking so drawers/navigation settle (default 0.3)"))
                 )
             )
         )
         put(
             tool(
                 "tubepilot_type",
-                "Type text into an input/textarea on active or specified tab_id (triggers React/Vue input events) and optionally press Enter/submit.",
+                "Type text into an input/textarea on active or specified tab_id (triggers React/Vue input events) by el, data-marker, CSS selector, or placeholder/aria-label, and optionally press Enter/submit.",
                 schema(
                     JSONObject()
                         .put("text", JSONObject().put("type", "string"))
                         .put("tab_id", tabIdProp())
                         .put("el", JSONObject().put("type", "integer"))
+                        .put("marker", JSONObject().put("type", "string").put("description", "Target data-marker (e.g. 'search/input')"))
                         .put("selector", JSONObject().put("type", "string"))
-                        .put("submit", JSONObject().put("type", "boolean").put("description", "Press Enter / submit form after typing (default false)")),
+                        .put("placeholder", JSONObject().put("type", "string").put("description", "Match input by placeholder or aria-label substring"))
+                        .put("clear", JSONObject().put("type", "boolean").put("description", "Clear existing input value first (default true)"))
+                        .put("submit", JSONObject().put("type", "boolean").put("description", "Press Enter / submit form after typing (default false)"))
+                        .put("wait_sec", JSONObject().put("type", "number").put("description", "Seconds to wait after typing (default 0.2)")),
                     listOf("text")
                 )
             )
@@ -347,6 +358,43 @@ object TubePilotMcpProtocol {
                         .put("open_first", JSONObject().put("type", "boolean").put("description", "If true, navigate straight into result #1 after extracting SERP"))
                         .put("wait_sec", JSONObject().put("type", "number").put("description", "Seconds to wait for SERP load (default 6)")),
                     listOf("query")
+                )
+            )
+        )
+        put(
+            tool(
+                "tubepilot_avito_search",
+                "Search Avito with full structured parameters: query, region/city, category, price_min/max, sort, seller_type, delivery_only, district, metro, arbitrary filter labels, and page. Routes directly bypassing VPN via TunXBox and returns structured listings [{rank, el, itemId, title, priceRub, priceText, seller, location, dateText, deliveryText, url}] + available filter chips.",
+                schema(
+                    JSONObject()
+                        .put("query", JSONObject().put("type", "string").put("description", "Search query (e.g. 'посудомоечная машина')"))
+                        .put("region", JSONObject().put("type", "string").put("description", "City/region name or slug (e.g. 'Москва', 'moskva', 'Санкт-Петербург', 'СПб', 'Казань', 'Россия')"))
+                        .put("category", JSONObject().put("type", "string").put("description", "Category name or slug (e.g. 'Бытовая техника', 'bytovaya_tehnika', 'telefony', 'kvartiry', 'avtomobili')"))
+                        .put("price_min", JSONObject().put("type", "integer").put("description", "Minimum price in RUB (pmin)"))
+                        .put("price_max", JSONObject().put("type", "integer").put("description", "Maximum price in RUB (pmax)"))
+                        .put("sort", JSONObject().put("type", "string").put("enum", JSONArray(listOf("default", "cheapest", "expensive", "newest"))))
+                        .put("condition", JSONObject().put("type", "string").put("enum", JSONArray(listOf("all", "used", "new"))))
+                        .put("seller_type", JSONObject().put("type", "string").put("enum", JSONArray(listOf("all", "private", "company"))))
+                        .put("delivery_only", JSONObject().put("type", "boolean").put("description", "Only listings with Avito Delivery"))
+                        .put("district", JSONObject().put("type", "string").put("description", "Optional district/area inside the city (applied via Avito geo drawer, e.g. 'Тверской', 'ЦАО')"))
+                        .put("metro", JSONObject().put("type", "string").put("description", "Optional metro station name (applied via Avito geo drawer, e.g. 'Белорусская')"))
+                        .put("filters", JSONObject().put("type", "object").put("description", "Optional map of Avito filter chip/option labels to click (e.g. {\"Состояние\": \"Б/у\", \"Тип установки\": \"Настольная\"})"))
+                        .put("page", JSONObject().put("type", "integer").put("description", "Results page number (default 1)"))
+                        .put("max_results", JSONObject().put("type", "integer").put("description", "Max listings to return (default 20, max 50)"))
+                        .put("tab_id", tabIdProp())
+                        .put("wait_sec", JSONObject().put("type", "number").put("description", "Seconds to wait for page load (default 6)"))
+                )
+            )
+        )
+        put(
+            tool(
+                "tubepilot_avito_item",
+                "Open an Avito listing URL (or read the currently open Avito listing tab) and return structured details: title, priceRub, reserved, deliveryAvailable, location, characteristics map, description, and action buttons.",
+                schema(
+                    JSONObject()
+                        .put("url", JSONObject().put("type", "string").put("description", "Optional Avito listing URL to open in tab_id"))
+                        .put("tab_id", tabIdProp())
+                        .put("wait_sec", JSONObject().put("type", "number").put("description", "Seconds to wait if url is provided (default 5)"))
                 )
             )
         )

@@ -423,6 +423,8 @@ class CoreLogicTest {
             override fun youtubeInfoTool(args: org.json.JSONObject) = org.json.JSONObject().put("ok", true)
             override fun bypassVpnTool(args: org.json.JSONObject) = org.json.JSONObject().put("ok", true)
             override fun googleSearchTool(args: org.json.JSONObject) = org.json.JSONObject().put("ok", true).put("count", 2)
+            override fun avitoSearchTool(args: org.json.JSONObject) = org.json.JSONObject().put("ok", true).put("count", 3)
+            override fun avitoItemTool(args: org.json.JSONObject) = org.json.JSONObject().put("ok", true).put("priceRub", 1800)
             override fun updateJsTool(args: org.json.JSONObject) = org.json.JSONObject().put("ok", true)
             override fun splitViewTool(args: org.json.JSONObject) = org.json.JSONObject().put("ok", true).put("splitCount", 2)
         }
@@ -437,8 +439,15 @@ class CoreLogicTest {
         assertTrue(toolNames.contains("tubepilot_open_tab"))
         assertTrue(toolNames.contains("tubepilot_bypass_vpn"))
         assertTrue(toolNames.contains("tubepilot_google_search"))
+        assertTrue(toolNames.contains("tubepilot_avito_search"))
+        assertTrue(toolNames.contains("tubepilot_avito_item"))
         assertTrue(toolNames.contains("tubepilot_update_js"))
         assertTrue(toolNames.contains("tubepilot_split_view"))
+
+        val avitoResp = org.json.JSONObject(
+            TubePilotMcpProtocol.handleMcp("""{"jsonrpc":"2.0","id":40,"method":"tools/call","params":{"name":"tubepilot_avito_search","arguments":{"query":"посудомойка","region":"Москва","price_max":2000}}}""", stubBackend).body
+        )
+        assertEquals(false, avitoResp.getJSONObject("result").getBoolean("isError"))
 
         val shotResp = org.json.JSONObject(
             TubePilotMcpProtocol.handleMcp("""{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"tubepilot_screenshot","arguments":{}}}""", stubBackend).body
@@ -451,6 +460,36 @@ class CoreLogicTest {
             TubePilotMcpProtocol.handleMcp("""{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"tubepilot_google_search","arguments":{"query":"tubepilot"}}}""", stubBackend).body
         )
         assertEquals(false, googleResp.getJSONObject("result").getBoolean("isError"))
+    }
+
+    @Test
+    fun avitoUrlBuilderResolvesRegionsCategoriesAndFilters() {
+        assertEquals("moskva", AvitoUrlBuilder.resolveRegionSlug("Москва"))
+        assertEquals("sankt-peterburg", AvitoUrlBuilder.resolveRegionSlug("СПб"))
+        assertEquals("rossiya", AvitoUrlBuilder.resolveRegionSlug("Россия"))
+        assertEquals("tyumen", AvitoUrlBuilder.resolveRegionSlug("Тюмень"))
+        assertEquals("bytovaya_tehnika", AvitoUrlBuilder.resolveCategorySlug("Бытовая техника"))
+
+        val url = AvitoUrlBuilder.buildSearchUrl(
+            AvitoUrlBuilder.AvitoSearchSpec(
+                query = "посудомоечная машина",
+                region = "Москва",
+                category = "Бытовая техника",
+                priceMin = 500,
+                priceMax = 2000,
+                sort = "cheapest",
+                sellerType = "private",
+                deliveryOnly = true,
+                page = 2
+            )
+        )
+        assertTrue(url.startsWith("https://www.avito.ru/moskva/bytovaya_tehnika?"))
+        assertTrue(url.contains("pmin=500"))
+        assertTrue(url.contains("pmax=2000"))
+        assertTrue(url.contains("s=1"))
+        assertTrue(url.contains("user=1"))
+        assertTrue(url.contains("d=1"))
+        assertTrue(url.contains("p=2"))
     }
 
     @Test

@@ -7621,9 +7621,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 val tabId = args.optString("tab_id", "").takeIf { it.isNotBlank() }
                 val payload = JSONObject().put("op", "click")
                 if (args.has("el")) payload.put("el", args.optInt("el"))
+                if (args.has("marker")) payload.put("marker", args.optString("marker"))
                 if (args.has("selector")) payload.put("selector", args.optString("selector"))
                 if (args.has("text")) payload.put("text", args.optString("text"))
-                return runPageAction(tabId, payload)
+                if (args.has("nth")) payload.put("nth", args.optInt("nth", 0))
+                val res = runPageAction(tabId, payload)
+                val waitMs = (args.optDouble("wait_sec", 0.3) * 1000.0).toLong().coerceIn(0L, 10_000L)
+                if (waitMs > 0) Thread.sleep(waitMs)
+                return res
             }
 
             override fun typeTool(args: JSONObject): JSONObject {
@@ -7631,10 +7636,16 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 val payload = JSONObject()
                     .put("op", "type")
                     .put("text", args.optString("text", ""))
+                    .put("clear", args.optBoolean("clear", true))
                     .put("submit", args.optBoolean("submit", false))
                 if (args.has("el")) payload.put("el", args.optInt("el"))
+                if (args.has("marker")) payload.put("marker", args.optString("marker"))
                 if (args.has("selector")) payload.put("selector", args.optString("selector"))
-                return runPageAction(tabId, payload)
+                if (args.has("placeholder")) payload.put("placeholder", args.optString("placeholder"))
+                val res = runPageAction(tabId, payload)
+                val waitMs = (args.optDouble("wait_sec", 0.2) * 1000.0).toLong().coerceIn(0L, 10_000L)
+                if (waitMs > 0) Thread.sleep(waitMs)
+                return res
             }
 
             override fun scrollTool(args: JSONObject): JSONObject {
@@ -7832,6 +7843,242 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     }
                 }
                 return serp
+            }
+
+            private fun applyAvitoGeoOrFilters(
+                tabId: String,
+                district: String,
+                metro: String,
+                condition: String,
+                filtersObj: JSONObject?
+            ): JSONObject {
+                val notes = org.json.JSONArray()
+                fun runAct(opPayload: JSONObject): JSONObject = runPageAction(tabId, opPayload)
+
+                // 1) District / Metro via Avito geo drawer
+                val geoTargets = listOfNotNull(
+                    district.takeIf { it.isNotBlank() },
+                    metro.takeIf { it.isNotBlank() }
+                )
+                if (geoTargets.isNotEmpty()) {
+                    val geoClick = runAct(JSONObject().put("op", "click").put("marker", "entry-button/button-geo"))
+                    if (!geoClick.optBoolean("ok", false)) {
+                        runAct(JSONObject().put("op", "click").put("text", "район, метро"))
+                    }
+                    Thread.sleep(950L)
+                    for (geoTerm in geoTargets) {
+                        // Try clicking tab "Метро" / "Район" if present, then type into search input inside geo modal
+                        if (geoTerm == metro) {
+                            runAct(JSONObject().put("op", "click").put("text", "Метро"))
+                            Thread.sleep(350L)
+                        } else if (geoTerm == district) {
+                            runAct(JSONObject().put("op", "click").put("text", "Район"))
+                            Thread.sleep(350L)
+                        }
+                        val typed = runAct(
+                            JSONObject()
+                                .put("op", "type")
+                                .put("placeholder", "район")
+                                .put("text", geoTerm)
+                                .put("clear", true)
+                        ).let { first ->
+                            if (first.optBoolean("ok", false)) first
+                            else runAct(JSONObject().put("op", "type").put("placeholder", "метро").put("text", geoTerm).put("clear", true))
+                        }.let { second ->
+                            if (second.optBoolean("ok", false)) second
+                            else runAct(JSONObject().put("op", "type").put("placeholder", "город").put("text", geoTerm).put("clear", true))
+                        }
+                        if (typed.optBoolean("ok", false)) {
+                            Thread.sleep(750L)
+                            val picked = runAct(JSONObject().put("op", "click").put("text", geoTerm))
+                            notes.put("geo:$geoTerm=${picked.optBoolean("ok", false)}")
+                            Thread.sleep(400L)
+                        } else {
+                            val directPick = runAct(JSONObject().put("op", "click").put("text", geoTerm))
+                            notes.put("geoDirect:$geoTerm=${directPick.optBoolean("ok", false)}")
+                        }
+                    }
+                    val applyGeo = runAct(JSONObject().put("op", "click").put("text", "Показать"))
+                    if (!applyGeo.optBoolean("ok", false)) {
+                        runAct(JSONObject().put("op", "click").put("text", "Выбрать"))
+                    }
+                    Thread.sleep(1600L)
+                }
+
+                // 2) Condition + custom filters via chips / filters drawer
+                val allFilters = linkedMapOf<String, String>()
+                when (condition.lowercase()) {
+                    "used" -> allFilters["Состояние"] = "Б/у"
+                    "new" -> allFilters["Состояние"] = "Новое"
+                }
+                filtersObj?.keys()?.forEach { k ->
+                    val v = filtersObj.optString(k, "").trim()
+                    if (k.isNotBlank() && v.isNotBlank()) allFilters[k] = v
+                }
+                if (allFilters.isNotEmpty()) {
+                    var openedDrawer = false
+                    for ((filterName, filterValue) in allFilters) {
+                        // First try direct chip matching value or filterName
+                        val chip = runAct(JSONObject().put("op", "click").put("marker", "catalog-sections($filterName)"))
+                        if (chip.optBoolean("ok", false)) {
+                            Thread.sleep(700L)
+                            val opt = runAct(JSONObject().put("op", "click").put("text", filterValue))
+                            notes.put("chip:$filterName=$filterValue:${opt.optBoolean("ok", false)}")
+                            Thread.sleep(400L)
+                            val applyChip = runAct(JSONObject().put("op", "click").put("text", "Показать"))
+                            if (applyChip.optBoolean("ok", false)) Thread.sleep(1200L)
+                        } else {
+                            if (!openedDrawer) {
+                                runAct(JSONObject().put("op", "click").put("marker", "entry-button/button-filters"))
+                                Thread.sleep(900L)
+                                openedDrawer = true
+                            }
+                            runAct(JSONObject().put("op", "click").put("text", filterName))
+                            Thread.sleep(400L)
+                            val opt = runAct(JSONObject().put("op", "click").put("text", filterValue))
+                            notes.put("filter:$filterName=$filterValue:${opt.optBoolean("ok", false)}")
+                            Thread.sleep(350L)
+                        }
+                    }
+                    if (openedDrawer) {
+                        runAct(JSONObject().put("op", "click").put("text", "Показать"))
+                        Thread.sleep(1500L)
+                    }
+                }
+                return JSONObject().put("appliedNotes", notes)
+            }
+
+            override fun avitoSearchTool(args: JSONObject): JSONObject {
+                val spec = AvitoUrlBuilder.AvitoSearchSpec(
+                    query = args.optString("query", ""),
+                    region = args.optString("region", ""),
+                    category = args.optString("category", ""),
+                    priceMin = if (args.has("price_min")) args.optInt("price_min") else null,
+                    priceMax = if (args.has("price_max")) args.optInt("price_max") else null,
+                    sort = args.optString("sort", "default"),
+                    sellerType = args.optString("seller_type", "all"),
+                    deliveryOnly = args.optBoolean("delivery_only", false),
+                    page = args.optInt("page", 1).coerceAtLeast(1)
+                )
+                val targetUrl = AvitoUrlBuilder.buildSearchUrl(spec)
+                val requestedTabId = args.optString("tab_id", "").trim()
+                val maxResults = args.optInt("max_results", 20).coerceIn(1, 50)
+                val waitMs = (args.optDouble("wait_sec", 6.0) * 1000.0).toLong().coerceIn(500L, 20_000L)
+
+                runBlocking {
+                    applyTunXboxBypassSync(
+                        action = "add",
+                        domains = listOf("avito.ru"),
+                        enableRu = true
+                    )
+                }
+
+                val tabPair = runOnMainBlocking {
+                    val existingAvitoTab = if (requestedTabId.isNotBlank()) {
+                        browserTabs.getTab(requestedTabId)
+                    } else {
+                        browserTabs.listTabs().firstOrNull { it.url.contains("avito.ru", ignoreCase = true) }
+                            ?: browserTabs.listTabs().firstOrNull()
+                    }
+                    val tab = existingAvitoTab ?: openNewBrowserTab(targetUrl, directBypass = true, skipAsyncBypass = true)
+                    if (existingAvitoTab != null) {
+                        if (isNativePlayerVisible()) closeNativePlayer(suppressCurrent = false)
+                        activePaneId = tab.id
+                        ensurePaneInSplitOrder(tab.id)
+                        browserTabs.setTabDirectBypass(tab.id, true)
+                        val waiter = browserTabs.prepareLoadWaiter(tab.id)
+                        tab.webView.loadUrl(targetUrl)
+                        applyWorkspaceLayout()
+                        tab to waiter
+                    } else {
+                        val waiter = browserTabs.prepareLoadWaiter(tab.id)
+                        tab to waiter
+                    }
+                }
+                val tab = tabPair.first
+                val waiter = tabPair.second
+                runBlocking { withTimeoutOrNull(minOf(waitMs, 5_000L)) { waiter.await() } }
+                Thread.sleep(900L)
+
+                val curTitle = runOnMainBlocking { tab.webView.title.orEmpty() }
+                if (SearchUrlResolver.isAntiBotTitle(curTitle)) {
+                    return JSONObject()
+                        .put("ok", true)
+                        .put("tabId", tab.id)
+                        .put("url", runOnMainBlocking { tab.webView.url ?: targetUrl })
+                        .put("title", curTitle)
+                        .put("blockedByAntiBot", true)
+                        .put("note", "Avito returned anti-bot / IP check. Do NOT loop retries; ask user to align IP in TunXBox or complete check manually.")
+                }
+
+                val district = args.optString("district", "").trim()
+                val metro = args.optString("metro", "").trim()
+                val condition = args.optString("condition", "all").trim()
+                val filtersObj = args.optJSONObject("filters")
+                val filterStatus = if (district.isNotEmpty() || metro.isNotEmpty() || condition != "all" || (filtersObj != null && filtersObj.length() > 0)) {
+                    applyAvitoGeoOrFilters(tab.id, district, metro, condition, filtersObj)
+                } else {
+                    null
+                }
+
+                evalJs(pageReaderJs(), tab.id)
+                val rawSerp = evalJs(
+                    "window.__tubePilotPageReader ? window.__tubePilotPageReader.readAvitoSerp($maxResults) : JSON.stringify({ok:false,error:'pageReader unavailable'})",
+                    tab.id
+                )
+                val serp = runCatching { JSONObject(rawSerp.optString("result", "")) }.getOrNull()
+                    ?: JSONObject().put("ok", false).put("error", "Avito SERP parse failed")
+                serp.put("tabId", tab.id)
+                serp.put("requestedUrl", targetUrl)
+                if (filterStatus != null) {
+                    serp.put("appliedFiltersMeta", filterStatus)
+                }
+                return serp
+            }
+
+            override fun avitoItemTool(args: JSONObject): JSONObject {
+                val url = args.optString("url", "").trim()
+                val requestedTabId = args.optString("tab_id", "").trim()
+                val waitMs = (args.optDouble("wait_sec", 5.0) * 1000.0).toLong().coerceIn(500L, 20_000L)
+                val tabId = if (url.isNotBlank()) {
+                    val tabPair = runOnMainBlocking {
+                        val existing = if (requestedTabId.isNotBlank()) {
+                            browserTabs.getTab(requestedTabId)
+                        } else {
+                            browserTabs.listTabs().firstOrNull { it.url.contains("avito.ru", ignoreCase = true) }
+                                ?: browserTabs.listTabs().firstOrNull()
+                        }
+                        val tab = existing ?: openNewBrowserTab(url, directBypass = true, skipAsyncBypass = true)
+                        if (existing != null) {
+                            activePaneId = tab.id
+                            ensurePaneInSplitOrder(tab.id)
+                            browserTabs.setTabDirectBypass(tab.id, true)
+                            val w = browserTabs.prepareLoadWaiter(tab.id)
+                            tab.webView.loadUrl(url)
+                            applyWorkspaceLayout()
+                            tab to w
+                        } else {
+                            val w = browserTabs.prepareLoadWaiter(tab.id)
+                            tab to w
+                        }
+                    }
+                    runBlocking { withTimeoutOrNull(minOf(waitMs, 5_000L)) { tabPair.second.await() } }
+                    Thread.sleep(700L)
+                    tabPair.first.id
+                } else {
+                    requestedTabId.ifBlank {
+                        runOnMainBlocking { browserTabs.visibleTabId ?: browserTabs.listTabs().firstOrNull()?.id.orEmpty() }
+                    }
+                }
+                if (tabId.isBlank()) return JSONObject().put("ok", false).put("error", "No Avito tab open")
+                evalJs(pageReaderJs(), tabId)
+                val raw = evalJs(
+                    "window.__tubePilotPageReader ? window.__tubePilotPageReader.readAvitoItem() : JSON.stringify({ok:false,error:'pageReader unavailable'})",
+                    tabId
+                )
+                val parsed = runCatching { JSONObject(raw.optString("result", "")) }.getOrNull()
+                    ?: JSONObject().put("ok", false).put("error", "Avito item parse failed")
+                return parsed.put("tabId", tabId)
             }
 
             override fun updateJsTool(args: JSONObject): JSONObject = jsOverrideAction(args)
