@@ -64,6 +64,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.TooltipCompat
 import androidx.appcompat.app.AppCompatDelegate
 import java.io.File
 import androidx.core.app.ActivityCompat
@@ -112,6 +113,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var rootContainer: FrameLayout
     private lateinit var mainWorkspace: LinearLayout
     private lateinit var topToolbar: HorizontalScrollView
+    private lateinit var addressBar: LinearLayout
+    private lateinit var tvAddressUrl: TextView
+    private lateinit var btnIpBadge: TextView
     private lateinit var tbTabsStrip: LinearLayout
     private lateinit var tbSplitMode: Button
     private lateinit var tbTvCode: Button
@@ -247,6 +251,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private val splitPaneOrder = mutableListOf<String>()
     private var confirmedRuProtectionAtMs: Long = 0L
     private val confirmedDirectHosts = mutableSetOf<String>()
+    private var lastIpFetchError: String? = null
+    private var ipRefreshRunning: Boolean = false
 
     private var liveSubTtsJob: kotlinx.coroutines.Job? = null
     private var liveSubCuesVideoId: String = ""
@@ -539,6 +545,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         rootContainer = findViewById(R.id.rootContainer)
         mainWorkspace = findViewById(R.id.mainWorkspace)
         topToolbar = findViewById(R.id.topToolbar)
+        addressBar = findViewById(R.id.addressBar)
+        tvAddressUrl = findViewById(R.id.tvAddressUrl)
+        btnIpBadge = findViewById(R.id.btnIpBadge)
         tbTabsStrip = findViewById(R.id.tbTabsStrip)
         tbSplitMode = findViewById(R.id.tbSplitMode)
         webWorkspace = findViewById(R.id.webWorkspace)
@@ -686,6 +695,24 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             toast("Панель свёрнута (вернуть: MENU или ☰ внизу)")
         }
         findViewById<Button>(R.id.tbMenu).setOnClickListener { openTvMenu() }
+
+        tvAddressUrl.setOnClickListener {
+            val cur = activeWebView().url.orEmpty()
+            showOpenUrlDialog(defaultNewTab = false, prefillUrl = cur)
+        }
+        tvAddressUrl.setOnLongClickListener {
+            val cur = activeWebView().url.orEmpty()
+            if (cur.isNotBlank()) {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                cm?.setPrimaryClip(ClipData.newPlainText("TubePilot URL", cur))
+                toast("📋 URL скопирован")
+                true
+            } else false
+        }
+        btnIpBadge.setOnClickListener {
+            showIpRouteInfoDialog()
+        }
+        applyToolbarTooltips()
 
         btnReaderExecuteActions.setOnClickListener { showExecuteActionsConfirmDialog() }
         btnTabsSendSelectedToAi.setOnClickListener {
@@ -1295,7 +1322,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         ViewGroup.LayoutParams.MATCH_PARENT
                     )
                     setOnClickListener { closeTabById(id) }
+                    TooltipCompat.setTooltipText(this, "Закрыть вкладку ${shortLabelForTabId(id)}")
                 }
+                TooltipCompat.setTooltipText(btnSelect, "Переключиться на ${shortLabelForTabId(id)} (удержание — список вкладок)")
                 capsule.addView(btnSelect)
                 capsule.addView(btnClosePill)
                 tbTabsStrip.addView(capsule)
@@ -1321,6 +1350,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             ).apply { marginEnd = (3 * dp).toInt() }
             setOnClickListener { showOpenUrlDialog(defaultNewTab = true) }
         }
+        TooltipCompat.setTooltipText(btnQuickNew, "Открыть новую вкладку или ввести URL")
         tbTabsStrip.addView(btnQuickNew)
         if (allIds.size >= 3) {
             val btnCloseAll = Button(this).apply {
@@ -1344,6 +1374,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 ).apply { marginEnd = (3 * dp).toInt() }
                 setOnClickListener { closeAllExtraTabs() }
             }
+            TooltipCompat.setTooltipText(btnCloseAll, "Закрыть все дополнительные вкладки")
             tbTabsStrip.addView(btnCloseAll)
         }
         tbTabsStrip.post {
@@ -1864,7 +1895,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val inFull = customView != null || isNativePlayerVisible()
         val visible = prefs.showTopToolbar && !inFull
         topToolbar.visibility = if (visible) View.VISIBLE else View.GONE
+        addressBar.visibility = if (visible) View.VISIBLE else View.GONE
         hudPill.visibility = if (!visible && !inFull) View.VISIBLE else View.GONE
+        refreshAddressBarUi()
         val totalExtraTabs = browserTabs.count() + webAiPool.loadedProviderIds().size
         tbAiTab.text = when {
             activePaneId == "youtube" && totalExtraTabs > 0 -> "🗂 $totalExtraTabs"
@@ -1876,6 +1909,171 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         refreshTopBarTabStrip()
         applyBadgeUi()
         updateTvModeBarForUrl(youtubeWebView.url.orEmpty())
+    }
+
+    private fun applyToolbarTooltips() {
+        TooltipCompat.setTooltipText(findViewById(R.id.tbBack), "Назад по истории страницы")
+        TooltipCompat.setTooltipText(findViewById(R.id.tbHome), "Главная YouTube / вернуться на YouTube")
+        TooltipCompat.setTooltipText(findViewById(R.id.tbReload), "Обновить текущую страницу")
+        TooltipCompat.setTooltipText(findViewById(R.id.tbSearch), "Поиск или ввод URL / адреса сайта")
+        TooltipCompat.setTooltipText(findViewById(R.id.tbBookmark), "Сохранить страницу в избранное")
+        TooltipCompat.setTooltipText(findViewById(R.id.tbTranscript), "Транскрипт видео / текст страницы")
+        TooltipCompat.setTooltipText(tbComments, "Описание и комментарии под видео")
+        TooltipCompat.setTooltipText(tbTtsDub, "Живая озвучка субтитров и текста (TTS)")
+        TooltipCompat.setTooltipText(tbSummarize, "Резюме видео или страницы через ИИ")
+        TooltipCompat.setTooltipText(tbAiTab, "Менеджер вкладок и веб-ИИ")
+        TooltipCompat.setTooltipText(tbSplitMode, "Открыть 2 / 3 / 4 вкладки рядом (Split)")
+        TooltipCompat.setTooltipText(tbTvCode, "Код входа в YouTube TV (yt.be/activate)")
+        TooltipCompat.setTooltipText(tbNativePlayer, "Аппаратный Media3 плеер (0 потерь кадров)")
+        TooltipCompat.setTooltipText(tbToggleUa, "Переключить вид: ПК / Мобильный / Авто")
+        TooltipCompat.setTooltipText(tbExitTvMode, "Переключить обычный YouTube / ТВ-режим")
+        TooltipCompat.setTooltipText(findViewById(R.id.tbHideBar), "Свернуть верхнюю панель")
+        TooltipCompat.setTooltipText(findViewById(R.id.tbMenu), "Меню, настройки и справка")
+        TooltipCompat.setTooltipText(tvAddressUrl, "Тап — изменить/ввести URL • Удержание — скопировать")
+        TooltipCompat.setTooltipText(btnIpBadge, "Страна IP и маршрут (VPN / напрямую) — тап для деталей")
+    }
+
+    private fun isCurrentTabDirectBypass(url: String): Boolean {
+        val tab = browserTabs.getTab(activePaneId)
+        if (tab != null) return tab.directBypass
+        return SearchUrlResolver.isRussianDomain(url)
+    }
+
+    private fun refreshAddressBarUi() {
+        if (!::addressBar.isInitialized || !::tvAddressUrl.isInitialized || !::btnIpBadge.isInitialized) return
+        val curUrl = activeWebView().url.orEmpty().ifBlank {
+            browserTabs.getTab(activePaneId)?.url.orEmpty()
+        }
+        val direct = isCurrentTabDirectBypass(curUrl)
+        val prefix = if (direct) "🏠 " else "🔒 "
+        tvAddressUrl.text = if (curUrl.isNotBlank()) prefix + curUrl else "${prefix}about:blank"
+        val ruKnownOn = confirmedRuProtectionAtMs > 0L || lastTunXboxSummary.contains("РФ=прямо")
+        btnIpBadge.text = IpInfoHelper.formatCompactBadge(
+            snapshot = IpInfoHelper.cached,
+            isDirectBypass = direct,
+            ruProtectionKnownOn = ruKnownOn,
+            fetchError = lastIpFetchError
+        )
+        btnIpBadge.setTextColor(
+            if (direct) 0xFF86EFAC.toInt() else ContextCompat.getColor(this, R.color.tv_focus)
+        )
+    }
+
+    private fun refreshIpInfoAsync(force: Boolean = false) {
+        if (ipRefreshRunning) return
+        ipRefreshRunning = true
+        lifecycleScope.launch(Dispatchers.IO) {
+            val res = IpInfoHelper.fetchFresh(force = force)
+            withContext(Dispatchers.Main) {
+                ipRefreshRunning = false
+                res.fold(
+                    onSuccess = { lastIpFetchError = null },
+                    onFailure = { err -> lastIpFetchError = err.message ?: "unavailable" }
+                )
+                refreshAddressBarUi()
+            }
+        }
+    }
+
+    private fun showIpRouteInfoDialog() {
+        val curUrl = activeWebView().url.orEmpty()
+        val tab = browserTabs.getTab(activePaneId)
+        val direct = isCurrentTabDirectBypass(curUrl)
+        val snap = IpInfoHelper.cached
+        val subtitle = buildString {
+            appendLine("Текущий адрес:")
+            appendLine(curUrl.ifBlank { "(пусто)" })
+            appendLine()
+            appendLine("Маршрут вкладки: ${if (direct) "🏠 Напрямую мимо VPN (bypass)" else "🔒 Через VPN / прокси"}")
+            if (snap != null) {
+                appendLine("Внешний IP (VPN/по умолч.): ${snap.flagEmoji} ${snap.countryName} (${snap.countryCode}) • ${snap.ip}")
+                if (snap.city.isNotBlank() || snap.isp.isNotBlank()) {
+                    appendLine("Город / провайдер: ${listOf(snap.city, snap.isp).filter { it.isNotBlank() }.joinToString(" • ")}")
+                }
+                appendLine("Источник: ${snap.source}")
+            } else {
+                appendLine("Внешний IP: недоступен (${lastIpFetchError ?: "ещё загружается"})")
+            }
+            appendLine(lastTunXboxSummary)
+            if (direct && curUrl.contains("avito.ru", ignoreCase = true)) {
+                appendLine()
+                append("Примечание: сам avito.ru идёт мимо VPN, но виджеты проверки (geetest.com, hcaptcha.com) могут идти через VPN-прокси и вызывать ошибку IP при проверке.")
+            }
+        }
+        val options = mutableListOf<Pair<String, () -> Unit>>()
+        options += "🔄 Обновить IP и страну" to {
+            refreshIpInfoAsync(force = true)
+            toast("Обновляю внешний IP…")
+            closeTvModal()
+        }
+        if (curUrl.isNotBlank()) {
+            options += "📋 Скопировать полный URL" to {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                cm?.setPrimaryClip(ClipData.newPlainText("TubePilot URL", curUrl))
+                toast("📋 URL скопирован")
+                closeTvModal()
+            }
+        }
+        if (tab != null) {
+            val next = !tab.directBypass
+            options += (if (next) "🌐 Направить ${SearchUrlResolver.registrableDirectHost(curUrl)} мимо VPN" else "🔒 Убрать обход VPN для вкладки") to {
+                closeTvModal()
+                browserTabs.setTabDirectBypass(tab.id, next)
+                val host = SearchUrlResolver.registrableDirectHost(curUrl)
+                lifecycleScope.launch {
+                    val res = applyTunXboxBypassSync(
+                        action = if (next) "add" else "remove",
+                        domains = if (host.isNotBlank()) listOf(host) else emptyList(),
+                        enableRu = if (next) true else null
+                    )
+                    toast(
+                        if (res.optBoolean("ok", false)) {
+                            if (next) "🌐 $host → мимо VPN (обновляю)" else "🔒 $host → по правилам VPN"
+                        } else {
+                            "⚠️ TunXBox: ${res.optString("error")}"
+                        }
+                    )
+                    refreshAddressBarUi()
+                    tab.webView.reload()
+                }
+            }
+        }
+        options += "❓ Подсказки по всем кнопкам" to { showToolbarLegendDialog() }
+        options += "Закрыть" to { closeTvModal() }
+        showTvChoiceModal(
+            title = "🌍 IP, страна и маршрут",
+            subtitle = subtitle,
+            options = options
+        )
+    }
+
+    private fun showToolbarLegendDialog() {
+        val text = """
+            ◀ — Назад по истории текущей вкладки
+            🏠 — Главная YouTube / вернуться на вкладку YouTube
+            ↻ — Обновить страницу
+            🔍 — Поиск или ручной ввод URL / адреса сайта
+            ⭐ — Добавить страницу или видео в локальное избранное
+            📄 — Транскрипт видео / чтение текста страницы
+            💬 — Описание и комментарии под видео
+            🗣 — Живая озвучка субтитров и текста (TTS)
+            ✨ ИИ — Резюме видео или страницы через ИИ
+            🗂 — Менеджер всех вкладок и веб-ИИ
+            ⊞ — Разделить экран на 2 / 3 / 4 вкладки рядом
+            🖥 / 📱 — Вид YouTube (ПК / Мобильный / Авто)
+            📺 ТВ — Режим Smart TV (youtube.com/tv)
+            ▲ — Свернуть верхнюю панель и строку адреса
+            ☰ — Меню, настройки, О программе, README и Справка
+            + — Открыть новую вкладку (поиск или URL)
+            × / ×Все — Закрыть вкладку / все доп. вкладки
+
+            Совет: долгое нажатие на любую кнопку показывает всплывающую подсказку.
+        """.trimIndent()
+        showTvChoiceModal(
+            title = "❓ Подсказки по кнопкам",
+            subtitle = text,
+            options = listOf("Понятно" to { closeTvModal() })
+        )
     }
 
     private fun markTtsUtteranceFinished(utteranceId: String?) {
@@ -2199,6 +2397,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         if (::btnNativeTtsDub.isInitialized) {
             syncTtsDubButtonAppearance(btnNativeTtsDub)
         }
+        refreshAddressBarUi()
         val onMainYouTube = isMainYouTubeVisible() && customView == null && !isNativePlayerVisible()
         val isTvPage = onMainYouTube && url.contains("youtube.com/tv")
         if (!onMainYouTube) {
@@ -5243,7 +5442,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         )
     }
 
-    private fun showOpenUrlDialog(defaultNewTab: Boolean = false) {
+    private fun showOpenUrlDialog(defaultNewTab: Boolean = false, prefillUrl: String = "") {
         val dp = resources.displayMetrics.density
         val bodyViews = mutableListOf<View>()
         val focusables = mutableListOf<View>()
@@ -5254,6 +5453,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             setSingleLine(true)
             imeOptions = EditorInfo.IME_ACTION_SEARCH
             textSize = 14f
+            if (prefillUrl.isNotBlank()) {
+                setText(prefillUrl)
+                setSelection(prefillUrl.length)
+            }
             setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tv_text_primary))
             setHintTextColor(0xFF64748B.toInt())
             setBackgroundResource(R.drawable.tv_input_bg)
@@ -5273,7 +5476,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val cbDirectBypass = CheckBox(this).apply {
             id = View.generateViewId()
             text = "🌐 Мимо VPN напрямую (TunXBox Защита РФ / прямое правило)"
-            isChecked = false
+            isChecked = prefillUrl.isNotBlank() && SearchUrlResolver.isRussianDomain(prefillUrl)
             textSize = 12.5f
             setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tv_text_primary))
             setBackgroundResource(R.drawable.tv_button_bg)
@@ -7627,6 +7830,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         ApkPushInstaller.isAppForeground = true
         youtubeWebView.onResume()
         syncLiveSubtitleTtsState()
+        refreshIpInfoAsync(force = false)
         ApkPushInstaller.checkPendingUpdateOnResume(this, intent)
     }
 

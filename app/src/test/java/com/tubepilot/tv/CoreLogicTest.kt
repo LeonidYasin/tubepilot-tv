@@ -617,4 +617,27 @@ class CoreLogicTest {
         assertEquals("expired_or_missing", missing.status)
         assertFalse(missing.verifiedInstalled)
     }
+
+    @Test
+    fun ipInfoHelperParsesLiveResponsesAndFormatsBadges() {
+        assertEquals("🇵🇹", IpInfoHelper.countryCodeToFlag("PT"))
+        assertEquals("🇷🇺", IpInfoHelper.countryCodeToFlag("ru"))
+        assertEquals("🌐", IpInfoHelper.countryCodeToFlag("invalid"))
+
+        val whoJson = """{"ip":"50.7.43.34","success":true,"country":"Portugal","country_code":"PT","city":"Loures","connection":{"isp":"FDCservers.net"}}"""
+        val s1 = IpInfoHelper.parseIpWhoIs(whoJson, nowMs = 1000L)
+        assertTrue(s1 != null)
+        assertEquals("PT", s1!!.countryCode)
+        assertEquals("50.7.43.34", s1.ip)
+        assertEquals("FDCservers.net", s1.isp)
+        assertEquals("🇵🇹 PT 50.7.43.34", IpInfoHelper.formatCompactBadge(s1, isDirectBypass = false, ruProtectionKnownOn = true, fetchError = null))
+        assertEquals("🇷🇺 RU · прямо", IpInfoHelper.formatCompactBadge(s1, isDirectBypass = true, ruProtectionKnownOn = true, fetchError = null))
+        assertEquals("🌐 IP: ?", IpInfoHelper.formatCompactBadge(null, isDirectBypass = false, ruProtectionKnownOn = false, fetchError = "timeout"))
+
+        val apiJson = """{"status":"success","country":"Germany","countryCode":"DE","city":"Frankfurt","isp":"Hetzner","query":"1.2.3.4"}"""
+        val s2 = IpInfoHelper.parseIpApi(apiJson, nowMs = 2000L)
+        assertTrue(s2 != null)
+        assertEquals("DE", s2!!.countryCode)
+        assertEquals("1.2.3.4", s2.ip)
+    }
 }
