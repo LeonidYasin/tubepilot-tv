@@ -251,6 +251,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private val splitPaneOrder = mutableListOf<String>()
     private var confirmedRuProtectionAtMs: Long = 0L
     private val confirmedDirectHosts = mutableSetOf<String>()
+    private var verificationDirectAligned: Boolean = false
+    private val antiBotToastShownHosts = mutableSetOf<String>()
     private var lastIpFetchError: String? = null
     private var ipRefreshRunning: Boolean = false
 
@@ -347,6 +349,21 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     if (tabsOverlay.visibility == View.VISIBLE) {
                         refreshTabsHubUi()
                     }
+                }
+            },
+            onAntiBotDetected = { tab, title ->
+                mainHandler.post {
+                    val host = SearchUrlResolver.registrableDirectHost(tab.url).ifBlank { "сайт" }
+                    TelemetryLogBuffer.record("VPN", "Anti-bot on direct tab $host (aligned=$verificationDirectAligned): $title", isError = true)
+                    if (antiBotToastShownHosts.add(host)) {
+                        val msg = if (!verificationDirectAligned) {
+                            "⚠️ $host: проверка IP — нажмите «🇷🇺 RU · ⚠️» в адресной строке"
+                        } else {
+                            "⚠️ $host: ограничение/капча — подождите и пройдите вручную"
+                        }
+                        toast(msg)
+                    }
+                    refreshAddressBarUi()
                 }
             }
         )
@@ -1949,6 +1966,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 browserTabs.getTab(activePaneId)?.url.orEmpty()
             }
         }
+        val curTab = if (::browserTabs.isInitialized) browserTabs.getTab(activePaneId) else null
+        val curAntiBot = curTab != null && SearchUrlResolver.isAntiBotTitle(curTab.title)
         val direct = isCurrentTabDirectBypass(curUrl)
         val prefix = if (direct) "🏠 " else "🔒 "
         tvAddressUrl.text = if (curUrl.isNotBlank()) prefix + curUrl else "${prefix}about:blank"
@@ -1957,10 +1976,16 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             snapshot = IpInfoHelper.cached,
             isDirectBypass = direct,
             ruProtectionKnownOn = ruKnownOn,
-            fetchError = lastIpFetchError
+            fetchError = lastIpFetchError,
+            antiBotWarning = curAntiBot,
+            verificationAligned = verificationDirectAligned
         )
         btnIpBadge.setTextColor(
-            if (direct) 0xFF86EFAC.toInt() else ContextCompat.getColor(this, R.color.tv_focus)
+            when {
+                direct && curAntiBot && !verificationDirectAligned -> 0xFFFBBF24.toInt()
+                direct -> 0xFF86EFAC.toInt()
+                else -> ContextCompat.getColor(this, R.color.tv_focus)
+            }
         )
     }
 
@@ -1984,12 +2009,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val curUrl = activeWebView().url.orEmpty()
         val tab = browserTabs.getTab(activePaneId)
         val direct = isCurrentTabDirectBypass(curUrl)
+        val antiBot = tab != null && SearchUrlResolver.isAntiBotTitle(tab.title)
         val snap = IpInfoHelper.cached
         val subtitle = buildString {
             appendLine("Текущий адрес:")
             appendLine(curUrl.ifBlank { "(пусто)" })
             appendLine()
             appendLine("Маршрут вкладки: ${if (direct) "🏠 Напрямую мимо VPN (bypass)" else "🔒 Через VPN / прокси"}")
+            appendLine("Виджеты проверки (geetest/hcaptcha): ${if (verificationDirectAligned) "🏠 напрямую (только TubePilot)" else "🔒 по правилам VPN"}")
             if (snap != null) {
                 appendLine("Внешний IP (VPN/по умолч.): ${snap.flagEmoji} ${snap.countryName} (${snap.countryCode}) • ${snap.ip}")
                 if (snap.city.isNotBlank() || snap.isp.isNotBlank()) {
@@ -2000,12 +2027,58 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 appendLine("Внешний IP: недоступен (${lastIpFetchError ?: "ещё загружается"})")
             }
             appendLine(lastTunXboxSummary)
-            if (direct && curUrl.contains("avito.ru", ignoreCase = true)) {
+            val advice = SearchUrlResolver.buildRouteAdvice(
+                url = curUrl,
+                directBypass = direct,
+                antiBot = antiBot,
+                verificationAligned = verificationDirectAligned
+            )
+            if (advice.isNotBlank()) {
                 appendLine()
-                append("Примечание: сам avito.ru идёт мимо VPN, но виджеты проверки (geetest.com, hcaptcha.com) могут идти через VPN-прокси и вызывать ошибку IP при проверке.")
+                append(advice)
             }
         }
         val options = mutableListOf<Pair<String, () -> Unit>>()
+        if (direct || verificationDirectAligned) {
+            val alignNext = !verificationDirectAligned
+            val alignLabel = if (alignNext) {
+                "🛠 Выровнять IP проверок (geetest/hcaptcha → прямо)"
+            } else {
+                "🔄 Вернуть geetest/hcaptcha в VPN"
+            }
+            options += alignLabel to {
+                closeTvModal()
+                lifecycleScope.launch {
+                    val res = tunXboxClient.configureVerificationAlignment(
+                        baseUrl = prefs.tunXboxBaseUrl,
+                        token = prefs.tunXboxToken,
+                        alignDirect = alignNext
+                    )
+                    res.fold(
+                        onSuccess = { obj ->
+                            val fallback = obj.optString("fallback", "")
+                            if (fallback == "ru_protection_only") {
+                                TelemetryLogBuffer.record("VPN", "Verification align skipped: TunXBox lacks direct_domains API", isError = true)
+                                toast("⚠️ Обновите TunXBox для точечного правила geetest/hcaptcha (Защита РФ включена)")
+                            } else {
+                                verificationDirectAligned = alignNext
+                                if (alignNext) antiBotToastShownHosts.clear()
+                                TelemetryLogBuffer.record("VPN", "Verification align=$alignNext ok=true rule=${obj.optString("ruleName")}")
+                                toast(
+                                    if (alignNext) "✓ geetest/hcaptcha → напрямую для TubePilot"
+                                    else "🔄 geetest/hcaptcha возвращены в VPN"
+                                )
+                            }
+                            refreshAddressBarUi()
+                        },
+                        onFailure = { err ->
+                            TelemetryLogBuffer.record("VPN", "Verification align=$alignNext failed: ${err.message}", isError = true)
+                            toast("⚠️ TunXBox: ${err.message}")
+                        }
+                    )
+                }
+            }
+        }
         options += "🔄 Обновить IP и страну" to {
             refreshIpInfoAsync(force = true)
             toast("Обновляю внешний IP…")
@@ -6824,6 +6897,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 put("webViewPackage", wvPkg ?: "unknown")
                 put("webAiPool", webAiPool.activeTabSummary())
                 put("tunXboxSummary", lastTunXboxSummary)
+                put("verificationDirectAligned", verificationDirectAligned)
                 val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
                 val memInfo = ActivityManager.MemoryInfo()
                 am?.getMemoryInfo(memInfo)

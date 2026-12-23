@@ -78,10 +78,17 @@ object IpInfoHelper {
         snapshot: IpSnapshot?,
         isDirectBypass: Boolean,
         ruProtectionKnownOn: Boolean,
-        fetchError: String?
+        fetchError: String?,
+        antiBotWarning: Boolean = false,
+        verificationAligned: Boolean = false
     ): String {
         if (isDirectBypass) {
-            return if (ruProtectionKnownOn) "🇷🇺 RU · прямо" else "⚡ прямо"
+            return when {
+                antiBotWarning && !verificationAligned -> "🇷🇺 RU · ⚠️"
+                verificationAligned -> if (ruProtectionKnownOn) "🇷🇺 RU · ✓пр" else "⚡ ✓пр"
+                ruProtectionKnownOn -> "🇷🇺 RU · прямо"
+                else -> "⚡ прямо"
+            }
         }
         if (snapshot != null) {
             return "${snapshot.flagEmoji} ${snapshot.countryCode} ${snapshot.ip}"

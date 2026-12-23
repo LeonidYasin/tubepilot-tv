@@ -357,15 +357,48 @@ class CoreLogicTest {
         assertTrue(SearchUrlResolver.isRussianDomain("https://www.ozon.ru/category/123"))
         assertTrue(SearchUrlResolver.isRussianDomain("https://cdn1.ozone.ru/img.jpg"))
         assertTrue(SearchUrlResolver.isRussianDomain("https://id.vk.com/auth"))
+        assertTrue(SearchUrlResolver.isRussianDomain("https://smartcaptcha.yandexcloud.net/"))
+        assertTrue(SearchUrlResolver.isRussianDomain("https://cdn1.ozonusercontent.com/x.jpg"))
+        assertTrue(SearchUrlResolver.isRussianDomain("https://basket-01.wbcontent.net/x.webp"))
+        assertTrue(SearchUrlResolver.isRussianDomain("https://api.avito.tech/"))
         assertFalse(SearchUrlResolver.isRussianDomain("https://www.google.com/search?q=test"))
+        assertFalse(SearchUrlResolver.isRussianDomain("https://gcaptcha4.geetest.com/"))
+        assertTrue(SearchUrlResolver.isVerificationHost("https://gcaptcha4.geetest.com/"))
+        assertTrue(SearchUrlResolver.isVerificationHost("https://ea05b30cb167.w.hcaptcha.com/"))
+        assertFalse(SearchUrlResolver.isVerificationHost("https://www.avito.ru/"))
 
         assertEquals("ozon.ru", SearchUrlResolver.registrableDirectHost("https://www.ozon.ru/search/?text=ssd"))
         assertEquals("hh.ru", SearchUrlResolver.registrableDirectHost("https://spb.hh.ru/vacancy/123"))
 
         assertTrue(SearchUrlResolver.isAntiBotTitle("Доступ ограничен: проблема с IP"))
+        assertTrue(SearchUrlResolver.isAntiBotTitle("Слишком много запросов"))
         assertTrue(SearchUrlResolver.isAntiBotTitle("Just a moment..."))
         assertTrue(SearchUrlResolver.isAntiBotTitle("CAPTCHA check"))
+        assertTrue(SearchUrlResolver.isAntiBotTitle("QRATOR firewall"))
         assertFalse(SearchUrlResolver.isAntiBotTitle("iPhone 15 — объявления на Авито"))
+
+        val mismatchAdvice = SearchUrlResolver.buildRouteAdvice(
+            url = "https://www.avito.ru/",
+            directBypass = true,
+            antiBot = true,
+            verificationAligned = false
+        )
+        assertTrue(mismatchAdvice.contains("Выровнять IP проверок"))
+        val alignedAdvice = SearchUrlResolver.buildRouteAdvice(
+            url = "https://www.avito.ru/",
+            directBypass = true,
+            antiBot = true,
+            verificationAligned = true
+        )
+        assertTrue(alignedAdvice.contains("уже выровнен"))
+        assertEquals(
+            "🇷🇺 RU · ⚠️",
+            IpInfoHelper.formatCompactBadge(null, isDirectBypass = true, ruProtectionKnownOn = true, fetchError = null, antiBotWarning = true, verificationAligned = false)
+        )
+        assertEquals(
+            "🇷🇺 RU · ✓пр",
+            IpInfoHelper.formatCompactBadge(null, isDirectBypass = true, ruProtectionKnownOn = true, fetchError = null, antiBotWarning = true, verificationAligned = true)
+        )
     }
 
     @Test

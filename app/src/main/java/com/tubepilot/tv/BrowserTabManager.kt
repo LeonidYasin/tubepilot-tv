@@ -24,7 +24,8 @@ class BrowserTabManager(
     private val context: Context,
     private val tabsContainer: FrameLayout,
     private val navAssetJsProvider: () -> String,
-    private val onTabsChanged: () -> Unit
+    private val onTabsChanged: () -> Unit,
+    private val onAntiBotDetected: ((CustomTab, String) -> Unit)? = null
 ) {
     data class CustomTab(
         val id: String,
@@ -129,6 +130,9 @@ class BrowserTabManager(
                 view?.evaluateJavascript(navAssetJsProvider(), null)
                 loadWaiters.remove(tabId)?.complete(true)
                 TelemetryLogBuffer.record("TAB", "Finish ($tabId): ${tab.title}")
+                if (tab.directBypass && SearchUrlResolver.isAntiBotTitle(tab.title)) {
+                    onAntiBotDetected?.invoke(tab, tab.title)
+                }
                 onTabsChanged()
             }
 

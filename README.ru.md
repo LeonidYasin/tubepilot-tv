@@ -9,13 +9,13 @@
 
 **TubePilot TV** — лёгкий Kotlin Android TV- и смартфон-браузер на системном `WebView` + `Media3 / ExoPlayer` для ТВ-приставок (**Xiaomi Mi Box 4**, **Vontar X3** и др.) и телефонов.
 
-- [Сайт проекта и документация](https://leonidyasin.github.io/tubepilot-tv/) · [Скачать актуальный APK (`v0.17.10`)](https://github.com/LeonidYasin/tubepilot-tv/releases/latest) · [English README](README.md)
+- [Сайт проекта и документация](https://leonidyasin.github.io/tubepilot-tv/) · [Скачать актуальный APK (`v0.17.14`)](https://github.com/LeonidYasin/tubepilot-tv/releases/latest) · [English README](README.md)
 
 <p align="center">
   <img src="screenshots/tv-ai-dock-comments.png" alt="Док-панель ИИ-саммари, транскрипта и комментариев в TubePilot TV" width="760">
 </p>
 
-## Основные возможности (`v0.17.10`)
+## Основные возможности (`v0.17.14`)
 
 - **Ускорение загрузки и блокировка трекеров (`AdTrackBlocker`):** локальная заглушка `204` для рекламных и трекинговых запросов (`doubleclick.net`, `googlesyndication.com`, `googleadservices.com`, `/pagead/`, `/api/stats/ads`, `/ptracking`) в `shouldInterceptRequest()` — не затрагивает `googlevideo.com`, API и авторизацию, экономит секунды ожидания и CPU на ТВ-приставке.
 - **Универсальная синхронная озвучка субтитров во всех режимах (`🗣`, `SubtitleCueMatcher` + `TextToSpeech`):** ПК- и мобильный YouTube, ТВ-режим (`youtube.com/tv`), Shorts, полноэкранный режим, экспериментальный `SurfaceView`-плеер, многоэкранный Split-режим, произвольные HTML5 `<video>` вкладки и чтение веб-страниц/ответов ИИ выбранным мужским/женским голосом с настройкой громкости оригинала (`0%–100%`), скорости (`0.85x–1.6x`), языка и тембра (`🎚`).
@@ -23,7 +23,7 @@
 - **Нетронутый веб-YouTube с адаптивным User-Agent (`Авто`):** автоматически выбирает мобильный интерфейс (`m.youtube.com`) в портрете на смартфоне и ПК-версию на ТВ и в ландшафте (также есть ручное переключение **ПК / Мобильный / Smart TV**).
 - **Неперекрывающий интерфейс и 2–4 вкладки рядом (`SplitLayoutPlanner`, `⊞`):** компактная верхняя панель (`◀`, `🏠`, `↻`, `🔍`, `⭐`, `📄`, `🗣`, `✨ ИИ`, `🗂`, вкладки, `⊞`, `☰`) не закрывает плеер, а режим Split открывает 2, 3 или 4 вкладки одновременно (`1×2`, `1+2`, `2×2`).
 - **Транскрипт YouTube и Gemini-подобная док-панель резюме (`✨ ИИ`):** фоновая проверка субтитров (`json3`, `xml`, `youtubei`, DOM), чипсы **`📝 Суть`**, **`📖 Подробно`**, **`⏱ Таймкоды`** (`[MM:SS]` для перемотки), **`💭 +Комменты`** (описание + транскрипт + до 60 комментариев) и **`💬 Спросить`** с кэшем «📚 История саммари».
-- **Встроенный Streamable HTTP MCP-сервер (`POST :8778/mcp`) и горячий JS-обновитель:** поиск в Google/Яндексе/DDG/YouTube/Ozon/Wildberries/Avito/hh.ru, чтение страниц, клики/ввод/скролл, hot-reload JS-скриптов (`/api/v1/js_override`, `tubepilot_update_js`) без пересборки APK и прямой обход VPN через [TunXBox](https://github.com/LeonidYasin/TunXBox) (`:8766`).
+- **Встроенный Streamable HTTP MCP-сервер (`POST :8778/mcp`) и горячий JS-обновитель:** поиск в Google/Яндексе/DDG/YouTube/Ozon/Wildberries/Avito/hh.ru, чтение страниц, клики/ввод/скролл, hot-reload JS-скриптов (`/api/v1/js_override`, `tubepilot_update_js`) без пересборки APK, строка полного URL с живым индикатором страны IP / маршрута (`🇷🇺 RU · ⚠️` при рассинхроне с виджетами проверки и точечное выравнивание `geetest.com`/`hcaptcha.com` через [TunXBox](https://github.com/LeonidYasin/TunXBox) `:8766`).
 - **Управление с TV-пульта (3 режима, `tv_nav.js v41`):**
   - `D-Pad (по элементам)` — дедуплицированные карточки в ПК и мобильной ленте (`m.youtube.com`), строка `Канал ↔ Подписка ↔ Лайк ↔ Дизлайк ↔ Поделиться ↔ Ещё`, `#description-inline-expander`, комментарии, безопасный `BACK` без западней и выход `Вверх` на верхнюю панель без остановки видео.
   - `Виртуальный курсор` и `Плеер` (±10 сек, пауза, fullscreen).
@@ -41,7 +41,7 @@ python3 scripts/push_to_tv.py --discover
 python3 scripts/push_to_tv.py --host 192.168.0.100 --token <TOKEN> --status
 
 # Отправить новый APK и запустить установку (токен из Меню → Настройки → Копировать OTA-токен):
-python3 scripts/push_to_tv.py --apk app/build/outputs/apk/debug/tubepilot-tv-v0.17.10-debug.apk --token <TOKEN>
+python3 scripts/push_to_tv.py --apk app/build/outputs/apk/debug/tubepilot-tv-v0.17.14-debug.apk --token <TOKEN>
 ```
 
 ## Сборка на устройстве (ARM64 Android / AGY)
@@ -57,4 +57,4 @@ bash gradlew --no-daemon testDebugUnitTest assembleDebug \
   -Pandroid.aapt2FromMavenOverride="$PREFIX/bin/aapt2"
 ```
 
-Готовый APK сохраняется в `app/build/outputs/apk/debug/tubepilot-tv-v0.17.10-debug.apk`.
+Готовый APK сохраняется в `app/build/outputs/apk/debug/tubepilot-tv-v0.17.14-debug.apk`.

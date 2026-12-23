@@ -42,18 +42,44 @@ object SearchUrlResolver {
         "yandex.com",
         "yandex.net",
         "yandex.st",
+        "yandex.by",
+        "yandex.kz",
+        "yandexcloud.net",
         "yastatic.net",
         "vk.com",
         "vk.me",
         "userapi.com",
         "vk-cdn.net",
+        "cdn-vk.net",
+        "vkuser.net",
+        "vkuservideo.net",
+        "vkuseraudio.net",
+        "vkuserlive.net",
         "mvk.com",
+        "my.com",
         "mycdn.me",
+        "okcdn.ru",
+        "ozonusercontent.com",
         "wbstatic.net",
+        "wbcontent.net",
         "sberbank.com",
         "avito.st",
+        "avito.tech",
+        "hh.kz",
         "2gis.com",
         "hhcdn.ru"
+    )
+
+    val RU_VERIFICATION_RULE_NAME = "TubePilot RU Verification"
+
+    /**
+     * Third-party anti-bot / captcha widget domains commonly embedded on Russian sites.
+     * Kept separate from [RU_ECOSYSTEM_HOSTS] so global/foreign apps keep VPN egress
+     * unless the user or TubePilot explicitly aligns them per-app.
+     */
+    val RU_VERIFICATION_HOSTS = listOf(
+        "geetest.com",
+        "hcaptcha.com"
     )
 
     fun looksLikeUrl(raw: String): Boolean {
@@ -114,17 +140,48 @@ object SearchUrlResolver {
         return RU_ECOSYSTEM_HOSTS.any { root -> host == root || host.endsWith(".$root") }
     }
 
+    fun isVerificationHost(rawUrlOrDomain: String): Boolean {
+        val host = extractHost(rawUrlOrDomain)
+        if (host.isEmpty()) return false
+        return RU_VERIFICATION_HOSTS.any { root -> host == root || host.endsWith(".$root") }
+    }
+
     fun isAntiBotTitle(title: String?): Boolean {
         val low = title.orEmpty().lowercase()
         if (low.isBlank()) return false
         return low.contains("доступ ограничен") ||
             low.contains("проблема с ip") ||
+            low.contains("слишком много запросов") ||
+            low.contains("подозрительная активность") ||
+            low.contains("подтвердите, что вы не робот") ||
+            low.contains("введите код с картинки") ||
             low.contains("captcha") ||
             low.contains("проверка безопасности") ||
             low.contains("just a moment") ||
             low.contains("checking your browser") ||
             low.contains("robot or human") ||
-            low.contains("access denied")
+            low.contains("access denied") ||
+            low.contains("qrator") ||
+            low.contains("ddos-guard")
+    }
+
+    fun buildRouteAdvice(
+        url: String,
+        directBypass: Boolean,
+        antiBot: Boolean,
+        verificationAligned: Boolean
+    ): String {
+        if (!directBypass) return ""
+        val host = registrableDirectHost(url).ifBlank { "сайт" }
+        return when {
+            antiBot && !verificationAligned ->
+                "⚠️ $host идёт напрямую (РФ), а виджеты проверки (geetest.com, hcaptcha.com) могут идти через VPN — из-за разных IP срабатывает блок/403. Нажмите «Выровнять IP проверок»."
+            antiBot && verificationAligned ->
+                "ℹ️ Маршрут $host и виджетов проверки уже выровнен (напрямую). Если сайт всё ещё показывает ограничение/429 (например QRATOR), подождите несколько минут без частых обновлений и пройдите проверку вручную."
+            verificationAligned ->
+                "✓ Для $host включено выравнивание проверок (geetest.com, hcaptcha.com → напрямую только для TubePilot). Для зарубежных сайтов внутри TubePilot лучше вернуть их в VPN."
+            else -> ""
+        }
     }
 
     fun resolve(rawInput: String, target: SearchTarget): String {

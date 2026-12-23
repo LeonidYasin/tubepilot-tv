@@ -166,7 +166,9 @@ class TunXboxClient(
         action: String,
         domains: List<String> = emptyList(),
         enableRuProtection: Boolean? = null,
-        reload: Boolean = true
+        reload: Boolean = true,
+        packages: List<String> = emptyList(),
+        ruleName: String? = null
     ): Result<JSONObject> = withContext(Dispatchers.IO) {
         runCatching {
             val payload = JSONObject()
@@ -175,6 +177,12 @@ class TunXboxClient(
                 .put("reload", reload)
             if (enableRuProtection != null) {
                 payload.put("enable_ru_protection", enableRuProtection)
+            }
+            if (packages.isNotEmpty()) {
+                payload.put("packages", org.json.JSONArray(packages))
+            }
+            if (!ruleName.isNullOrBlank()) {
+                payload.put("rule_name", ruleName)
             }
             val directRes = runCatching {
                 JSONObject(post(baseUrl, "/api/v1/actions/direct_domains", token, payload.toString()))
@@ -202,6 +210,23 @@ class TunXboxClient(
             }
         }
     }
+
+    suspend fun configureVerificationAlignment(
+        baseUrl: String,
+        token: String,
+        alignDirect: Boolean,
+        appPackage: String = BuildConfig.APPLICATION_ID,
+        reload: Boolean = true
+    ): Result<JSONObject> = configureDirectDomains(
+        baseUrl = baseUrl,
+        token = token,
+        action = if (alignDirect) "set" else "clear",
+        domains = if (alignDirect) SearchUrlResolver.RU_VERIFICATION_HOSTS else emptyList(),
+        enableRuProtection = if (alignDirect) true else null,
+        reload = reload,
+        packages = if (alignDirect) listOf(appPackage) else emptyList(),
+        ruleName = SearchUrlResolver.RU_VERIFICATION_RULE_NAME
+    )
 
     private fun get(baseUrl: String, path: String, token: String): String {
         val url = "${baseUrl.trimEnd('/')}$path"
