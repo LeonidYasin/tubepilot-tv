@@ -7627,18 +7627,21 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     }
                     val x = normX.coerceIn(0.01f, 0.99f) * w
                     val y = normY.coerceIn(0.01f, 0.99f) * h
-                    val now = SystemClock.uptimeMillis()
-                    val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0).apply {
-                        source = InputDevice.SOURCE_TOUCHSCREEN
-                    }
-                    val up = MotionEvent.obtain(now, now + 40L, MotionEvent.ACTION_UP, x, y, 0).apply {
+                    val downTime = SystemClock.uptimeMillis()
+                    val down = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, x, y, 0).apply {
                         source = InputDevice.SOURCE_TOUCHSCREEN
                     }
                     wv.requestFocus()
                     wv.dispatchTouchEvent(down)
-                    wv.dispatchTouchEvent(up)
                     down.recycle()
-                    up.recycle()
+                    mainHandler.postDelayed({
+                        val upTime = SystemClock.uptimeMillis()
+                        val up = MotionEvent.obtain(downTime, upTime, MotionEvent.ACTION_UP, x, y, 0).apply {
+                            source = InputDevice.SOURCE_TOUCHSCREEN
+                        }
+                        wv.dispatchTouchEvent(up)
+                        up.recycle()
+                    }, 45L)
                     true
                 }
             }
