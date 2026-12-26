@@ -173,23 +173,24 @@ object MarkdownFormatter {
                 continue
             }
 
-            val headingLevel = when {
-                trimmed.startsWith("### ") -> 3
-                trimmed.startsWith("## ") -> 2
-                trimmed.startsWith("# ") -> 1
-                else -> 0
-            }
-            if (headingLevel > 0) {
-                val content = trimmed.substring(headingLevel + 1).trim()
+            val headingMatch = Regex("^(#{1,6})\\s+(.+)$").matchEntire(trimmed)
+            if (headingMatch != null) {
+                val headingLevel = headingMatch.groupValues[1].length
+                val content = headingMatch.groupValues[2].trim()
                 val start = sb.length
                 appendInline(sb, content, onTimestampClick, onUrlClick)
                 val end = sb.length
                 val scale = when (headingLevel) {
                     1 -> 1.22f
                     2 -> 1.13f
-                    else -> 1.06f
+                    3 -> 1.06f
+                    else -> 1.02f
                 }
-                val color = if (headingLevel <= 2) Color.parseColor("#FACC15") else Color.parseColor("#93C5FD")
+                val color = when {
+                    headingLevel <= 2 -> Color.parseColor("#FACC15")
+                    headingLevel == 3 -> Color.parseColor("#93C5FD")
+                    else -> Color.parseColor("#CBD5E1")
+                }
                 sb.setSpan(StyleSpan(Typeface.BOLD), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 sb.setSpan(RelativeSizeSpan(scale), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 sb.setSpan(ForegroundColorSpan(color), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
