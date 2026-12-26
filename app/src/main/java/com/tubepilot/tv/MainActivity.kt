@@ -151,6 +151,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var tbAiTab: Button
     private lateinit var tbCursorMode: Button
     private lateinit var tbCursorDrag: Button
+    private lateinit var tbPageZoom: Button
     private lateinit var btnToggleLiveSubTts: Button
     private lateinit var btnLiveTtsSettings: Button
 
@@ -358,7 +359,34 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             desktopUserAgent = DESKTOP_CHROME_UA,
             bridgeAssetJsProvider = { webAiBridgeJs() },
             navAssetJsProvider = { navJs() }
-        )
+        ).apply {
+            tvFitScaleEnabled = true
+            onUiStateChanged = {
+                mainHandler.post {
+                    refreshAddressBarUi()
+                    applyNavModeUi()
+                }
+            }
+            onPopupGoogleBlocked = { blockedUrl ->
+                mainHandler.post {
+                    showTvChoiceModal(
+                        title = "Google отклонил OAuth в WebView",
+                        subtitle = "Google часто блокирует встроенный WebView на странице входа ($blockedUrl). В DeepSeek проще всего войти по Email/паролю (или коду на почту) с обычного D-Pad пульта и QR-ввода с телефона.",
+                        options = listOf(
+                            "◀ Вернуться к форме DeepSeek (Email / Пароль)" to {
+                                closeTvModal()
+                                webAiPool.closeActivePopup()
+                            },
+                            "⌨️ Ввести Email / пароль с телефона (QR)" to {
+                                closeTvModal()
+                                webAiPool.closeActivePopup()
+                                showRemotePhoneInputModal()
+                            }
+                        )
+                    )
+                }
+            }
+        }
 
         browserTabs = BrowserTabManager(
             context = this,
@@ -675,6 +703,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         tbAiTab = findViewById(R.id.tbAiTab)
         tbCursorMode = findViewById(R.id.tbCursorMode)
         tbCursorDrag = findViewById(R.id.tbCursorDrag)
+        tbPageZoom = findViewById(R.id.tbPageZoom)
         btnToggleLiveSubTts = findViewById(R.id.btnToggleLiveSubTts)
         btnLiveTtsSettings = findViewById(R.id.btnLiveTtsSettings)
         tbTtsDub.setOnClickListener { handleTtsDubButtonTap() }
@@ -841,6 +870,30 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     "🖐 Отпущено"
                 }
             )
+        }
+        tbPageZoom.setOnClickListener {
+            webAiPool.tvFitScaleEnabled = !webAiPool.tvFitScaleEnabled
+            val curWv = activeWebView()
+            if (curWv !== youtubeWebView) {
+                val want = if (webAiPool.tvFitScaleEnabled) "fit" else "100"
+                val js = """
+                    (function(){
+                      var meta = document.querySelector('meta[name="viewport"]');
+                      if (!meta) {
+                        meta = document.createElement('meta');
+                        meta.name = 'viewport';
+                        if (document.head) document.head.appendChild(meta);
+                      }
+                      if (!meta) return;
+                      meta.setAttribute('content', '$want' === 'fit'
+                        ? 'width=1260, initial-scale=0.76, minimum-scale=0.45, maximum-scale=2.0, user-scalable=yes'
+                        : 'width=device-width, initial-scale=1.0, minimum-scale=0.5, maximum-scale=2.0, user-scalable=yes');
+                    })();
+                """.trimIndent()
+                curWv.evaluateJavascript(js, null)
+            }
+            applyNavModeUi()
+            toast(if (webAiPool.tvFitScaleEnabled) "Масштаб: 76% (вместить в экран ТВ)" else "Масштаб: 100%")
         }
 
         tbTvCode = findViewById(R.id.tbTvCode)
@@ -1545,6 +1598,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         ensurePaneInSplitOrder(provider.id)
         applyWorkspaceLayout()
         webAiPool.getWebView(provider.id)?.requestFocus()
+        applyToolbarUi()
         applyNavModeUi()
         updateMenuLabels()
     }
@@ -2023,6 +2077,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         TooltipCompat.setTooltipText(findViewById(R.id.tbSplitMode), "Открыть 2 / 3 / 4 вкладки рядом (Split)")
         TooltipCompat.setTooltipText(tbCursorMode, "Режим 🖱 мыши: стрелки — курсор, удержание OK — 🖐 захват")
         TooltipCompat.setTooltipText(tbCursorDrag, "🖐 Захват и перетаскивание курсором (для ползунков)")
+        TooltipCompat.setTooltipText(tbPageZoom, "Переключить масштаб страницы (76% — вместить на экран ТВ / 100%)")
         TooltipCompat.setTooltipText(findViewById(R.id.tbTvCode), "Код входа в YouTube TV (yt.be/activate)")
         TooltipCompat.setTooltipText(findViewById(R.id.tbNativePlayer), "Аппаратный Media3 плеер (0 потерь кадров)")
         TooltipCompat.setTooltipText(findViewById(R.id.tbToggleUa), "Переключить вид: ПК / Мобильный / Авто")
@@ -2836,6 +2891,18 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 tbCursorDrag.text = "🖐 Захват"
                 tbCursorDrag.setTextColor(ContextCompat.getColor(this, R.color.tv_text_primary))
             }
+        }
+        if (::tbPageZoom.isInitialized) {
+            val showZoom = (activePaneId != "youtube" && !isNativePlayerVisible())
+            tbPageZoom.visibility = if (showZoom) View.VISIBLE else View.GONE
+            val fitOn = if (::webAiPool.isInitialized) webAiPool.tvFitScaleEnabled else true
+            tbPageZoom.text = if (fitOn) "🔍 76%" else "🔍 100%"
+            tbPageZoom.setTextColor(
+                ContextCompat.getColor(
+                    this,
+                    if (fitOn) R.color.tv_focus else R.color.tv_text_primary
+                )
+            )
         }
         if (mode != NavMode.SPATIAL) {
             activeWebView().evaluateJavascript("window.__tubePilotNav && window.__tubePilotNav.clearFocusRing()", null)
@@ -5155,7 +5222,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         if (id.isEmpty()) return activeWebView()
         if (id == "youtube") return youtubeWebView
         return browserTabs.getTab(id)?.webView
-            ?: webAiPool.getWebView(id)
+            ?: webAiPool.getInteractableWebView(id)
             ?: activeWebView()
     }
 
@@ -5740,7 +5807,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun showManualAiAuthInReader(provider: WebAiProvider, rawError: String) {
         pendingManualAiProviderId = provider.id
-        btnReaderOpenAiTab.text = "🔑 Войти в ${provider.name} + 🖐 Мышь"
+        btnReaderOpenAiTab.text = "🔑 Войти в ${provider.name}"
         btnReaderOpenAiTab.visibility = View.VISIBLE
         val guidance = buildString {
             appendLine("### Требуется ручной вход или проверка (${provider.name})")
@@ -5748,9 +5815,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             appendLine(rawError)
             appendLine()
             appendLine("#### Как удобно пройти на ТВ-приставке:")
-            appendLine("1. Нажмите кнопку **🔑 Войти в ${provider.name} + 🖐 Мышь** выше (откроет вкладку ${provider.name} и сразу включит курсор).")
-            appendLine("2. Для клика и открытия клавиатуры нажмите **OK** на нужном поле (или используйте **⌨️ Ввод с телефона по QR** в Меню → Вход/поиск).")
-            appendLine("3. Если появится **ползунок/перетаскивание** при проверке: наведите жёлтый курсор на ползунок, **удерживайте OK (~0.5 сек)** для **🖐 Захвата**, плавно сдвиньте стрелками **◀ / ▶** и нажмите **OK**, чтобы отпустить.")
+            appendLine("1. Нажмите кнопку **🔑 Войти в ${provider.name}** выше — откроется страница входа в привычном **D-Pad режиме** (перемещайтесь по кнопкам и полям обычными стрелками пульта).")
+            appendLine("2. Для ввода Email/пароля нажмите **OK** на поле или используйте **⌨️ Ввод с телефона по QR** в Меню → Вход/поиск.")
+            appendLine("3. Если появится **капча с ползунком**: перейдите стрелкой Вверх на кнопку **🖱** (или нажмите **Меню → 🖐 Мышь**), наведите курсор на ползунок, **удерживайте OK (~0.5 сек)** для **🖐 Захвата**, сдвиньте стрелками **◀ / ▶** и нажмите **OK**, чтобы отпустить.")
             appendLine("4. После входа нажмите **◀ Назад** к YouTube и **↻ Обновить** в этой панели.")
         }
         setFormattedReaderText(guidance, formatMarkdown = true)
@@ -5763,12 +5830,12 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         closeTvMenu()
         prefs.selectedProviderId = provider.id
         switchToProviderTab(provider)
-        prefs.navMode = NavMode.CURSOR
-        cursorOverlay.showControlHint = true
+        prefs.navMode = NavMode.SPATIAL
+        applyToolbarUi()
         applyNavModeUi()
         updateMenuLabels()
-        TelemetryLogBuffer.record("WEBAI", "Opened manual auth tab for ${provider.id} with CURSOR mode")
-        toast("Включена 🖐 мышь в ${provider.name}: ОК — клик, удерж. ОК (0.5с) — захват ползунка")
+        TelemetryLogBuffer.record("WEBAI", "Opened manual auth tab for ${provider.id} with SPATIAL D-Pad mode")
+        toast("Стрелками D-Pad выберите вход. Когда появится капча — включите 🖱 наверху (или ☰ → 🖐 Мышь)")
     }
 
     private suspend fun askSinglePrompt(
@@ -6114,7 +6181,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                             title = picked.name,
                             subtitle = "Выбран как активный ИИ. Открыть его вкладку на экран (для входа или диалога)?",
                             options = listOf(
-                                "🔑 Открыть для входа + 🖐 Мышь" to {
+                                "🔑 Открыть для входа (D-Pad пульт)" to {
                                     openAiProviderForManualAuth(picked)
                                 },
                                 "🚀 Открыть вкладку как обычно" to {
@@ -7024,6 +7091,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     activeWv.goBack()
                     return@evaluateJavascript
                 }
+            }
+            if (webAiPool.hasActivePopup()) {
+                lastBackPressMs = 0L
+                webAiPool.closeActivePopup()
+                return@evaluateJavascript
             }
             if (!isMainYouTubeVisible()) {
                 lastBackPressMs = 0L

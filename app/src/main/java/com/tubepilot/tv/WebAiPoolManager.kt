@@ -2,8 +2,10 @@ package com.tubepilot.tv
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
+import android.os.Message
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -59,6 +61,18 @@ class WebAiPoolManager(
     var visibleProviderId: String? = null
         private set
 
+    var activePopupWebView: WebView? = null
+        private set
+
+    var tvFitScaleEnabled: Boolean = true
+        set(value) {
+            field = value
+            applyTvFitScaleToVisible()
+        }
+
+    var onUiStateChanged: (() -> Unit)? = null
+    var onPopupGoogleBlocked: ((String) -> Unit)? = null
+
     fun activeTabSummary(): String {
         if (pool.isEmpty()) return "Фоновые вкладки ИИ: 0 (ленивый режим)"
         val names = pool.keys.joinToString(", ") { id ->
@@ -71,12 +85,50 @@ class WebAiPoolManager(
 
     fun getWebView(providerId: String): WebView? = pool[providerId]?.webView
 
+    fun getInteractableWebView(providerId: String): WebView? {
+        return activePopupWebView ?: pool[providerId]?.webView
+    }
+
+    fun hasActivePopup(): Boolean = activePopupWebView != null
+
     fun currentVisibleWebView(): WebView? {
+        if (activePopupWebView != null) return activePopupWebView
         val id = visibleProviderId ?: return null
         return pool[id]?.webView
     }
 
+    fun closeActivePopup(): Boolean {
+        val popup = activePopupWebView ?: return false
+        activePopupWebView = null
+        runCatching {
+            CookieManager.getInstance().flush()
+            popup.stopLoading()
+            popup.onPause()
+            poolContainer.removeView(popup)
+            popup.destroy()
+        }
+        val parentWv = visibleProviderId?.let { pool[it]?.webView }
+        parentWv?.let {
+            it.visibility = View.VISIBLE
+            it.isFocusable = true
+            it.isFocusableInTouchMode = true
+            it.bringToFront()
+            it.requestFocus()
+        }
+        TelemetryLogBuffer.record("WEBAI", "Closed WebAI OAuth popup")
+        onUiStateChanged?.invoke()
+        return true
+    }
+
+    fun applyTvFitScaleToVisible() {
+        visibleProviderId?.let { pid ->
+            pool[pid]?.webView?.let { injectTvFitViewport(it) }
+        }
+        activePopupWebView?.let { injectTvFitViewport(it) }
+    }
+
     fun showProviderTab(provider: WebAiProvider): WebView {
+        closeActivePopup()
         val entry = getOrCreateEntry(provider)
         visibleProviderId = provider.id
         pool.values.forEach { other ->
@@ -87,6 +139,7 @@ class WebAiPoolManager(
                 other.webView.onResume()
                 other.webView.bringToFront()
                 other.webView.requestFocus()
+                injectTvFitViewport(other.webView)
             } else {
                 other.webView.visibility = View.INVISIBLE
                 other.webView.isFocusable = false
@@ -96,6 +149,7 @@ class WebAiPoolManager(
     }
 
     fun hideAllTabsToBackground() {
+        closeActivePopup()
         visibleProviderId = null
         pool.values.forEach { entry ->
             entry.webView.visibility = View.INVISIBLE
@@ -132,6 +186,7 @@ class WebAiPoolManager(
     fun closeProvider(providerId: String): Boolean {
         val removed = pool.remove(providerId) ?: return false
         if (visibleProviderId == providerId) {
+            closeActivePopup()
             visibleProviderId = null
         }
         destroyEntry(removed)
@@ -146,6 +201,7 @@ class WebAiPoolManager(
     }
 
     fun destroyAll() {
+        closeActivePopup()
         pool.values.toList().forEach { destroyEntry(it) }
         pool.clear()
         visibleProviderId = null
@@ -181,14 +237,40 @@ class WebAiPoolManager(
                 return !(url.startsWith("http://") || url.startsWith("https://"))
             }
 
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                TelemetryLogBuffer.record("WEBAI", "Start ${provider.id}: ${url.orEmpty()}")
+                onUiStateChanged?.invoke()
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 entry.pageFinished = true
-                TelemetryLogBuffer.record("WEBAI", "Loaded ${provider.id}: ${url.orEmpty()}")
+                val curUrl = url.orEmpty()
+                TelemetryLogBuffer.record("WEBAI", "Loaded ${provider.id}: $curUrl")
+                CookieManager.getInstance().flush()
                 view?.evaluateJavascript(bridgeAssetJsProvider(), null)
                 view?.evaluateJavascript(navAssetJsProvider(), null)
+                injectTvFitViewport(view)
+                checkGoogleOAuthBlock(view, curUrl)
+                onUiStateChanged?.invoke()
             }
         }
-        wv.webChromeClient = WebChromeClient()
+        wv.webChromeClient = object : WebChromeClient() {
+            override fun onCreateWindow(
+                view: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: Message?
+            ): Boolean {
+                val transport = (resultMsg?.obj as? WebView.WebViewTransport) ?: return false
+                return openOAuthPopupWindow(transport, resultMsg)
+            }
+
+            override fun onCloseWindow(window: WebView?) {
+                if (window === activePopupWebView) {
+                    closeActivePopup()
+                }
+            }
+        }
 
         poolContainer.addView(wv)
         pool[provider.id] = entry
@@ -198,11 +280,122 @@ class WebAiPoolManager(
     }
 
     @SuppressLint("SetJavaScriptEnabled")
+    private fun openOAuthPopupWindow(transport: WebView.WebViewTransport, resultMsg: Message): Boolean {
+        closeActivePopup()
+        val popupWv = WebView(context).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            visibility = View.VISIBLE
+            isFocusable = true
+            isFocusableInTouchMode = true
+        }
+        configureWebView(popupWv)
+        popupWv.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                val u = request?.url?.toString() ?: return false
+                return !(u.startsWith("http://") || u.startsWith("https://"))
+            }
+
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                TelemetryLogBuffer.record("WEBAI", "Popup start: ${url.orEmpty()}")
+                onUiStateChanged?.invoke()
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                val curUrl = url.orEmpty()
+                TelemetryLogBuffer.record("WEBAI", "Popup finish: $curUrl")
+                CookieManager.getInstance().flush()
+                view?.evaluateJavascript(navAssetJsProvider(), null)
+                injectTvFitViewport(view)
+                checkGoogleOAuthBlock(view, curUrl)
+                onUiStateChanged?.invoke()
+            }
+        }
+        popupWv.webChromeClient = object : WebChromeClient() {
+            override fun onCloseWindow(window: WebView?) {
+                closeActivePopup()
+            }
+
+            override fun onCreateWindow(
+                view: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                nestedMsg: Message?
+            ): Boolean {
+                val nestedTransport = (nestedMsg?.obj as? WebView.WebViewTransport) ?: return false
+                nestedTransport.webView = popupWv
+                nestedMsg.sendToTarget()
+                return true
+            }
+        }
+
+        poolContainer.addView(popupWv)
+        popupWv.bringToFront()
+        popupWv.requestFocus()
+        activePopupWebView = popupWv
+        transport.webView = popupWv
+        resultMsg.sendToTarget()
+        TelemetryLogBuffer.record("WEBAI", "Opened WebAI OAuth popup window")
+        onUiStateChanged?.invoke()
+        return true
+    }
+
+    private fun checkGoogleOAuthBlock(view: WebView?, curUrl: String) {
+        if (!curUrl.contains("accounts.google.com") && !curUrl.contains("/signin/rejected")) return
+        if (curUrl.contains("/signin/rejected")) {
+            TelemetryLogBuffer.record("AUTH", "Google blocked WebView OAuth ($curUrl)", isError = true)
+            onPopupGoogleBlocked?.invoke(curUrl)
+            return
+        }
+        view?.evaluateJavascript(
+            "(function(){var t=(document.body&&document.body.innerText)||'';return /browser or app may not be secure|приложение небезопасны|disallowed_useragent/i.test(t);})()"
+        ) { res ->
+            if (res == "true") {
+                TelemetryLogBuffer.record("AUTH", "Google disallowed_useragent in WebAI ($curUrl)", isError = true)
+                onPopupGoogleBlocked?.invoke(curUrl)
+            }
+        }
+    }
+
+    private fun injectTvFitViewport(wv: WebView?) {
+        wv ?: return
+        val wantMode = if (tvFitScaleEnabled) "fit" else "100"
+        val js = """
+            (function(){
+              var w = window.innerWidth || 0;
+              var h = window.innerHeight || 0;
+              var sw = (window.screen && window.screen.width) || w;
+              var sh = (window.screen && window.screen.height) || h;
+              var want = '$wantMode';
+              var isWideCompact = (sw > sh && (h < 600 || sw < 1200));
+              if (want === 'fit' && !isWideCompact) return;
+              var meta = document.querySelector('meta[name="viewport"]');
+              if (!meta) {
+                meta = document.createElement('meta');
+                meta.name = 'viewport';
+                if (document.head) document.head.appendChild(meta);
+              }
+              if (!meta) return;
+              if (want === 'fit') {
+                meta.setAttribute('content', 'width=1260, initial-scale=0.76, minimum-scale=0.45, maximum-scale=2.0, user-scalable=yes');
+              } else {
+                meta.setAttribute('content', 'width=device-width, initial-scale=1.0, minimum-scale=0.5, maximum-scale=2.0, user-scalable=yes');
+              }
+            })();
+        """.trimIndent()
+        wv.evaluateJavascript(js, null)
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
     private fun configureWebView(wv: WebView) {
         wv.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
             databaseEnabled = true
+            javaScriptCanOpenWindowsAutomatically = true
+            setSupportMultipleWindows(true)
             useWideViewPort = true
             loadWithOverviewMode = true
             textZoom = 100
