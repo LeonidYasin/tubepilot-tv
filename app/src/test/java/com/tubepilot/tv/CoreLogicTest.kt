@@ -16,6 +16,13 @@ class CoreLogicTest {
     }
 
     @Test
+    fun summaryPromptsKeepProgressiveDetailLevels() {
+        assertTrue(PromptBuilder.CLASSIC_SUMMARY_TASK.contains("без прокрутки"))
+        assertTrue(PromptBuilder.DETAILED_SUMMARY_TASK.contains("5–7"))
+        assertTrue(PromptBuilder.FULL_SUMMARY_TASK.contains("полный подробный конспект"))
+    }
+
+    @Test
     fun splitTextIntoChunksSplitsLongInputOnBoundaries() {
         val line = "Строка транскрипта с полезным текстом для проверки разбивки.\n"
         val longText = line.repeat(90)
@@ -116,9 +123,10 @@ class CoreLogicTest {
 
     @Test
     fun summaryPresetsSupportClassicDetailedChaptersAndComments() {
-        assertTrue(PromptBuilder.DEFAULT_SUMMARY_TASK.contains("3–5"))
+        assertTrue(PromptBuilder.DEFAULT_SUMMARY_TASK.contains("2–3"))
         assertTrue(PromptBuilder.DEFAULT_SUMMARY_TASK.contains("без таймкодов"))
-        assertTrue(PromptBuilder.DETAILED_SUMMARY_TASK.contains("подробное"))
+        assertTrue(PromptBuilder.DETAILED_SUMMARY_TASK.contains("5–7"))
+        assertTrue(PromptBuilder.FULL_SUMMARY_TASK.contains("полный подробный конспект"))
         assertTrue(PromptBuilder.CHAPTERS_TASK.contains("[MM:SS]"))
         assertTrue(PromptBuilder.PAGE_AND_COMMENTS_TASK.contains("комментариев"))
     }

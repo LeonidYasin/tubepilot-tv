@@ -161,10 +161,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var readerStatus: TextView
     private lateinit var readerBody: TextView
     private lateinit var readerChipsBar: HorizontalScrollView
+    private lateinit var readerFooterBar: HorizontalScrollView
     private lateinit var readerTimestampsScroll: HorizontalScrollView
     private lateinit var readerTimestampsRow: LinearLayout
     private lateinit var btnReaderDock: Button
+    private lateinit var btnReaderDetailed: Button
+    private lateinit var btnReaderFull: Button
     private lateinit var btnReaderOpenVideo: Button
+    private lateinit var btnReaderBackToFeed: Button
     private lateinit var btnReaderRefresh: Button
     private lateinit var btnReaderExecuteActions: Button
     private lateinit var btnReaderOpenAiTab: Button
@@ -318,6 +322,34 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
         if (prefs.navMode == NavMode.SPATIAL) {
             val wv = activeWebView()
+            val curUrl = wv.url.orEmpty()
+            if (curUrl.contains("youtube.com/tv") && !isYouTubeVideoUrl(curUrl)) {
+                wv.evaluateJavascript(
+                    "(function(){ return (window.__tubePilotNav && window.__tubePilotNav.getFocusedVideoInfo) ? window.__tubePilotNav.getFocusedVideoInfo() : ''; })()"
+                ) { raw ->
+                    val unwrapped = runCatching {
+                        if (raw != null && raw.startsWith("\"")) org.json.JSONTokener(raw).nextValue()?.toString().orEmpty() else raw.orEmpty()
+                    }.getOrDefault("")
+                    val info = runCatching { if (unwrapped.startsWith("{")) JSONObject(unwrapped) else null }.getOrNull()
+                    val vid = info?.optString("vid").orEmpty()
+                    if (vid.isNotBlank()) {
+                        longPressMenuTriggered = true
+                        TelemetryLogBuffer.record("KEY", "Long OK opened TV tile essence: $vid")
+                        toast("✨ Суть выбранного ролика...")
+                        summarizeVideoByIdFromFeed(
+                            vid,
+                            info?.optString("title").orEmpty().ifBlank { "YouTube видео" },
+                            info?.optString("url").orEmpty()
+                        )
+                        return@evaluateJavascript
+                    }
+                    if (prefs.longPressMenuEnabled) {
+                        longPressMenuTriggered = true
+                        openTvMenu()
+                    }
+                }
+                return@Runnable
+            }
             wv.evaluateJavascript("window.__tubePilotNav && window.__tubePilotNav.openContextMenu ? window.__tubePilotNav.openContextMenu() : JSON.stringify({opened:false})") { raw ->
                 val unwrapped = runCatching {
                     if (raw != null && raw.startsWith("\"")) JSONObject("{\"v\":$raw}").getString("v") else raw.orEmpty()
@@ -724,19 +756,42 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         readerStatus = findViewById(R.id.readerStatus)
         readerBody = findViewById(R.id.readerBody)
         readerChipsBar = findViewById(R.id.readerChipsBar)
+        readerFooterBar = findViewById(R.id.readerFooterBar)
         readerTimestampsScroll = findViewById(R.id.readerTimestampsScroll)
         readerTimestampsRow = findViewById(R.id.readerTimestampsRow)
         readerBody.setTextIsSelectable(false)
         readerBody.movementMethod = LinkMovementMethod.getInstance()
         btnReaderDock = findViewById(R.id.btnReaderDock)
+        btnReaderDetailed = findViewById(R.id.btnReaderDetailed)
+        btnReaderFull = findViewById(R.id.btnReaderFull)
         btnReaderOpenVideo = findViewById(R.id.btnReaderOpenVideo)
+        btnReaderBackToFeed = findViewById(R.id.btnReaderBackToFeed)
         btnReaderRefresh = findViewById(R.id.btnReaderRefresh)
+        btnReaderDetailed.setOnClickListener {
+            runPresetSummary("detailed", PromptBuilder.DETAILED_SUMMARY_TASK)
+        }
+        btnReaderFull.setOnClickListener {
+            runPresetSummary("full", PromptBuilder.FULL_SUMMARY_TASK)
+        }
+        btnReaderBackToFeed.setOnClickListener { closeReader() }
         btnReaderOpenVideo.setOnClickListener {
-            val u = activeFeedVideoUrl.trim()
+            val vid = activeReaderVideoId.trim()
+            val cur = youtubeWebView.url.orEmpty()
+            val u = if (cur.contains("youtube.com/tv") && vid.isNotBlank()) {
+                "https://www.youtube.com/tv#/watch?v=$vid"
+            } else {
+                activeFeedVideoUrl.trim().ifBlank {
+                    if (vid.isNotBlank()) "https://www.youtube.com/watch?v=$vid" else ""
+                }
+            }
             if (u.isNotBlank()) {
                 closeReader()
                 switchToYouTube()
-                youtubeWebView.loadUrl(u)
+                if (cur.contains("youtube.com/tv") && vid.isNotBlank()) {
+                    youtubeWebView.evaluateJavascript("location.hash = '#/watch?v=$vid';", null)
+                } else {
+                    youtubeWebView.loadUrl(u)
+                }
             }
         }
         btnReaderExecuteActions = findViewById(R.id.btnReaderExecuteActions)
@@ -1148,12 +1203,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 analyzeYouTubeFullPageAndComments(forceRefresh = true)
                 return@setOnClickListener
             }
-            val cachedTr = lastTranscriptJson
-            val activeVid = extractVideoIdFromUrl(youtubeWebView.url.orEmpty())
+            val targetVid = activeReaderVideoId.ifBlank { extractVideoIdFromUrl(youtubeWebView.url.orEmpty()) }
+            val cachedTr = (if (targetVid.isNotBlank()) transcriptCache[targetVid] else null) ?: lastTranscriptJson
             if (cachedTr != null && cachedTr.optBoolean("ok", false) &&
-                (activeVid.isBlank() || cachedTr.optString("videoId") == activeVid)
+                (targetVid.isBlank() || cachedTr.optString("videoId") == targetVid)
             ) {
                 summarizeTranscript(cachedTr, lastSummaryTask, forceRefresh = true, preset = activeSummaryPreset)
+            } else if (activeFeedVideoUrl.isNotBlank() && targetVid.isNotBlank()) {
+                summarizeVideoByIdFromFeed(targetVid, readerTitle.text.toString(), activeFeedVideoUrl, customTask = lastSummaryTask, preset = activeSummaryPreset, forceRefresh = true)
             } else {
                 readCurrentTranscript(sendToAiAfter = true, customQuestion = lastSummaryTask, forceRefresh = true, preset = activeSummaryPreset)
             }
@@ -1185,9 +1242,6 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
         findViewById<Button>(R.id.chipTldr).setOnClickListener {
             runPresetSummary("tldr", PromptBuilder.CLASSIC_SUMMARY_TASK)
-        }
-        findViewById<Button>(R.id.chipFull).setOnClickListener {
-            runPresetSummary("full", PromptBuilder.DETAILED_SUMMARY_TASK)
         }
         findViewById<Button>(R.id.chipChapters).setOnClickListener {
             runPresetSummary("chapters", PromptBuilder.CHAPTERS_TASK)
@@ -3870,7 +3924,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private fun updateReaderPresetChipsUi(activePreset: String?) {
         val pairs = listOf(
             "tldr" to R.id.chipTldr,
-            "full" to R.id.chipFull,
+            "detailed" to R.id.btnReaderDetailed,
+            "full" to R.id.btnReaderFull,
             "chapters" to R.id.chipChapters,
             "comments" to R.id.chipComments,
             "ask" to R.id.chipAsk
@@ -4317,6 +4372,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             readerStatus.visibility = View.GONE
         }
         readerChipsBar.visibility = if (showChips) View.VISIBLE else View.GONE
+        readerFooterBar.visibility = if (showChips) View.VISIBLE else View.GONE
         if (readerOverlay.visibility != View.VISIBLE) {
             readerReturnFocusView = window?.decorView?.findFocus() ?: currentFocus
         }
@@ -4340,6 +4396,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 title.startsWith("Описание", ignoreCase = true)
             ) {
                 readerScroll.requestFocus()
+            } else if (readerFooterBar.visibility == View.VISIBLE) {
+                btnReaderDetailed.requestFocus()
             } else {
                 findViewById<Button>(R.id.btnReaderClose).requestFocus()
             }
@@ -4367,7 +4425,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 val pct = ((targetY.coerceIn(0, maxScroll).toFloat() / maxScroll.toFloat()) * 100f).toInt()
                 val base = readerStatus.text?.toString()?.substringBefore(" • Прокрутка")?.trim().orEmpty()
                 val prefix = if (base.isNotBlank()) "$base • " else ""
-                readerStatus.text = "${prefix}Прокрутка: $pct% (↓/↑ читать • BACK — назад)"
+                readerStatus.text = "${prefix}Прокрутка: $pct% (↓/↑ читать • ниже кнопки)"
                 readerStatus.visibility = View.VISIBLE
             }
         }
@@ -4378,8 +4436,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 updateScrollHint(nextY)
                 return true
             }
-            updateScrollHint(maxScroll)
-            return true
+            // Allow DPAD_DOWN at bottom (or when text fits without scrolling) to move down to footer buttons!
+            return false
         }
         if (code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_PAGE_UP) {
             if (readerScroll.canScrollVertically(-1) && readerScroll.scrollY > 4) {
@@ -5295,14 +5353,58 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun runPresetSummary(preset: String, promptTask: String) {
-        val activeVid = extractVideoIdFromUrl(youtubeWebView.url.orEmpty())
-        val cachedTr = transcriptCache[activeVid] ?: lastTranscriptJson
+        val targetVid = activeReaderVideoId.ifBlank { extractVideoIdFromUrl(youtubeWebView.url.orEmpty()) }
+        val provider = WebAiProviderRegistry.getById(prefs.selectedProviderId, prefs.customWebAiUrl)
+        if (targetVid.isNotBlank()) {
+            val cachedSummary = summaryCache.get(targetVid, provider.id, preset)
+            if (cachedSummary != null) {
+                openReader(
+                    title = "${cachedSummary.providerName}: ${cachedSummary.title}",
+                    body = cachedSummary.text,
+                    status = "Пульт: ◀▶ выбор • OK — нажать • BACK — назад",
+                    showSendToAi = false,
+                    showRefresh = true,
+                    showChips = true,
+                    dockable = true
+                )
+                activeReaderVideoId = targetVid
+                activeReaderKind = "ai"
+                activeSummaryPreset = preset
+                lastSummaryTask = promptTask
+                updateReaderPresetChipsUi(preset)
+                if (activeFeedVideoUrl.isNotBlank()) btnReaderOpenVideo.visibility = View.VISIBLE
+                focusReaderPresetResult(preset)
+                return
+            }
+        }
+        val cachedTr = (if (targetVid.isNotBlank()) transcriptCache[targetVid] else null) ?: lastTranscriptJson
         if (cachedTr != null && cachedTr.optBoolean("ok", false) &&
-            (activeVid.isBlank() || cachedTr.optString("videoId") == activeVid)
+            (targetVid.isBlank() || cachedTr.optString("videoId") == targetVid)
         ) {
             summarizeTranscript(cachedTr, promptTask, forceRefresh = false, preset = preset)
+            if (activeFeedVideoUrl.isNotBlank()) btnReaderOpenVideo.visibility = View.VISIBLE
+        } else if (targetVid.isNotBlank() && activeFeedVideoUrl.isNotBlank()) {
+            summarizeVideoByIdFromFeed(targetVid, readerTitle.text.toString(), activeFeedVideoUrl, customTask = promptTask, preset = preset, forceRefresh = false)
         } else {
             readCurrentTranscript(sendToAiAfter = true, customQuestion = promptTask, preset = preset)
+        }
+    }
+
+    private fun focusReaderPresetResult(preset: String) {
+        val readerScroll = findViewById<ScrollView>(R.id.readerScroll)
+        mainHandler.post {
+            if (readerOverlay.visibility != View.VISIBLE) return@post
+            if ((preset == "detailed" || preset == "full" || preset == "chapters" || preset == "comments") &&
+                readerScroll != null && readerScroll.canScrollVertically(1)
+            ) {
+                readerScroll.requestFocus()
+            } else if (readerFooterBar.visibility == View.VISIBLE) {
+                when (preset) {
+                    "detailed" -> btnReaderFull.requestFocus()
+                    "full" -> if (btnReaderOpenVideo.visibility == View.VISIBLE) btnReaderOpenVideo.requestFocus() else btnReaderBackToFeed.requestFocus()
+                    else -> btnReaderDetailed.requestFocus()
+                }
+            }
         }
     }
 
@@ -5612,7 +5714,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun summarizeVideoByIdFromFeed(videoId: String, rawTitle: String, rawUrl: String) {
+    private fun summarizeVideoByIdFromFeed(
+        videoId: String,
+        rawTitle: String,
+        rawUrl: String,
+        customTask: String = PromptBuilder.CLASSIC_SUMMARY_TASK,
+        preset: String = "tldr",
+        forceRefresh: Boolean = false
+    ) {
         val cleanVid = videoId.trim()
         if (cleanVid.isBlank()) return
         if (!isMainYouTubeVisible()) switchToYouTube()
@@ -5622,32 +5731,35 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val videoUrl = rawUrl.trim().ifBlank { "https://www.youtube.com/watch?v=$cleanVid" }
         activeFeedVideoUrl = videoUrl
         activeReaderVideoId = cleanVid
-        activeSummaryPreset = "tldr"
-        lastSummaryTask = PromptBuilder.CLASSIC_SUMMARY_TASK
+        activeSummaryPreset = preset
+        lastSummaryTask = customTask
         val provider = WebAiProviderRegistry.getById(prefs.selectedProviderId, prefs.customWebAiUrl)
 
-        val cachedSummary = summaryCache.get(cleanVid, provider.id, "tldr")
-        if (cachedSummary != null) {
-            openReader(
-                title = "${cachedSummary.providerName}: ${cachedSummary.title.ifBlank { title }}",
-                body = cachedSummary.text,
-                status = "Из кэша (${cachedSummary.providerName}) • Нажмите ▶ Смотреть чтобы открыть ролик",
-                showSendToAi = false,
-                showRefresh = true,
-                showChips = true,
-                dockable = true
-            )
-            activeReaderVideoId = cleanVid
-            activeReaderKind = "ai"
-            updateReaderPresetChipsUi("tldr")
-            btnReaderOpenVideo.visibility = View.VISIBLE
-            return
+        if (!forceRefresh) {
+            val cachedSummary = summaryCache.get(cleanVid, provider.id, preset)
+            if (cachedSummary != null) {
+                openReader(
+                    title = "${cachedSummary.providerName}: ${cachedSummary.title.ifBlank { title }}",
+                    body = cachedSummary.text,
+                    status = "Пульт: ◀▶ выбор • OK — нажать • BACK — к роликам",
+                    showSendToAi = false,
+                    showRefresh = true,
+                    showChips = true,
+                    dockable = true
+                )
+                activeReaderVideoId = cleanVid
+                activeReaderKind = "ai"
+                updateReaderPresetChipsUi(preset)
+                btnReaderOpenVideo.visibility = View.VISIBLE
+                focusReaderPresetResult(preset)
+                return
+            }
         }
 
         val cachedTr = transcriptCache[cleanVid]
         if (cachedTr != null && cachedTr.optBoolean("ok", false)) {
             lastTranscriptJson = cachedTr
-            summarizeTranscript(cachedTr, PromptBuilder.CLASSIC_SUMMARY_TASK, forceRefresh = false, preset = "tldr")
+            summarizeTranscript(cachedTr, customTask, forceRefresh = forceRefresh, preset = preset)
             btnReaderOpenVideo.visibility = View.VISIBLE
             return
         }
@@ -5663,7 +5775,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         )
         activeReaderVideoId = cleanVid
         activeReaderKind = "ai"
-        updateReaderPresetChipsUi("tldr")
+        updateReaderPresetChipsUi(preset)
         btnReaderOpenVideo.visibility = View.VISIBLE
 
         lifecycleScope.launch {
@@ -5692,7 +5804,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             lastTranscriptJson = res
             transcriptCache[cleanVid] = res
             applyBadgeUi()
-            summarizeTranscript(res, PromptBuilder.CLASSIC_SUMMARY_TASK, forceRefresh = false, preset = "tldr")
+            summarizeTranscript(res, customTask, forceRefresh = forceRefresh, preset = preset)
             btnReaderOpenVideo.visibility = View.VISIBLE
         }
     }
@@ -5736,6 +5848,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 activeReaderVideoId = activeVideoId
                 activeReaderKind = "ai"
                 updateReaderPresetChipsUi(preset)
+                focusReaderPresetResult(preset)
                 return
             }
         }
@@ -5860,6 +5973,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 activeReaderVideoId = videoId
                 activeReaderKind = "ai"
                 updateReaderPresetChipsUi(preset)
+                focusReaderPresetResult(preset)
                 return
             }
         }
@@ -5990,8 +6104,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     )
                     applyBadgeUi()
                 }
-                readerStatus.text = "Готово (${provider.name}, $modeTag) • Нажмите [MM:SS] для перемотки"
+                readerStatus.text = if (preset == "tldr") {
+                    "Пульт: ◀▶ выбор кнопки • OK — нажать • BACK — к роликам"
+                } else {
+                    "Готово (${provider.name}, $modeTag) • Нажмите [MM:SS] или ↓↑ для чтения"
+                }
                 setFormattedReaderText(finalResult.text, formatMarkdown = true)
+                focusReaderPresetResult(preset)
                 if (prefs.autoReadTts) {
                     toggleTtsReading()
                 }

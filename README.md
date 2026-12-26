@@ -18,11 +18,11 @@
 
 ## Key Capabilities
 
-| Area | What TubePilot TV Provides (`v0.17.24`) |
+| Area | What TubePilot TV Provides (`v0.17.25`) |
 |---|---|
-| **Universal D-Pad Navigation & Grab-and-Drag Mouse (`tv_nav.js v44`, `CursorOverlayView`)** | Crisp spatial highlight ring across **Desktop**, **Mobile (`m.youtube.com`)**, and **Smart TV (`youtube.com/tv`)** YouTube, plus a virtual mouse cursor (`🖱`) with **Grab & Drag (`🖐`)** mode (long-press `OK` or toolbar toggle dispatches `ACTION_DOWN` → precision `ACTION_MOVE` → `ACTION_UP` so TV remote users can smoothly drag sliders/objects manually) and direct `±10s` Player mode. Includes C++ `checkVisibility` visibility fast-paths, deduplicated feed cards, action-row traversal, bottom-sheet `BACK` handling without traps, and `UP`-edge jump to the Top Toolbar. |
+| **Universal D-Pad Navigation & Grab-and-Drag Mouse (`tv_nav.js v45`, `CursorOverlayView`)** | Crisp spatial highlight ring across **Desktop**, **Mobile (`m.youtube.com`)**, and **Smart TV (`youtube.com/tv`)** YouTube (with direct D-Pad focus onto each feed card's `✨ Суть` button in Desktop/Mobile and long-press `OK` / top-bar tile essence on Smart TV), plus a virtual mouse cursor (`🖱`) with **Grab & Drag (`🖐`)** mode and direct `±10s` Player mode. |
 | **Live AI Subtitle Voice Dubbing (`🗣`)** | Works across **Desktop**, **Mobile**, **TV (`youtube.com/tv`)**, **Shorts**, **Fullscreen**, **Split-Screen**, **`Media3 SurfaceView` player**, and arbitrary HTML5 `<video>` / article tabs. Uses `SubtitleCueMatcher` + Android `TextToSpeech` with auto-translated tracks (`tlang=ru`), Male/Female offline/network voice picker, speed (`0.85x–1.6x`), and original video audio ducking (`0%–100%`). |
-| **Feed-Wide & Video `✨ Суть` Button (`yt_transcript.js`, `tv_nav.js v44`)** | Always-visible `✨ Суть` badge anchored over the top-right thumbnail of **every video card in YouTube feeds across all 3 modes (Desktop, Mobile, Smart TV)** and over active video players/fullscreen (`tv#/watch` instant SPA sync included). One click via D-Pad, toolbar `✨ Суть`, or pointer fetches captions directly without opening/pausing the video and opens a translucent overlay summary right over the picture (`📝 Brief`, `📖 Detailed`, `⏱ Clickable [MM:SS] Timestamps`, `💭 +Comments`, `💬 Ask`, plus `▶ Watch`). |
+| **Feed-Wide & Video `✨ Суть` Button (`yt_transcript.js`, `tv_nav.js v45`)** | Always-visible `✨ Суть` badge anchored over the top-right thumbnail of **every video card in YouTube feeds across all 3 modes (Desktop, Mobile, Smart TV)** and over active video players/fullscreen (`tv#/watch` instant SPA sync included). First view opens a **scroll-free 2–3 sentence summary** directly over the screen with D-Pad-focused action buttons right below: **`📖 Суть подробнее`**, **`📚 Суть полностью`**, **`▶ Смотреть`**, and **`◀ Назад`**, plus `⏱ Timestamps`, `💭 +Comments`, and `💬 Ask`. |
 | **Lazy Background Web-AI Pool (`WebAiPoolManager`)** | Reuses signed-in cookies for `DeepSeek`, `Claude`, `ChatGPT`, `Qwen`, `Gemini`, `Grok`, or any OpenAI-compatible API, capping concurrent alive tabs (default `1` on ≤ 2.5 GB RAM TV boxes). |
 | **Split-Screen Multitasking (`⊞`)** | Open **2, 3, or 4** tabs side-by-side (`1×2`, `1+2`, `2×2`)—e.g. YouTube + Google Search + DeepSeek—and switch panes from the compact top bar without overlapping video buttons. |
 | **Fast Ad/Tracker Stripping & DOM Virtualization (`AdTrackBlocker`)** | Lightweight in-process `204` blocker for `doubleclick.net`, `googlesyndication.com`, `googleadservices.com`, `/pagead/`, `/api/stats/ads`, `/api/stats/qoe`, `/api/stats/atr`, `/youtubei/v1/log_event`, `/ptracking`, and `play.google.com/log` (preserving `googlevideo.com`, `watchtime`, transcripts, and auth), paired with `content-visibility: auto` card/comment virtualization and zero-ripple/zero-shadow CSS on low-end TV GPUs. |
@@ -38,7 +38,7 @@
 
 ## Quick Start / Installation
 
-1. Download **`tubepilot-tv-v0.17.24-debug.apk`** from [**Releases**](https://github.com/LeonidYasin/tubepilot-tv/releases/latest).
+1. Download **`tubepilot-tv-v0.17.25-debug.apk`** from [**Releases**](https://github.com/LeonidYasin/tubepilot-tv/releases/latest).
 2. Install on your **Android TV** box (`Xiaomi Mi Box 4`, `Vontar X3`, etc.) or **Android Phone**.
 3. Open **Auto UA Profile** (switches cleanly between Desktop/TV in landscape and Mobile `m.youtube.com` in portrait) or pick `ПК` / `Мобильный` / `ТВ` from the Top Bar.
 4. Hold **BACK** (`> 0.5s`) or press **`☰`** to open the TV Menu, choose your **D-Pad / Cursor / Player** remote mode, configure **🗣 Live Voice Dubbing**, or copy the LAN OTA token.

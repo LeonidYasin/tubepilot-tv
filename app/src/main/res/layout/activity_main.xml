@@ -1525,26 +1525,6 @@
                     android:textSize="13sp" />
 
                 <androidx.appcompat.widget.AppCompatButton
-                    android:id="@+id/btnReaderOpenVideo"
-                    android:layout_width="wrap_content"
-                    android:layout_height="30dp"
-                    android:layout_marginEnd="5dp"
-                    android:background="@drawable/tv_button_bg"
-                    android:focusable="true"
-                    android:gravity="center"
-                    android:minHeight="0dp"
-                    android:paddingStart="9dp"
-                    android:paddingTop="0dp"
-                    android:paddingEnd="9dp"
-                    android:paddingBottom="0dp"
-                    android:text="▶ Смотреть"
-                    android:textAllCaps="false"
-                    android:textColor="@color/tv_focus"
-                    android:textSize="11sp"
-                    android:textStyle="bold"
-                    android:visibility="gone" />
-
-                <androidx.appcompat.widget.AppCompatButton
                     android:id="@+id/btnReaderRefresh"
                     android:layout_width="34dp"
                     android:layout_height="30dp"
@@ -1679,24 +1659,7 @@
                         android:paddingTop="0dp"
                         android:paddingEnd="9dp"
                         android:paddingBottom="0dp"
-                        android:text="📝 Суть"
-                        android:textAllCaps="false"
-                        android:textColor="@color/tv_text_primary"
-                        android:textSize="11sp" />
-
-                    <androidx.appcompat.widget.AppCompatButton
-                        android:id="@+id/chipFull"
-                        android:layout_width="wrap_content"
-                        android:layout_height="28dp"
-                        android:layout_marginEnd="5dp"
-                        android:background="@drawable/tv_button_bg"
-                        android:focusable="true"
-                        android:minHeight="0dp"
-                        android:paddingStart="9dp"
-                        android:paddingTop="0dp"
-                        android:paddingEnd="9dp"
-                        android:paddingBottom="0dp"
-                        android:text="📖 Подробно"
+                        android:text="📝 Кратко"
                         android:textAllCaps="false"
                         android:textColor="@color/tv_text_primary"
                         android:textSize="11sp" />
@@ -1799,6 +1762,93 @@
                     android:textColor="@color/tv_text_primary"
                     android:textSize="14sp" />
             </ScrollView>
+
+            <HorizontalScrollView
+                android:id="@+id/readerFooterBar"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:scrollbars="none"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/btnReaderDetailed"
+                        android:layout_width="wrap_content"
+                        android:layout_height="34dp"
+                        android:layout_marginEnd="6dp"
+                        android:background="@drawable/tv_button_bg"
+                        android:focusable="true"
+                        android:minHeight="0dp"
+                        android:paddingStart="11dp"
+                        android:paddingTop="0dp"
+                        android:paddingEnd="11dp"
+                        android:paddingBottom="0dp"
+                        android:text="📖 Суть подробнее"
+                        android:textAllCaps="false"
+                        android:textColor="@color/tv_text_primary"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/btnReaderFull"
+                        android:layout_width="wrap_content"
+                        android:layout_height="34dp"
+                        android:layout_marginEnd="6dp"
+                        android:background="@drawable/tv_button_bg"
+                        android:focusable="true"
+                        android:minHeight="0dp"
+                        android:paddingStart="11dp"
+                        android:paddingTop="0dp"
+                        android:paddingEnd="11dp"
+                        android:paddingBottom="0dp"
+                        android:text="📚 Суть полностью"
+                        android:textAllCaps="false"
+                        android:textColor="@color/tv_text_primary"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/btnReaderOpenVideo"
+                        android:layout_width="wrap_content"
+                        android:layout_height="34dp"
+                        android:layout_marginEnd="6dp"
+                        android:background="@drawable/tv_button_bg"
+                        android:focusable="true"
+                        android:minHeight="0dp"
+                        android:paddingStart="11dp"
+                        android:paddingTop="0dp"
+                        android:paddingEnd="11dp"
+                        android:paddingBottom="0dp"
+                        android:text="▶ Смотреть"
+                        android:textAllCaps="false"
+                        android:textColor="@color/tv_focus"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:visibility="gone" />
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/btnReaderBackToFeed"
+                        android:layout_width="wrap_content"
+                        android:layout_height="34dp"
+                        android:background="@drawable/tv_button_bg"
+                        android:focusable="true"
+                        android:minHeight="0dp"
+                        android:paddingStart="11dp"
+                        android:paddingTop="0dp"
+                        android:paddingEnd="11dp"
+                        android:paddingBottom="0dp"
+                        android:text="◀ Назад"
+                        android:textAllCaps="false"
+                        android:textColor="@color/tv_text_primary"
+                        android:textSize="12sp" />
+                </LinearLayout>
+            </HorizontalScrollView>
         </LinearLayout>
     </FrameLayout>
 
