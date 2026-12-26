@@ -171,16 +171,16 @@
                     android:layout_height="34dp"
                     android:layout_marginEnd="3dp"
                     android:background="@drawable/tv_button_bg"
-                    android:contentDescription="ИИ саммари"
+                    android:contentDescription="Краткая суть и ИИ-резюме ролика"
                     android:focusable="true"
                     android:gravity="center"
-                    android:minWidth="46dp"
+                    android:minWidth="56dp"
                     android:minHeight="0dp"
                     android:paddingStart="7dp"
                     android:paddingTop="0dp"
                     android:paddingEnd="7dp"
                     android:paddingBottom="0dp"
-                    android:text="✨ ИИ"
+                    android:text="✨ Суть"
                     android:textAllCaps="false"
                     android:textColor="@color/tv_text_primary"
                     android:textSize="12sp" />
@@ -490,30 +490,6 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent" />
 
-            <!-- Floating quick Gemini-style summary pill shown in top-right ONLY when toolbar is hidden (keeps bottom Shorts captions clear) -->
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/btnQuickSummaryBadge"
-                android:layout_width="wrap_content"
-                android:layout_height="32dp"
-                android:layout_gravity="top|end"
-                android:layout_marginTop="52dp"
-                android:layout_marginEnd="10dp"
-                android:alpha="0.88"
-                android:background="@drawable/tv_button_bg"
-                android:focusable="true"
-                android:gravity="center"
-                android:minHeight="0dp"
-                android:paddingStart="10dp"
-                android:paddingTop="0dp"
-                android:paddingEnd="10dp"
-                android:paddingBottom="0dp"
-                android:text="✨ Саммари"
-                android:textAllCaps="false"
-                android:textColor="@color/tv_focus"
-                android:textSize="12sp"
-                android:textStyle="bold"
-                android:visibility="gone" />
-
             <!-- Minimal floating chip shown ONLY when topToolbar is hidden (e.g. TV mode) -->
             <TextView
                 android:id="@+id/hudPill"
@@ -543,6 +519,31 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:background="#000000"
+        android:visibility="gone" />
+
+    <!-- Floating quick "✨ Суть" badge anchored over the top-right corner of the active video picture -->
+    <androidx.appcompat.widget.AppCompatButton
+        android:id="@+id/btnQuickSummaryBadge"
+        android:layout_width="wrap_content"
+        android:layout_height="30dp"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="10dp"
+        android:layout_marginEnd="12dp"
+        android:alpha="0.92"
+        android:background="@drawable/tv_summary_pill_bg"
+        android:focusable="true"
+        android:gravity="center"
+        android:minWidth="0dp"
+        android:minHeight="0dp"
+        android:paddingStart="11dp"
+        android:paddingTop="0dp"
+        android:paddingEnd="11dp"
+        android:paddingBottom="0dp"
+        android:text="✨ Суть"
+        android:textAllCaps="false"
+        android:textColor="@color/tv_focus"
+        android:textSize="12sp"
+        android:textStyle="bold"
         android:visibility="gone" />
 
     <!-- Native Media3 ExoPlayer + SurfaceView fullscreen host (0-drop hardware video plane) -->
@@ -1483,7 +1484,7 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:layout_margin="8dp"
-            android:background="#F5111827"
+            android:background="@drawable/tv_reader_overlay_bg"
             android:clickable="true"
             android:focusable="true"
             android:orientation="vertical"

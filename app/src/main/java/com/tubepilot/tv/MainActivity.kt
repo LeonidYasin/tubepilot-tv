@@ -237,6 +237,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private var lastActionTargetTabIds: List<String> = emptyList()
     private var lastActionTaskText: String = ""
     private var cachedVideoBottomInRootPx: Int = -1
+    private var cachedVideoTopInRootPx: Int = -1
+    private var cachedVideoRightInRootPx: Int = -1
     private var readerDockedMode = true
     private var lastSummaryTask: String = PromptBuilder.DEFAULT_SUMMARY_TASK
     private var activeReaderVideoId: String = ""
@@ -3924,49 +3926,85 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         if (!::btnQuickSummaryBadge.isInitialized || !::tbSummarize.isInitialized) return
         val url = youtubeWebView.url.orEmpty()
         val onVideo = isYouTubeVideoUrl(url)
+        if (!onVideo) {
+            cachedVideoTopInRootPx = -1
+            cachedVideoRightInRootPx = -1
+            cachedVideoBottomInRootPx = -1
+        }
         val vid = if (onVideo) extractVideoIdFromUrl(url) else ""
         val hasSummary = onVideo && summaryCache.getLatestForVideo(vid) != null
         val hasTranscript = onVideo && transcriptCache.containsKey(vid)
 
-        // Highlight the top toolbar button cleanly without covering bottom video/Shorts captions
+        // Highlight the top toolbar button cleanly
         when {
             hasSummary -> {
-                tbSummarize.text = "✨ ✓"
+                tbSummarize.text = "✨ Суть ✓"
                 tbSummarize.setTextColor(ContextCompat.getColor(this, R.color.tv_focus))
             }
             hasTranscript -> {
-                tbSummarize.text = "✨ ИИ•"
+                tbSummarize.text = "✨ Суть•"
                 tbSummarize.setTextColor(ContextCompat.getColor(this, R.color.tv_focus))
             }
             else -> {
-                tbSummarize.text = "✨ ИИ"
+                tbSummarize.text = "✨ Суть"
                 tbSummarize.setTextColor(ContextCompat.getColor(this, R.color.tv_text_primary))
             }
         }
 
-        // Show floating top-right pill ONLY when top toolbar is hidden (TV mode), never overlapping Shorts bottom
+        // Always show floating top-right "✨ Суть" badge over every active video (including fullscreen & visible toolbar)
         val canShowFloating = onVideo &&
-            !prefs.showTopToolbar &&
             isMainYouTubeVisible() &&
-            customView == null &&
+            !isNativePlayerVisible() &&
             readerOverlay.visibility != View.VISIBLE &&
             tvMenuOverlay.visibility != View.VISIBLE &&
-            tabsOverlay.visibility != View.VISIBLE
+            tabsOverlay.visibility != View.VISIBLE &&
+            tvModalOverlay.visibility != View.VISIBLE
         if (!canShowFloating) {
             btnQuickSummaryBadge.visibility = View.GONE
             return
         }
         when {
             hasSummary -> {
-                btnQuickSummaryBadge.text = "✨ Саммари готово"
-                btnQuickSummaryBadge.visibility = View.VISIBLE
+                btnQuickSummaryBadge.text = "✨ Суть ✓"
+                btnQuickSummaryBadge.setTextColor(ContextCompat.getColor(this, R.color.tv_focus))
             }
             hasTranscript -> {
-                btnQuickSummaryBadge.text = "✨ Саммари"
-                btnQuickSummaryBadge.visibility = View.VISIBLE
+                btnQuickSummaryBadge.text = "✨ Суть •"
+                btnQuickSummaryBadge.setTextColor(ContextCompat.getColor(this, R.color.tv_focus))
             }
-            else -> btnQuickSummaryBadge.visibility = View.GONE
+            else -> {
+                btnQuickSummaryBadge.text = "✨ Суть"
+                btnQuickSummaryBadge.setTextColor(0xFFF8FAFC.toInt())
+            }
         }
+        applyQuickBadgePosition()
+        btnQuickSummaryBadge.visibility = View.VISIBLE
+    }
+
+    private fun applyQuickBadgePosition() {
+        val lp = (btnQuickSummaryBadge.layoutParams as? FrameLayout.LayoutParams)
+            ?: FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        val dm = resources.displayMetrics
+        val padPx = (10 * dm.density).toInt()
+        val rootW = (rootContainer.width - rootContainer.paddingLeft - rootContainer.paddingRight)
+            .takeIf { it > 0 } ?: (dm.widthPixels - sysInsetLeft - sysInsetRight)
+        val toolbarOffsetPx = if (customView == null && prefs.showTopToolbar && ::topToolbar.isInitialized) {
+            (topToolbar.height + addressBar.height).takeIf { it > 0 } ?: (62 * dm.density).toInt()
+        } else {
+            0
+        }
+        lp.gravity = Gravity.TOP or Gravity.END
+        if (customView == null && cachedVideoRightInRootPx > (140 * dm.density).toInt() && cachedVideoTopInRootPx >= 0) {
+            lp.topMargin = maxOf(toolbarOffsetPx + padPx, cachedVideoTopInRootPx + padPx)
+            lp.rightMargin = (rootW - cachedVideoRightInRootPx + padPx).coerceIn(padPx, (rootW * 0.55f).toInt())
+        } else {
+            lp.topMargin = toolbarOffsetPx + padPx
+            lp.rightMargin = (12 * dm.density).toInt()
+        }
+        btnQuickSummaryBadge.layoutParams = lp
     }
 
     private fun isYouTubeVideoUrl(url: String): Boolean {
@@ -4020,14 +4058,18 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         if (!prefs.autoPrefetchTranscript) {
+            refreshVideoBottomMeasurement()
             return
         }
         if (videoId == lastPrefetchedVideoId && transcriptCache.containsKey(videoId)) {
+            refreshVideoBottomMeasurement()
             return
         }
         prefetchJob?.cancel()
         prefetchJob = lifecycleScope.launch {
-            delay(1_600L)
+            delay(900L)
+            refreshVideoBottomMeasurement()
+            delay(700L)
             val currentVid = extractVideoIdFromUrl(youtubeWebView.url.orEmpty())
             if (currentVid != videoId || webAiPool.visibleProviderId != null) return@launch
             lastPrefetchedVideoId = videoId
@@ -4146,15 +4188,37 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun refreshVideoBottomMeasurement() {
-        val js = "(function(){var v=document.querySelector('video');if(!v)return -1;var r=v.getBoundingClientRect();return r.height>40?Math.round(r.bottom):-1;})()"
+        val js = """
+            (function(){
+              var v = document.querySelector('video');
+              if (!v) return '';
+              var r = v.getBoundingClientRect();
+              if (r.width < 100 || r.height < 50) return '';
+              return Math.round(r.left) + ',' + Math.round(r.top) + ',' + Math.round(r.right) + ',' + Math.round(r.bottom);
+            })()
+        """.trimIndent()
         youtubeWebView.evaluateJavascript(js) { raw ->
-            val cssBottom = raw?.trim()?.toFloatOrNull() ?: -1f
-            if (cssBottom > 60f) {
+            val clean = raw?.trim('"', ' ', '\n', '\r').orEmpty()
+            val parts = clean.split(',').mapNotNull { it.trim().toFloatOrNull() }
+            if (parts.size == 4 && parts[3] > 60f) {
                 val dm = resources.displayMetrics
-                val frameTop = (youtubeWebView.parent as? View)?.top ?: 0
-                val pxBottom = frameTop + (cssBottom * dm.density).toInt()
-                if (pxBottom != cachedVideoBottomInRootPx) {
-                    cachedVideoBottomInRootPx = pxBottom
+                val locWv = IntArray(2)
+                val locRoot = IntArray(2)
+                youtubeWebView.getLocationInWindow(locWv)
+                rootContainer.getLocationInWindow(locRoot)
+                val dx = locWv[0] - locRoot[0]
+                val dy = locWv[1] - locRoot[1]
+                val pxTop = dy + (parts[1] * dm.density).toInt()
+                val pxRight = dx + (parts[2] * dm.density).toInt()
+                val pxBottom = dy + (parts[3] * dm.density).toInt()
+                val changed = (pxBottom != cachedVideoBottomInRootPx || pxTop != cachedVideoTopInRootPx || pxRight != cachedVideoRightInRootPx)
+                cachedVideoTopInRootPx = pxTop
+                cachedVideoRightInRootPx = pxRight
+                cachedVideoBottomInRootPx = pxBottom
+                if (changed) {
+                    if (btnQuickSummaryBadge.visibility == View.VISIBLE) {
+                        applyQuickBadgePosition()
+                    }
                     if (readerOverlay.visibility == View.VISIBLE && readerDockedMode) {
                         applyReaderLayout()
                     }
@@ -4165,7 +4229,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun applyReaderLayout() {
         val dm = resources.displayMetrics
-        val sideMarginPx = (4 * dm.density).toInt()
+        val sideMarginPx = (6 * dm.density).toInt()
         val fullMarginPx = (8 * dm.density).toInt()
         val lp = FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -4177,20 +4241,31 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             btnReaderDock.text = "◫"
         } else {
             val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+            val contentH = (rootContainer.height - rootContainer.paddingTop - rootContainer.paddingBottom)
+                .takeIf { it > 0 } ?: (dm.heightPixels - sysInsetTop - sysInsetBottom)
             if (isLandscape) {
                 val baseW = (rootContainer.width - rootContainer.paddingLeft - rootContainer.paddingRight)
                     .takeIf { it > 0 } ?: (dm.widthPixels - sysInsetLeft - sysInsetRight)
-                lp.width = (baseW * 0.45f).toInt().coerceAtLeast((320 * dm.density).toInt())
-                lp.height = ViewGroup.LayoutParams.MATCH_PARENT
-                lp.gravity = Gravity.END or Gravity.TOP or Gravity.BOTTOM
-                lp.setMargins(fullMarginPx, fullMarginPx, fullMarginPx, fullMarginPx)
+                val toolbarH = if (customView == null && prefs.showTopToolbar && ::topToolbar.isInitialized) {
+                    (topToolbar.height + addressBar.height).takeIf { it > 0 } ?: (62 * dm.density).toInt()
+                } else {
+                    0
+                }
+                val topOff = if (customView == null && cachedVideoTopInRootPx > toolbarH) {
+                    cachedVideoTopInRootPx + (6 * dm.density).toInt()
+                } else {
+                    toolbarH + (8 * dm.density).toInt()
+                }
+                lp.width = (baseW * 0.43f).toInt().coerceIn((320 * dm.density).toInt(), (540 * dm.density).toInt())
+                val ratioH = if (activeSummaryPreset == "tldr" && activeReaderKind == "ai") 0.68f else 0.78f
+                lp.height = (contentH * ratioH).toInt().coerceAtLeast((240 * dm.density).toInt())
+                lp.gravity = Gravity.TOP or Gravity.END
+                lp.setMargins(fullMarginPx, topOff, (10 * dm.density).toInt(), fullMarginPx)
             } else {
-                val contentH = (rootContainer.height - rootContainer.paddingTop - rootContainer.paddingBottom)
-                    .takeIf { it > 0 } ?: (dm.heightPixels - sysInsetTop - sysInsetBottom)
                 val playerClearancePx = (12 * dm.density).toInt()
                 val desiredHeight = if (cachedVideoBottomInRootPx > 0) {
                     val belowPlayer = contentH - cachedVideoBottomInRootPx - playerClearancePx
-                    val minH = (contentH * 0.36f).toInt()
+                    val minH = (contentH * 0.38f).toInt()
                     val maxH = (contentH * 0.56f).toInt()
                     belowPlayer.coerceIn(minH, maxH)
                 } else {
@@ -4199,7 +4274,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 lp.width = ViewGroup.LayoutParams.MATCH_PARENT
                 lp.height = desiredHeight.coerceAtLeast((220 * dm.density).toInt())
                 lp.gravity = Gravity.BOTTOM
-                lp.setMargins(sideMarginPx, 0, sideMarginPx, 0)
+                lp.setMargins(sideMarginPx, 0, sideMarginPx, sideMarginPx)
             }
             btnReaderDock.text = "⛶"
         }
@@ -6678,6 +6753,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             } else {
                 ViewGroup.FOCUS_BLOCK_DESCENDANTS
             }
+        }
+        if (::btnQuickSummaryBadge.isInitialized) {
+            btnQuickSummaryBadge.isFocusable = (top == null)
         }
     }
 

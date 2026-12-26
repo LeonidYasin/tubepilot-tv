@@ -326,7 +326,8 @@
       }
     }
 
-    // 3. Try YouTube InnerTube get_transcript using live ytcfg + ytInitialData
+    // 3. Try YouTube InnerTube get_transcript + captionTracks baseUrl using live ytcfg / playerResponse
+    let fetchedWatchHtml = "";
     if (!fullText && window.location.hostname.includes("youtube.com")) {
       try {
         const apiKey = window.ytcfg?.get?.("INNERTUBE_API_KEY") || "";
@@ -335,8 +336,8 @@
           let trParams = findTranscriptParamsInObject(window.ytInitialData);
           if (!trParams && videoId) {
             const htmlResp = await fetch(`${window.location.origin}/watch?v=${encodeURIComponent(videoId)}`, { credentials: "same-origin" }).catch(() => null);
-            const html = htmlResp && htmlResp.ok ? await htmlResp.text() : "";
-            const pm = html.match(/"getTranscriptEndpoint"\s*:\s*\{\s*"params"\s*:\s*"([^"]+)"/);
+            fetchedWatchHtml = htmlResp && htmlResp.ok ? await htmlResp.text() : "";
+            const pm = fetchedWatchHtml.match(/"getTranscriptEndpoint"\s*:\s*\{\s*"params"\s*:\s*"([^"]+)"/);
             if (pm) trParams = pm[1];
           }
           if (trParams) {
@@ -364,6 +365,55 @@
                 fullText = parts.join(includeTimestamps ? "\n" : " ");
                 segmentCount = parts.length;
                 source = "youtubei_get_transcript";
+              }
+            }
+          }
+        }
+      } catch (_) {}
+    }
+
+    // 3.5 Direct captionTracks baseUrl fetch (works even when CC is OFF and video is paused)
+    if (!fullText && window.location.hostname.includes("youtube.com")) {
+      try {
+        let tracks = null;
+        try {
+          const livePr = (mp && typeof mp.getPlayerResponse === "function" ? mp.getPlayerResponse() : null) || window.ytInitialPlayerResponse;
+          if (livePr && (!videoId || livePr?.videoDetails?.videoId === videoId)) {
+            tracks = livePr?.captions?.playerCaptionsTracklistRenderer?.captionTracks || null;
+          }
+        } catch (_) {}
+        if ((!tracks || !tracks.length) && videoId) {
+          if (!fetchedWatchHtml) {
+            const hr = await fetch(`${window.location.origin}/watch?v=${encodeURIComponent(videoId)}`, { credentials: "same-origin" }).catch(() => null);
+            fetchedWatchHtml = hr && hr.ok ? await hr.text() : "";
+          }
+          const tm = fetchedWatchHtml.match(/"captionTracks"\s*:\s*(\[[^\]]+\])/);
+          if (tm) {
+            try { tracks = JSON.parse(tm[1]); } catch (_) {}
+          }
+        }
+        if (Array.isArray(tracks) && tracks.length) {
+          const docLang = (document.documentElement.lang || "ru").toLowerCase().slice(0, 2);
+          const chosen =
+            tracks.find((t) => (t.languageCode || "").toLowerCase().startsWith(docLang) && t.kind !== "asr") ||
+            tracks.find((t) => (t.languageCode || "").toLowerCase().startsWith(docLang)) ||
+            tracks.find((t) => t.kind !== "asr") ||
+            tracks[0];
+          const base = chosen && chosen.baseUrl ? String(chosen.baseUrl) : "";
+          if (base) {
+            const tryUrls = base.indexOf("fmt=") >= 0 ? [base] : [base + "&fmt=json3", base];
+            for (const u of tryUrls) {
+              const r = await fetch(u, { credentials: "same-origin" }).catch(() => null);
+              if (r && r.ok) {
+                const body = await r.text();
+                const parsed = parseTimedTextBody(body, includeTimestamps);
+                if (parsed) {
+                  fullText = parsed.text;
+                  segmentCount = parsed.count;
+                  source = `caption_track_${parsed.format}`;
+                  language = chosen.languageCode || language;
+                  break;
+                }
               }
             }
           }
