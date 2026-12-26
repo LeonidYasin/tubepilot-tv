@@ -1225,6 +1225,10 @@
       }, 180);
       return JSON.stringify({ ok: true, hitTopEdge: false, hitBottomEdge: false, wokeControls: true });
     }
+    if (findBlockingChallengeIframe()) {
+      clearFocusRing();
+      return JSON.stringify({ ok: false, blockedByIframe: true, hitTopEdge: (dir === "up"), reason: "blocking_iframe" });
+    }
     const items = collectCandidates();
     if (!items.length) {
       if (dir === "up" && !canScrollUp()) {
@@ -1997,6 +2001,40 @@
     }
   }
 
+  function findBlockingChallengeIframe() {
+    try {
+      if (location.hostname.indexOf("youtube.com") !== -1) return null;
+      const frames = document.querySelectorAll("iframe");
+      for (let i = 0; i < frames.length; i++) {
+        const f = frames[i];
+        const r = f.getBoundingClientRect();
+        if (r.width < 220 || r.height < 180) continue;
+        const st = window.getComputedStyle(f);
+        if (st.display === "none" || st.visibility === "hidden" || parseFloat(st.opacity || "1") < 0.1) continue;
+        const src = (f.getAttribute("src") || f.src || "").toLowerCase();
+        const looksInteractive = /hcaptcha|recaptcha|turnstile|cloudflare|geetest|arkose|captcha|challenge|oauth|signin/.test(src);
+        const cx = Math.min(window.innerWidth - 2, Math.max(2, r.left + r.width / 2));
+        const cy = Math.min(window.innerHeight - 2, Math.max(2, r.top + r.height / 2));
+        const hit = document.elementFromPoint(cx, cy);
+        const isOnTop = hit === f || (hit && f.contains && f.contains(hit));
+        if (isOnTop || looksInteractive) {
+          let isSameOrigin = false;
+          try {
+            if (!src || src.indexOf(location.origin) === 0) isSameOrigin = true;
+          } catch (_) {}
+          if (!isSameOrigin || looksInteractive) {
+            return f;
+          }
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  function hasBlockingIframe() {
+    return !!findBlockingChallengeIframe();
+  }
+
   function resetFocus() {
     currentEl = null;
     lastPlayerCtrlBtn = null;
@@ -2004,7 +2042,7 @@
   }
 
   window.__tubePilotNav = {
-    version: 41,
+    version: 42,
     move,
     activate,
     openContextMenu,
@@ -2015,6 +2053,7 @@
     playerAction,
     scrollToComments,
     clearFocusRing,
+    hasBlockingIframe,
     resetFocus
   };
 })();

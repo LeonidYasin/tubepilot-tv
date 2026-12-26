@@ -6865,6 +6865,17 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun switchToCursorForInteractiveIframe(reason: String) {
+        if (prefs.navMode == NavMode.CURSOR) return
+        prefs.navMode = NavMode.CURSOR
+        cursorOverlay.centerCursor()
+        cursorOverlay.showControlHint = true
+        applyNavModeUi()
+        updateMenuLabels()
+        TelemetryLogBuffer.record("NAV", "Auto-switched to CURSOR for blocking iframe ($reason)")
+        toast("Открыт виджет проверки: включён 🖱 курсор (OK — клик, удерж. OK — 🖐 захват)")
+    }
+
     private fun handleSpatialKey(event: KeyEvent): Boolean {
         val dir = when (event.keyCode) {
             KeyEvent.KEYCODE_DPAD_UP -> "up"
@@ -6883,12 +6894,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 val wv = activeWebView()
                 val handleResult = { raw: String? ->
                     spatialMoveBusyUntilMs = 0L
-                    if (dir == "up" && raw != null) {
+                    if (raw != null) {
                         val unwrapped = runCatching {
                             if (raw.startsWith("\"")) JSONObject("{\"v\":$raw}").getString("v") else raw
                         }.getOrDefault(raw)
                         val obj = runCatching { JSONObject(unwrapped) }.getOrNull()
-                        if (obj?.optBoolean("hitTopEdge", false) == true) {
+                        if (obj?.optBoolean("blockedByIframe", false) == true && activePaneId != "youtube") {
+                            switchToCursorForInteractiveIframe("move_$dir")
+                        } else if (dir == "up" && obj?.optBoolean("hitTopEdge", false) == true) {
                             focusTopNativeBar()
                         }
                     }
@@ -6910,6 +6923,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         if (event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER) {
             if (event.action == KeyEvent.ACTION_UP) {
                 val wv = activeWebView()
+                val clickedPaneId = activePaneId
                 wv.evaluateJavascript("window.__tubePilotNav.activate()") { raw ->
                     val parsed = runCatching {
                         val s = JSONObject("{\"v\":$raw}").getString("v")
@@ -6917,6 +6931,28 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     }.getOrNull()
                     if (parsed?.optBoolean("isInput", false) == true) {
                         showSoftKeyboardFor(wv)
+                    } else if (clickedPaneId != "youtube") {
+                        lifecycleScope.launch {
+                            for (waitMs in listOf(1_400L, 2_400L, 3_200L)) {
+                                delay(waitMs)
+                                if (prefs.navMode != NavMode.SPATIAL ||
+                                    activePaneId != clickedPaneId ||
+                                    activeOverlayRoot() != null ||
+                                    isFocusInNativeBar()
+                                ) {
+                                    break
+                                }
+                                val checkDeferred = CompletableDeferred<String?>()
+                                activeWebView().evaluateJavascript(
+                                    "window.__tubePilotNav && window.__tubePilotNav.hasBlockingIframe ? window.__tubePilotNav.hasBlockingIframe() : false"
+                                ) { r -> checkDeferred.complete(r) }
+                                val res = withTimeoutOrNull(1_200L) { checkDeferred.await() }
+                                if (res == "true") {
+                                    switchToCursorForInteractiveIframe("after_activate")
+                                    break
+                                }
+                            }
+                        }
                     }
                 }
             }

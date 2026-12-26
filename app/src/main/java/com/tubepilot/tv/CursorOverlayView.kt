@@ -143,6 +143,18 @@ class CursorOverlayView @JvmOverloads constructor(
         }
     }
 
+    fun centerCursor() {
+        if (isDragging) return
+        if (width > 0 && height > 0) {
+            cursorX = width / 2f
+            cursorY = height / 2f
+        } else {
+            cursorX = -1f
+            cursorY = -1f
+        }
+        wakeCursor()
+    }
+
     private fun toWebViewCoords(webView: WebView): Pair<Float, Float> {
         val locOverlay = IntArray(2)
         val locWeb = IntArray(2)
