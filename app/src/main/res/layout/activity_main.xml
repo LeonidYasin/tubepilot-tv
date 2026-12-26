@@ -234,6 +234,46 @@
                     android:textSize="12sp" />
 
                 <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/tbCursorMode"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="3dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:contentDescription="Режим виртуального курсора мыши"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:minWidth="36dp"
+                    android:minHeight="0dp"
+                    android:paddingStart="7dp"
+                    android:paddingTop="0dp"
+                    android:paddingEnd="7dp"
+                    android:paddingBottom="0dp"
+                    android:text="🖱"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="12sp" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/tbCursorDrag"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="3dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:contentDescription="Захват и перетаскивание курсором (для ползунков)"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:minHeight="0dp"
+                    android:paddingStart="8dp"
+                    android:paddingTop="0dp"
+                    android:paddingEnd="8dp"
+                    android:paddingBottom="0dp"
+                    android:text="🖐 Захват"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="12sp"
+                    android:visibility="gone" />
+
+                <androidx.appcompat.widget.AppCompatButton
                     android:id="@+id/tbTvCode"
                     android:layout_width="wrap_content"
                     android:layout_height="34dp"
@@ -973,6 +1013,20 @@
                         android:textSize="14sp" />
                 </LinearLayout>
 
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnToggleCursorDrag"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="8dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:focusable="true"
+                    android:gravity="start|center_vertical"
+                    android:padding="11dp"
+                    android:text="🖐 Мышь + перетаскивание (для ползунков и капчи)"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_focus"
+                    android:textSize="13.5sp" />
+
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -1197,6 +1251,21 @@
                         android:textColor="@color/tv_text_primary"
                         android:textSize="13sp" />
                 </LinearLayout>
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnQuickDeepSeekLogin"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="12dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:focusable="true"
+                    android:gravity="start|center_vertical"
+                    android:padding="11dp"
+                    android:text="🔑 Вход в DeepSeek / ИИ с курсором и перетаскиванием (🖐)"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_focus"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
 
                 <!-- TunXBox -->
                 <TextView
@@ -1465,6 +1534,26 @@
                     android:paddingEnd="9dp"
                     android:paddingBottom="0dp"
                     android:text="⚡ Выполнить"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_focus"
+                    android:textSize="11sp"
+                    android:textStyle="bold"
+                    android:visibility="gone" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnReaderOpenAiTab"
+                    android:layout_width="wrap_content"
+                    android:layout_height="30dp"
+                    android:layout_marginEnd="5dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:minHeight="0dp"
+                    android:paddingStart="9dp"
+                    android:paddingTop="0dp"
+                    android:paddingEnd="9dp"
+                    android:paddingBottom="0dp"
+                    android:text="🔑 Войти + 🖐 Мышь"
                     android:textAllCaps="false"
                     android:textColor="@color/tv_focus"
                     android:textSize="11sp"

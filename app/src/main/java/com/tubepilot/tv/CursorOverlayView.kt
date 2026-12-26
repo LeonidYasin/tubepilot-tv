@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -13,11 +15,13 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.webkit.WebView
-import kotlin.math.min
+import java.lang.ref.WeakReference
 
 /**
- * Lightweight on-screen virtual cursor controlled by TV D-Pad arrows with hold acceleration
- * and edge auto-scrolling for WebView targets.
+ * Virtual pointer overlay for Android TV D-Pad remotes.
+ * Supports smooth movement, edge auto-scroll, tap emulation,
+ * and sticky/hold Grab-and-Drag (ACTION_DOWN -> ACTION_MOVE -> ACTION_UP)
+ * for manual operation of sliders, maps, and draggable UI controls.
  */
 class CursorOverlayView @JvmOverloads constructor(
     context: Context,
@@ -26,75 +30,191 @@ class CursorOverlayView @JvmOverloads constructor(
 
     var cursorEnabled: Boolean = false
         set(value) {
-            field = value
-            if (!value) {
-                stopMoving()
-                cursorVisible = false
-            } else {
-                resetCenterIfNeeded()
-                wakeCursor()
+            if (!value && isDragging) {
+                releaseDrag(cancel = true)
             }
+            field = value
+            if (!value) stopMove()
             invalidate()
+        }
+
+    var isDragging: Boolean = false
+        private set
+
+    var showControlHint: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
         }
 
     var targetWebViewProvider: (() -> WebView?)? = null
     var onAfterTap: ((WebView) -> Unit)? = null
+    var onDragStateChanged: ((Boolean) -> Unit)? = null
 
-    private var cursorX: Float = -1f
-    private var cursorY: Float = -1f
-    private var cursorVisible: Boolean = false
+    private var cursorX = -1f
+    private var cursorY = -1f
+    private var dirX = 0
+    private var dirY = 0
+    private var moveTicks = 0
+    private var dragDownTimeMs = 0L
+    private var dragMovedSinceGrab = false
+    private val moveHandler = Handler(Looper.getMainLooper())
+    private var lastInteractionMs = 0L
 
-    private var dirX: Int = 0
-    private var dirY: Int = 0
-    private var moveTicks: Int = 0
-
-    private val handler = Handler(Looper.getMainLooper())
     private val density = resources.displayMetrics.density
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(220, 250, 204, 21)
+        color = Color.parseColor("#FACC15")
         style = Paint.Style.FILL
     }
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(245, 15, 23, 42)
+        color = Color.parseColor("#0F172A")
         style = Paint.Style.STROKE
-        strokeWidth = 2.5f * density
+        strokeWidth = 2.6f * density
     }
     private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(90, 59, 130, 246)
+        color = Color.parseColor("#55FACC15")
+        style = Paint.Style.FILL
+    }
+    private val dragFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#F97316")
+        style = Paint.Style.FILL
+    }
+    private val dragHaloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#5038BDF8")
+        style = Paint.Style.FILL
+    }
+    private val dragRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#38BDF8")
         style = Paint.Style.STROKE
-        strokeWidth = 4f * density
+        strokeWidth = 2.8f * density
     }
-
-    private val hideRunnable = Runnable {
-        cursorVisible = false
-        invalidate()
+    private val crosshairPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        style = Paint.Style.STROKE
+        strokeWidth = 1.6f * density
     }
+    private val pillBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#E60F172A")
+        style = Paint.Style.FILL
+    }
+    private val pillBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#F97316")
+        style = Paint.Style.STROKE
+        strokeWidth = 1.5f * density
+    }
+    private val pillTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#F8FAFC")
+        textSize = 11.5f * density
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+    }
+    private val pillRect = RectF()
 
     private val moveRunnable = object : Runnable {
         override fun run() {
             if (!cursorEnabled || (dirX == 0 && dirY == 0)) return
-            moveTicks += 1
-            val baseStep = 9f * density
-            val accel = min(3.2f, 1f + moveTicks * 0.14f)
-            val dx = dirX * baseStep * accel
-            val dy = dirY * baseStep * accel
-            stepCursor(dx, dy)
-            handler.postDelayed(this, 24L)
+            stepCursor()
+            moveHandler.postDelayed(this, 16L)
+        }
+    }
+
+    private fun wakeCursor() {
+        lastInteractionMs = SystemClock.uptimeMillis()
+        invalidate()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (cursorX < 0f && w > 0 && h > 0) {
+            cursorX = w / 2f
+            cursorY = h / 2f
+        } else if (w > 0 && h > 0) {
+            cursorX = cursorX.coerceIn(0f, w.toFloat())
+            cursorY = cursorY.coerceIn(0f, h.toFloat())
         }
     }
 
     private fun resetCenterIfNeeded() {
-        if (width > 0 && height > 0 && (cursorX < 0f || cursorY < 0f)) {
+        if (cursorX < 0f && width > 0 && height > 0) {
             cursorX = width / 2f
             cursorY = height / 2f
         }
     }
 
-    private fun wakeCursor() {
-        cursorVisible = true
-        handler.removeCallbacks(hideRunnable)
-        handler.postDelayed(hideRunnable, 10_000L)
+    private fun toWebViewCoords(webView: WebView): Pair<Float, Float> {
+        val locOverlay = IntArray(2)
+        val locWeb = IntArray(2)
+        getLocationOnScreen(locOverlay)
+        webView.getLocationOnScreen(locWeb)
+
+        val maxX = (webView.width - 1).coerceAtLeast(1).toFloat()
+        val maxY = (webView.height - 1).coerceAtLeast(1).toFloat()
+        val targetX = (cursorX + locOverlay[0] - locWeb[0]).coerceIn(1f, maxX)
+        val targetY = (cursorY + locOverlay[1] - locWeb[1]).coerceIn(1f, maxY)
+        return targetX to targetY
+    }
+
+    private fun dispatchWebTouch(
+        webView: WebView,
+        downTime: Long,
+        action: Int,
+        x: Float,
+        y: Float
+    ) {
+        val ev = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, x, y, 0)
+        ev.source = InputDevice.SOURCE_TOUCHSCREEN
+        webView.dispatchTouchEvent(ev)
+        ev.recycle()
+    }
+
+    fun startDrag(): Boolean {
+        if (!cursorEnabled || isDragging) return false
+        val webView = targetWebViewProvider?.invoke() ?: return false
+        resetCenterIfNeeded()
+        wakeCursor()
+        val (tx, ty) = toWebViewCoords(webView)
+        dragDownTimeMs = SystemClock.uptimeMillis()
+        dragMovedSinceGrab = false
+        dispatchWebTouch(webView, dragDownTimeMs, MotionEvent.ACTION_DOWN, tx, ty)
+        isDragging = true
+        onDragStateChanged?.invoke(true)
+        invalidate()
+        return true
+    }
+
+    fun releaseDrag(cancel: Boolean = false): Boolean {
+        if (!isDragging) return false
+        val webView = targetWebViewProvider?.invoke()
+        if (webView != null) {
+            val (tx, ty) = toWebViewCoords(webView)
+            dispatchWebTouch(
+                webView,
+                dragDownTimeMs,
+                if (cancel) MotionEvent.ACTION_CANCEL else MotionEvent.ACTION_UP,
+                tx,
+                ty
+            )
+            if (!cancel) {
+                onAfterTap?.invoke(webView)
+            }
+        }
+        isDragging = false
+        dragMovedSinceGrab = false
+        onDragStateChanged?.invoke(false)
+        wakeCursor()
+        return true
+    }
+
+    fun toggleDragAtCursor(): Boolean {
+        return if (isDragging) releaseDrag(cancel = false) else startDrag()
+    }
+
+    fun consumeDragMovedFlag(): Boolean {
+        val moved = dragMovedSinceGrab
+        dragMovedSinceGrab = false
+        return moved
     }
 
     fun handleKeyEvent(event: KeyEvent): Boolean {
@@ -106,36 +226,41 @@ class CursorOverlayView @JvmOverloads constructor(
             KeyEvent.KEYCODE_DPAD_UP,
             KeyEvent.KEYCODE_DPAD_DOWN -> {
                 if (event.action == KeyEvent.ACTION_DOWN) {
-                    val nx = when (event.keyCode) {
-                        KeyEvent.KEYCODE_DPAD_LEFT -> -1
-                        KeyEvent.KEYCODE_DPAD_RIGHT -> 1
-                        else -> 0
-                    }
-                    val ny = when (event.keyCode) {
-                        KeyEvent.KEYCODE_DPAD_UP -> -1
-                        KeyEvent.KEYCODE_DPAD_DOWN -> 1
-                        else -> 0
-                    }
-                    if (event.repeatCount == 0 || dirX != nx || dirY != ny) {
-                        dirX = nx
-                        dirY = ny
+                    if (event.repeatCount == 0) {
+                        dirX = when (event.keyCode) {
+                            KeyEvent.KEYCODE_DPAD_LEFT -> -1
+                            KeyEvent.KEYCODE_DPAD_RIGHT -> 1
+                            else -> 0
+                        }
+                        dirY = when (event.keyCode) {
+                            KeyEvent.KEYCODE_DPAD_UP -> -1
+                            KeyEvent.KEYCODE_DPAD_DOWN -> 1
+                            else -> 0
+                        }
                         moveTicks = 0
-                        handler.removeCallbacks(moveRunnable)
                         wakeCursor()
-                        stepCursor(dirX * 11f * density, dirY * 11f * density)
-                        handler.postDelayed(moveRunnable, 120L)
+                        stepCursor()
+                        moveHandler.removeCallbacks(moveRunnable)
+                        moveHandler.postDelayed(moveRunnable, 16L)
                     }
+                    return true
                 } else if (event.action == KeyEvent.ACTION_UP) {
-                    stopMoving()
+                    stopMove()
+                    return true
                 }
-                return true
             }
 
             KeyEvent.KEYCODE_DPAD_CENTER,
             KeyEvent.KEYCODE_ENTER -> {
-                if (event.action == KeyEvent.ACTION_UP && event.eventTime - event.downTime < 500L) {
+                if (event.action == KeyEvent.ACTION_DOWN) {
                     wakeCursor()
-                    dispatchTapAtCursor()
+                } else if (event.action == KeyEvent.ACTION_UP) {
+                    wakeCursor()
+                    if (isDragging) {
+                        releaseDrag(cancel = false)
+                    } else if (event.eventTime - event.downTime < 450L) {
+                        dispatchTapAtCursor()
+                    }
                 }
                 return true
             }
@@ -143,80 +268,154 @@ class CursorOverlayView @JvmOverloads constructor(
         return false
     }
 
-    fun stopMoving() {
+    private fun stopMove() {
         dirX = 0
         dirY = 0
         moveTicks = 0
-        handler.removeCallbacks(moveRunnable)
+        moveHandler.removeCallbacks(moveRunnable)
     }
 
-    private fun stepCursor(dx: Float, dy: Float) {
+    private fun stepCursor() {
         if (width <= 0 || height <= 0) return
-        val margin = 4f * density
-        val maxX = width - margin
-        val maxY = height - margin
-
-        val nextX = cursorX + dx
-        val nextY = cursorY + dy
-
-        val webView = targetWebViewProvider?.invoke()
-        if (webView != null) {
-            val edgeThreshold = 42f * density
-            if (nextY >= height - edgeThreshold && dy > 0f) {
-                webView.scrollBy(0, (24f * density).toInt())
-            } else if (nextY <= edgeThreshold && dy < 0f) {
-                webView.scrollBy(0, (-24f * density).toInt())
-            }
-            if (nextX >= width - edgeThreshold && dx > 0f) {
-                webView.scrollBy((18f * density).toInt(), 0)
-            } else if (nextX <= edgeThreshold && dx < 0f) {
-                webView.scrollBy((-18f * density).toInt(), 0)
-            }
+        moveTicks++
+        val speed = if (isDragging) {
+            (5.5f + (moveTicks * 1.1f).coerceAtMost(18f)).coerceAtLeast(4f)
+        } else {
+            11f + (moveTicks * 2.2f).coerceAtMost(34f)
         }
 
-        cursorX = nextX.coerceIn(margin, maxX)
-        cursorY = nextY.coerceIn(margin, maxY)
-        wakeCursor()
+        val prevX = cursorX
+        val prevY = cursorY
+        val nextX = cursorX + dirX * speed
+        val nextY = cursorY + dirY * speed
+
+        val edgePad = 36f
+        val webView = targetWebViewProvider?.invoke()
+
+        if (isDragging) {
+            cursorX = nextX.coerceIn(0f, width.toFloat())
+            cursorY = nextY.coerceIn(0f, height.toFloat())
+            if (cursorX != prevX || cursorY != prevY) {
+                dragMovedSinceGrab = true
+                if (webView != null) {
+                    val (tx, ty) = toWebViewCoords(webView)
+                    dispatchWebTouch(webView, dragDownTimeMs, MotionEvent.ACTION_MOVE, tx, ty)
+                }
+            }
+        } else {
+            if (dirY < 0 && nextY < edgePad && webView != null) {
+                webView.scrollBy(0, -speed.toInt())
+            } else if (dirY > 0 && nextY > height - edgePad && webView != null) {
+                webView.scrollBy(0, speed.toInt())
+            }
+            if (dirX < 0 && nextX < edgePad && webView != null) {
+                webView.scrollBy(-speed.toInt(), 0)
+            } else if (dirX > 0 && nextX > width - edgePad && webView != null) {
+                webView.scrollBy(speed.toInt(), 0)
+            }
+            cursorX = nextX.coerceIn(0f, width.toFloat())
+            cursorY = nextY.coerceIn(0f, height.toFloat())
+        }
         invalidate()
     }
 
     fun dispatchTapAtCursor() {
         val webView = targetWebViewProvider?.invoke() ?: return
         resetCenterIfNeeded()
-        val locOverlay = IntArray(2)
-        val locWeb = IntArray(2)
-        getLocationOnScreen(locOverlay)
-        webView.getLocationOnScreen(locWeb)
-
-        val targetX = (cursorX + locOverlay[0] - locWeb[0]).coerceIn(0f, webView.width.toFloat())
-        val targetY = (cursorY + locOverlay[1] - locWeb[1]).coerceIn(0f, webView.height.toFloat())
+        val (targetX, targetY) = toWebViewCoords(webView)
 
         val downTime = SystemClock.uptimeMillis()
-        val down = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, targetX, targetY, 0).apply {
-            source = InputDevice.SOURCE_TOUCHSCREEN
-        }
-        val up = MotionEvent.obtain(downTime, downTime + 45L, MotionEvent.ACTION_UP, targetX, targetY, 0).apply {
-            source = InputDevice.SOURCE_TOUCHSCREEN
-        }
-        webView.requestFocus()
+        val down = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, targetX, targetY, 0)
+        down.source = InputDevice.SOURCE_TOUCHSCREEN
+        val up = MotionEvent.obtain(downTime, downTime + 45L, MotionEvent.ACTION_UP, targetX, targetY, 0)
+        up.source = InputDevice.SOURCE_TOUCHSCREEN
+
         webView.dispatchTouchEvent(down)
         webView.dispatchTouchEvent(up)
         down.recycle()
         up.recycle()
-        handler.postDelayed({ onAfterTap?.invoke(webView) }, 120L)
+        onAfterTap?.invoke(webView)
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        if (!cursorEnabled || !cursorVisible || cursorX < 0f || cursorY < 0f) return
-        val r = 10f * density
-        canvas.drawCircle(cursorX, cursorY, r + 3.5f * density, haloPaint)
-        canvas.drawCircle(cursorX, cursorY, r, fillPaint)
-        canvas.drawCircle(cursorX, cursorY, r, borderPaint)
+        if (!cursorEnabled) return
+        resetCenterIfNeeded()
+
+        val alphaFrac = if (isDragging || showControlHint) {
+            1f
+        } else {
+            val age = SystemClock.uptimeMillis() - lastInteractionMs
+            if (age > 4_000L) 0.45f else 1f
+        }
+        val a = (255 * alphaFrac).toInt().coerceIn(80, 255)
+
+        if (isDragging) {
+            canvas.drawCircle(cursorX, cursorY, 21f * density, dragHaloPaint)
+            canvas.drawCircle(cursorX, cursorY, 15f * density, dragRingPaint)
+            canvas.drawCircle(cursorX, cursorY, 6.5f * density, dragFillPaint)
+            val arm = 10f * density
+            canvas.drawLine(cursorX - arm, cursorY, cursorX + arm, cursorY, crosshairPaint)
+            canvas.drawLine(cursorX, cursorY - arm, cursorX, cursorY + arm, crosshairPaint)
+            drawHintPill(
+                canvas,
+                "🖐 ЗАХВАТ АКТИВЕН • Стрелки: вести • OK: отпустить • BACK: отмена",
+                Color.parseColor("#F97316"),
+                245
+            )
+        } else {
+            haloPaint.alpha = (85 * alphaFrac).toInt()
+            fillPaint.alpha = a
+            borderPaint.alpha = a
+
+            val haloR = 17f * density
+            val dotR = 8.5f * density
+            canvas.drawCircle(cursorX, cursorY, haloR, haloPaint)
+            canvas.drawCircle(cursorX, cursorY, dotR, fillPaint)
+            canvas.drawCircle(cursorX, cursorY, dotR, borderPaint)
+
+            if (showControlHint) {
+                drawHintPill(
+                    canvas,
+                    "🖱 Курсор: OK — клик • Удерж. OK — 🖐 захват (ползунки)",
+                    Color.parseColor("#38BDF8"),
+                    220
+                )
+            }
+        }
+    }
+
+    private fun drawHintPill(canvas: Canvas, label: String, strokeColor: Int, bgAlpha: Int) {
+        if (width < 200 || height < 120) return
+        val padH = 12f * density
+        val padV = 7f * density
+        val textW = pillTextPaint.measureText(label)
+        val maxW = (width - 24f * density).coerceAtLeast(120f)
+        val pillW = (textW + padH * 2f).coerceAtMost(maxW)
+        val fm = pillTextPaint.fontMetrics
+        val textH = fm.descent - fm.ascent
+        val pillH = textH + padV * 2f
+        val left = 12f * density
+        val bottom = height - 10f * density
+        val top = bottom - pillH
+        val right = left + pillW
+        pillRect.set(left, top, right, bottom)
+        pillBgPaint.alpha = bgAlpha
+        pillBorderPaint.color = strokeColor
+        canvas.drawRoundRect(pillRect, 14f * density, 14f * density, pillBgPaint)
+        canvas.drawRoundRect(pillRect, 14f * density, 14f * density, pillBorderPaint)
+        val textY = top + padV - fm.ascent
+        canvas.save()
+        canvas.clipRect(left + padH * 0.5f, top, right - padH * 0.5f, bottom)
+        canvas.drawText(label, left + padH, textY, pillTextPaint)
+        canvas.restore()
     }
 
     override fun onDetachedFromWindow() {
+        stopMove()
+        if (isDragging) {
+            releaseDrag(cancel = true)
+        }
         super.onDetachedFromWindow()
-        handler.removeCallbacksAndMessages(null)
     }
 }

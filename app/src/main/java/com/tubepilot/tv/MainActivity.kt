@@ -142,11 +142,15 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var btnToggleNativePlayer: Button
     private lateinit var btnPlayerSpeed: Button
     private lateinit var btnSelectAiProvider: Button
+    private lateinit var btnToggleCursorDrag: Button
+    private lateinit var btnQuickDeepSeekLogin: Button
     private lateinit var tbSummarize: Button
     private lateinit var tbComments: Button
     private lateinit var tbTtsDub: Button
     private lateinit var btnNativeTtsDub: Button
     private lateinit var tbAiTab: Button
+    private lateinit var tbCursorMode: Button
+    private lateinit var tbCursorDrag: Button
     private lateinit var btnToggleLiveSubTts: Button
     private lateinit var btnLiveTtsSettings: Button
 
@@ -161,6 +165,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var btnReaderDock: Button
     private lateinit var btnReaderRefresh: Button
     private lateinit var btnReaderExecuteActions: Button
+    private lateinit var btnReaderOpenAiTab: Button
     private lateinit var btnReaderSendToAi: Button
     private lateinit var btnReaderTts: Button
 
@@ -233,6 +238,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private var cachedVideoBottomInRootPx: Int = -1
     private var readerDockedMode = true
     private var lastSummaryTask: String = PromptBuilder.DEFAULT_SUMMARY_TASK
+    private var activeReaderVideoId: String = ""
+    private var pendingManualAiProviderId: String = ""
+    private var lastTimestampsSignature: String = ""
     private var lastTunXboxSummary: String = "TunXBox: проверка не выполнялась"
     private var lastBackPressMs: Long = 0L
     private var spatialMoveBusyUntilMs: Long = 0L
@@ -288,6 +296,19 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private val longOkRunnable = Runnable {
         if (activeOverlayRoot() != null || isFocusInNativeBar() || isNativePlayerVisible()) {
+            return@Runnable
+        }
+        if (prefs.navMode == NavMode.CURSOR) {
+            longPressMenuTriggered = true
+            val nowDragging = cursorOverlay.toggleDragAtCursor()
+            TelemetryLogBuffer.record("KEY", "Long OK toggled cursor drag=$nowDragging")
+            toast(
+                if (nowDragging) {
+                    "🖐 Захват включён: ведите стрелками, OK — отпустить, BACK — отмена"
+                } else {
+                    "🖐 Объект отпущен"
+                }
+            )
             return@Runnable
         }
         if (prefs.navMode == NavMode.SPATIAL) {
@@ -375,6 +396,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     showSoftKeyboardFor(wv)
                 }
             }
+        }
+        cursorOverlay.onDragStateChanged = {
+            applyNavModeUi()
+            updateMenuLabels()
         }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -641,11 +666,15 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         btnToggleNativePlayer = findViewById(R.id.btnToggleNativePlayer)
         btnPlayerSpeed = findViewById(R.id.btnPlayerSpeed)
         btnSelectAiProvider = findViewById(R.id.btnSelectAiProvider)
+        btnToggleCursorDrag = findViewById(R.id.btnToggleCursorDrag)
+        btnQuickDeepSeekLogin = findViewById(R.id.btnQuickDeepSeekLogin)
         tbSummarize = findViewById(R.id.tbSummarize)
         tbComments = findViewById(R.id.tbComments)
         tbTtsDub = findViewById(R.id.tbTtsDub)
         btnNativeTtsDub = findViewById(R.id.btnNativeTtsDub)
         tbAiTab = findViewById(R.id.tbAiTab)
+        tbCursorMode = findViewById(R.id.tbCursorMode)
+        tbCursorDrag = findViewById(R.id.tbCursorDrag)
         btnToggleLiveSubTts = findViewById(R.id.btnToggleLiveSubTts)
         btnLiveTtsSettings = findViewById(R.id.btnLiveTtsSettings)
         tbTtsDub.setOnClickListener { handleTtsDubButtonTap() }
@@ -669,6 +698,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         btnReaderDock = findViewById(R.id.btnReaderDock)
         btnReaderRefresh = findViewById(R.id.btnReaderRefresh)
         btnReaderExecuteActions = findViewById(R.id.btnReaderExecuteActions)
+        btnReaderOpenAiTab = findViewById(R.id.btnReaderOpenAiTab)
         btnReaderSendToAi = findViewById(R.id.btnReaderSendToAi)
         btnReaderTts = findViewById(R.id.btnReaderTts)
         tabsOverlay = findViewById(R.id.tabsOverlay)
@@ -783,6 +813,35 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             setSplitMode(4, autoOpenMissing = true)
         }
         tbSplitMode.setOnClickListener { handleSplitButtonClick() }
+        tbCursorMode.setOnClickListener {
+            if (prefs.navMode == NavMode.CURSOR) {
+                prefs.navMode = NavMode.SPATIAL
+                toast("Режим: D-Pad (по элементам)")
+            } else {
+                prefs.navMode = NavMode.CURSOR
+                cursorOverlay.showControlHint = true
+                toast("Режим 🖱 мыши: OK — клик • Удерж. OK (0.5с) — 🖐 захват")
+            }
+            applyNavModeUi()
+            updateMenuLabels()
+        }
+        tbCursorDrag.setOnClickListener {
+            if (prefs.navMode != NavMode.CURSOR) {
+                prefs.navMode = NavMode.CURSOR
+            }
+            cursorOverlay.cursorEnabled = true
+            val dragging = cursorOverlay.toggleDragAtCursor()
+            applyNavModeUi()
+            updateMenuLabels()
+            returnFocusToWebView()
+            toast(
+                if (dragging) {
+                    "🖐 Захват активен: ведите стрелками, OK — отпустить"
+                } else {
+                    "🖐 Отпущено"
+                }
+            )
+        }
 
         tbTvCode = findViewById(R.id.tbTvCode)
         tbNativePlayer = findViewById(R.id.tbNativePlayer)
@@ -890,6 +949,16 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             applyNavModeUi()
             updateMenuLabels()
         }
+        btnToggleCursorDrag.setOnClickListener {
+            closeTvMenu()
+            if (prefs.navMode != NavMode.CURSOR) {
+                prefs.navMode = NavMode.CURSOR
+            }
+            cursorOverlay.showControlHint = true
+            applyNavModeUi()
+            updateMenuLabels()
+            toast("🖱 Мышь включена: наведите курсор на ползунок и удерживайте OK (0.5с) для 🖐 перетаскивания")
+        }
 
         btnToggleToolbar.setOnClickListener {
             prefs.showTopToolbar = !prefs.showTopToolbar
@@ -929,6 +998,17 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             webAiPool.unloadInactiveTabs()
             refreshMenuStatus()
             toast("Фоновые вкладки ИИ выгружены (куки сохранены)")
+        }
+        btnQuickDeepSeekLogin.setOnClickListener {
+            val prov = WebAiProviderRegistry.getById(prefs.selectedProviderId, prefs.customWebAiUrl)
+                .takeIf { !it.isApi }
+                ?: WebAiProviderRegistry.getById("deepseek")
+            openAiProviderForManualAuth(prov)
+        }
+        btnReaderOpenAiTab.setOnClickListener {
+            val targetId = pendingManualAiProviderId.ifBlank { prefs.selectedProviderId }
+            val prov = WebAiProviderRegistry.getById(targetId, prefs.customWebAiUrl)
+            openAiProviderForManualAuth(prov)
         }
 
         findViewById<Button>(R.id.btnTunXboxProfiles).setOnClickListener { showTunXboxProfilesDialog() }
@@ -1941,6 +2021,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         TooltipCompat.setTooltipText(findViewById(R.id.tbSummarize), "Резюме видео или страницы через ИИ")
         TooltipCompat.setTooltipText(findViewById(R.id.tbAiTab), "Менеджер вкладок и веб-ИИ")
         TooltipCompat.setTooltipText(findViewById(R.id.tbSplitMode), "Открыть 2 / 3 / 4 вкладки рядом (Split)")
+        TooltipCompat.setTooltipText(tbCursorMode, "Режим 🖱 мыши: стрелки — курсор, удержание OK — 🖐 захват")
+        TooltipCompat.setTooltipText(tbCursorDrag, "🖐 Захват и перетаскивание курсором (для ползунков)")
         TooltipCompat.setTooltipText(findViewById(R.id.tbTvCode), "Код входа в YouTube TV (yt.be/activate)")
         TooltipCompat.setTooltipText(findViewById(R.id.tbNativePlayer), "Аппаратный Media3 плеер (0 потерь кадров)")
         TooltipCompat.setTooltipText(findViewById(R.id.tbToggleUa), "Переключить вид: ПК / Мобильный / Авто")
@@ -2724,12 +2806,37 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun applyNavModeUi() {
         val mode = prefs.navMode
-        cursorOverlay.visibility = if (mode == NavMode.CURSOR && !isNativePlayerVisible()) View.VISIBLE else View.GONE
-        cursorOverlay.cursorEnabled = (mode == NavMode.CURSOR &&
-            !isNativePlayerVisible() &&
+        val isCursorVisible = (mode == NavMode.CURSOR && !isNativePlayerVisible())
+        cursorOverlay.visibility = if (isCursorVisible) View.VISIBLE else View.GONE
+        cursorOverlay.cursorEnabled = (isCursorVisible &&
             tvMenuOverlay.visibility != View.VISIBLE &&
             tabsOverlay.visibility != View.VISIBLE &&
             readerOverlay.visibility != View.VISIBLE)
+        val onNonYoutubePane = if (::webAiPool.isInitialized && ::browserTabs.isInitialized) {
+            webAiPool.visibleProviderId != null || browserTabs.getTab(activePaneId) != null
+        } else {
+            activePaneId != "youtube"
+        }
+        cursorOverlay.showControlHint = isCursorVisible && (cursorOverlay.isDragging || onNonYoutubePane)
+        if (::tbCursorMode.isInitialized) {
+            tbCursorMode.text = if (mode == NavMode.CURSOR) "🖱✓" else "🖱"
+            tbCursorMode.setTextColor(
+                ContextCompat.getColor(
+                    this,
+                    if (mode == NavMode.CURSOR) R.color.tv_focus else R.color.tv_text_primary
+                )
+            )
+        }
+        if (::tbCursorDrag.isInitialized) {
+            tbCursorDrag.visibility = if (isCursorVisible) View.VISIBLE else View.GONE
+            if (cursorOverlay.isDragging) {
+                tbCursorDrag.text = "🖐 Отпустить"
+                tbCursorDrag.setTextColor(0xFFF97316.toInt())
+            } else {
+                tbCursorDrag.text = "🖐 Захват"
+                tbCursorDrag.setTextColor(ContextCompat.getColor(this, R.color.tv_text_primary))
+            }
+        }
         if (mode != NavMode.SPATIAL) {
             activeWebView().evaluateJavascript("window.__tubePilotNav && window.__tubePilotNav.clearFocusRing()", null)
         }
@@ -2745,6 +2852,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun updateMenuLabels() {
         btnCycleNavMode.text = "🎮 Пульт: ${prefs.navMode.label}"
+        if (::btnToggleCursorDrag.isInitialized) {
+            btnToggleCursorDrag.text = when {
+                prefs.navMode == NavMode.CURSOR && cursorOverlay.isDragging -> "🖐 Захват: ВКЛ (отпустить)"
+                prefs.navMode == NavMode.CURSOR -> "🖐 Мышь + перетаскивание ✓"
+                else -> "🖐 Мышь + перетаскивание"
+            }
+        }
         btnToggleToolbar.text = if (prefs.showTopToolbar) "🧭 Панель сверху: Вкл" else "🧭 Панель сверху: Скрыта"
         btnToggleUa.text = "🖥 Вид: ${prefs.uaProfile.label}"
         btnToggleTheme.text = when (prefs.themeMode) {
@@ -3639,25 +3753,74 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }.getOrDefault(60f)
     }
 
-    private fun setFormattedReaderText(rawText: String, formatMarkdown: Boolean = true) {
+    private fun setFormattedReaderText(
+        rawText: String,
+        formatMarkdown: Boolean = true,
+        isStreaming: Boolean = false
+    ) {
+        val readerScroll = findViewById<ScrollView>(R.id.readerScroll)
+        val prevScrollY = readerScroll?.scrollY ?: 0
         readerBody.text = if (formatMarkdown) {
-            MarkdownFormatter.format(rawText) { sec -> seekYouTubeTo(sec) }
+            MarkdownFormatter.format(
+                markdown = rawText,
+                onTimestampClick = { sec -> seekYouTubeTo(sec) },
+                onUrlClick = { clickedUrl ->
+                    closeReader()
+                    openNewBrowserTab(clickedUrl)
+                }
+            )
         } else {
             rawText
         }
+        if (isStreaming && readerScroll != null && prevScrollY > 0) {
+            readerScroll.post {
+                if (readerOverlay.visibility == View.VISIBLE && kotlin.math.abs(readerScroll.scrollY - prevScrollY) > 4) {
+                    readerScroll.scrollTo(0, prevScrollY)
+                }
+            }
+        }
         if (formatMarkdown) {
-            populateTimestampsRow(rawText)
+            populateTimestampsRow(rawText, isStreaming)
         } else {
+            lastTimestampsSignature = ""
             readerTimestampsScroll.visibility = View.GONE
         }
     }
 
-    private fun populateTimestampsRow(rawText: String) {
+    private fun updateReaderPresetChipsUi(activePreset: String?) {
+        val pairs = listOf(
+            "tldr" to R.id.chipTldr,
+            "full" to R.id.chipFull,
+            "chapters" to R.id.chipChapters,
+            "comments" to R.id.chipComments,
+            "ask" to R.id.chipAsk
+        )
+        pairs.forEach { (presetKey, viewId) ->
+            val btn = findViewById<Button>(viewId) ?: return@forEach
+            val selected = (activeReaderKind == "ai" && activePreset == presetKey)
+            btn.setTextColor(
+                ContextCompat.getColor(
+                    this,
+                    if (selected) R.color.tv_focus else R.color.tv_text_primary
+                )
+            )
+            btn.setTypeface(null, if (selected) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+        }
+    }
+
+    private fun populateTimestampsRow(rawText: String, isStreaming: Boolean = false) {
         val chapters = MarkdownFormatter.extractChapters(rawText)
         if (chapters.isEmpty()) {
+            lastTimestampsSignature = ""
             readerTimestampsScroll.visibility = View.GONE
             return
         }
+        val signature = chapters.joinToString("|") { "${it.seconds}:${it.label}" }
+        if (isStreaming && signature == lastTimestampsSignature && readerTimestampsRow.childCount > 0) {
+            readerTimestampsScroll.visibility = View.VISIBLE
+            return
+        }
+        lastTimestampsSignature = signature
         readerTimestampsRow.removeAllViews()
         val dm = resources.displayMetrics
         val heightPx = (28 * dm.density).toInt()
@@ -3685,7 +3848,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             readerTimestampsRow.addView(btn)
         }
         readerTimestampsScroll.visibility = View.VISIBLE
-        readerTimestampsScroll.scrollTo(0, 0)
+        if (!isStreaming) {
+            readerTimestampsScroll.scrollTo(0, 0)
+        }
     }
 
     private fun applyBadgeUi() {
@@ -3749,7 +3914,45 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private fun schedulePrefetchIfVideo(rawUrl: String) {
         applyBadgeUi()
         val videoId = extractVideoIdFromUrl(rawUrl)
-        if (!isYouTubeVideoUrl(rawUrl) || videoId.isBlank() || !prefs.autoPrefetchTranscript) {
+        if (!isYouTubeVideoUrl(rawUrl) || videoId.isBlank()) {
+            return
+        }
+
+        // Sync open docked AI/transcript reader when navigating between YouTube videos
+        if (readerOverlay.visibility == View.VISIBLE &&
+            readerDockedMode &&
+            videoId != activeReaderVideoId &&
+            (activeReaderKind == "ai" || activeReaderKind == "transcript")
+        ) {
+            val provider = WebAiProviderRegistry.getById(prefs.selectedProviderId, prefs.customWebAiUrl)
+            val cachedSum = if (activeReaderKind == "ai") {
+                summaryCache.get(videoId, provider.id, activeSummaryPreset)
+                    ?: summaryCache.getLatestForVideo(videoId, activeSummaryPreset)
+            } else null
+            val cachedTr = transcriptCache[videoId]
+            if (cachedSum != null) {
+                activeReaderVideoId = videoId
+                readerTitle.text = "${cachedSum.providerName}: ${cachedSum.title}"
+                readerStatus.text = "Из кэша (${cachedSum.providerName}, ${cachedSum.modeTag}) • [MM:SS] кликабельны"
+                readerStatus.visibility = View.VISIBLE
+                btnReaderOpenAiTab.visibility = View.GONE
+                setFormattedReaderText(cachedSum.text, formatMarkdown = true)
+            } else if (activeReaderKind == "transcript" && cachedTr != null && cachedTr.optBoolean("ok", false)) {
+                activeReaderVideoId = videoId
+                val trText = cachedTr.optString("text", "")
+                readerTitle.text = "Транскрипт: ${cachedTr.optString("title", "YouTube видео")}"
+                readerStatus.text = "Источник: ${cachedTr.optString("source")} • ${trText.length} симв."
+                readerStatus.visibility = View.VISIBLE
+                btnReaderOpenAiTab.visibility = View.GONE
+                setFormattedReaderText(trText, formatMarkdown = true)
+            } else if (activeAiJob?.isActive != true) {
+                readerStatus.text = "Новое видео ($videoId) — нажмите ↻ или чипс для обновления"
+                readerStatus.visibility = View.VISIBLE
+                btnReaderRefresh.visibility = View.VISIBLE
+            }
+        }
+
+        if (!prefs.autoPrefetchTranscript) {
             return
         }
         if (videoId == lastPrefetchedVideoId && transcriptCache.containsKey(videoId)) {
@@ -3859,6 +4062,18 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 }
                 TelemetryLogBuffer.record("PREFETCH", "Auto-summary ready ($videoId via ${provider.id})")
                 applyBadgeUi()
+                if (readerOverlay.visibility == View.VISIBLE &&
+                    readerDockedMode &&
+                    activeReaderKind == "ai" &&
+                    extractVideoIdFromUrl(youtubeWebView.url.orEmpty()) == videoId
+                ) {
+                    activeReaderVideoId = videoId
+                    readerTitle.text = "${provider.name}: $title"
+                    readerStatus.text = "Готово (${provider.name}, $modeTag) • Нажмите [MM:SS] для перемотки"
+                    readerStatus.visibility = View.VISIBLE
+                    btnReaderOpenAiTab.visibility = View.GONE
+                    setFormattedReaderText(res.text, formatMarkdown = true)
+                }
             }
         }
     }
@@ -3955,6 +4170,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         btnReaderDock.visibility = if (dockable) View.VISIBLE else View.GONE
         btnReaderRefresh.visibility = if (showRefresh) View.VISIBLE else View.GONE
         btnReaderExecuteActions.visibility = View.GONE
+        btnReaderOpenAiTab.visibility = View.GONE
         btnReaderSendToAi.visibility = if (showSendToAi) View.VISIBLE else View.GONE
         readerOverlay.visibility = View.VISIBLE
         syncOverlayFocusContainment()
@@ -3962,6 +4178,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val readerScroll = findViewById<ScrollView>(R.id.readerScroll)
         readerScroll.scrollTo(0, 0)
         activeReaderKind = "other"
+        updateReaderPresetChipsUi(null)
         mainHandler.post {
             if (title.startsWith("Транскрипт", ignoreCase = true) ||
                 title.startsWith("Описание", ignoreCase = true)
@@ -5113,7 +5330,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     attachmentName = "browser_pages_${System.currentTimeMillis() % 100000}.txt",
                     attachmentText = bundle.toString(),
                     onStatus = { st -> readerStatus.text = st },
-                    onPartialText = { partial -> setFormattedReaderText(partial, formatMarkdown = true) }
+                    onPartialText = { partial -> setFormattedReaderText(partial, formatMarkdown = true, isStreaming = true) }
                 )
                 if (attRes.ok || !attRes.noFileInput) {
                     finalResult = attRes
@@ -5146,7 +5363,12 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             } else {
                 TelemetryLogBuffer.record("WEBAI", "Pages error (${provider.id}): ${finalResult.error}", isError = true)
                 readerStatus.text = "Ошибка (${provider.name})"
-                setFormattedReaderText(finalResult.error, formatMarkdown = false)
+                if (finalResult.needsManualTab && !provider.isApi) {
+                    showManualAiAuthInReader(provider, finalResult.error)
+                } else {
+                    btnReaderOpenAiTab.visibility = View.GONE
+                    setFormattedReaderText(finalResult.error, formatMarkdown = false)
+                }
             }
         }
     }
@@ -5241,6 +5463,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     showChips = true,
                     dockable = true
                 )
+                activeReaderVideoId = activeVideoId
+                activeReaderKind = "ai"
+                updateReaderPresetChipsUi(preset)
                 return
             }
         }
@@ -5263,7 +5488,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         showChips = true,
                         dockable = true
                     )
+                    activeReaderVideoId = activeVideoId
                     activeReaderKind = "transcript"
+                    updateReaderPresetChipsUi(null)
                 } else {
                     summarizeTranscript(prefetched, task, forceRefresh = false, preset = preset)
                 }
@@ -5360,6 +5587,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     showChips = true,
                     dockable = true
                 )
+                activeReaderVideoId = videoId
+                activeReaderKind = "ai"
+                updateReaderPresetChipsUi(preset)
                 return
             }
         }
@@ -5373,7 +5603,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             showChips = true,
             dockable = true
         )
+        activeReaderVideoId = videoId
         activeReaderKind = "ai"
+        updateReaderPresetChipsUi(preset)
 
         activeAiJob = lifecycleScope.launch {
             if (fullText.isBlank()) {
@@ -5398,7 +5630,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         promptText = followPrompt,
                         newChat = false,
                         onStatus = { st -> readerStatus.text = st },
-                        onPartialText = { partial -> setFormattedReaderText(partial, formatMarkdown = true) }
+                        onPartialText = { partial -> setFormattedReaderText(partial, formatMarkdown = true, isStreaming = true) }
                     )
                     if (followRes.ok) {
                         finalResult = followRes
@@ -5422,7 +5654,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         attachmentName = "transcript_$videoId.txt",
                         attachmentText = fileContent,
                         onStatus = { st -> readerStatus.text = st },
-                        onPartialText = { partial -> setFormattedReaderText(partial, formatMarkdown = true) }
+                        onPartialText = { partial -> setFormattedReaderText(partial, formatMarkdown = true, isStreaming = true) }
                     )
                     if (attRes.ok || !attRes.noFileInput) {
                         finalResult = attRes
@@ -5451,7 +5683,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         partials.add(partRes.text)
                         setFormattedReaderText(
                             partials.mapIndexed { idx, txt -> "## Часть ${idx + 1}\n$txt" }.joinToString("\n\n"),
-                            formatMarkdown = true
+                            formatMarkdown = true,
+                            isStreaming = true
                         )
                     }
                     if (failed != null) {
@@ -5495,9 +5728,47 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             } else {
                 TelemetryLogBuffer.record("WEBAI", "Query error (${provider.id}): ${finalResult.error}", isError = true)
                 readerStatus.text = "Ошибка (${provider.name})"
-                setFormattedReaderText(finalResult.error, formatMarkdown = false)
+                if (finalResult.needsManualTab && !provider.isApi) {
+                    showManualAiAuthInReader(provider, finalResult.error)
+                } else {
+                    btnReaderOpenAiTab.visibility = View.GONE
+                    setFormattedReaderText(finalResult.error, formatMarkdown = false)
+                }
             }
         }
+    }
+
+    private fun showManualAiAuthInReader(provider: WebAiProvider, rawError: String) {
+        pendingManualAiProviderId = provider.id
+        btnReaderOpenAiTab.text = "🔑 Войти в ${provider.name} + 🖐 Мышь"
+        btnReaderOpenAiTab.visibility = View.VISIBLE
+        val guidance = buildString {
+            appendLine("### Требуется ручной вход или проверка (${provider.name})")
+            appendLine()
+            appendLine(rawError)
+            appendLine()
+            appendLine("#### Как удобно пройти на ТВ-приставке:")
+            appendLine("1. Нажмите кнопку **🔑 Войти в ${provider.name} + 🖐 Мышь** выше (откроет вкладку ${provider.name} и сразу включит курсор).")
+            appendLine("2. Для клика и открытия клавиатуры нажмите **OK** на нужном поле (или используйте **⌨️ Ввод с телефона по QR** в Меню → Вход/поиск).")
+            appendLine("3. Если появится **ползунок/перетаскивание** при проверке: наведите жёлтый курсор на ползунок, **удерживайте OK (~0.5 сек)** для **🖐 Захвата**, плавно сдвиньте стрелками **◀ / ▶** и нажмите **OK**, чтобы отпустить.")
+            appendLine("4. После входа нажмите **◀ Назад** к YouTube и **↻ Обновить** в этой панели.")
+        }
+        setFormattedReaderText(guidance, formatMarkdown = true)
+        mainHandler.post { btnReaderOpenAiTab.requestFocus() }
+    }
+
+    private fun openAiProviderForManualAuth(provider: WebAiProvider) {
+        if (readerOverlay.visibility == View.VISIBLE) closeReader()
+        closeTvModal()
+        closeTvMenu()
+        prefs.selectedProviderId = provider.id
+        switchToProviderTab(provider)
+        prefs.navMode = NavMode.CURSOR
+        cursorOverlay.showControlHint = true
+        applyNavModeUi()
+        updateMenuLabels()
+        TelemetryLogBuffer.record("WEBAI", "Opened manual auth tab for ${provider.id} with CURSOR mode")
+        toast("Включена 🖐 мышь в ${provider.name}: ОК — клик, удерж. ОК (0.5с) — захват ползунка")
     }
 
     private suspend fun askSinglePrompt(
@@ -5518,7 +5789,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             promptText = prompt,
             newChat = newChat,
             onStatus = { st -> readerStatus.text = st },
-            onPartialText = { partial -> setFormattedReaderText(partial, formatMarkdown = true) }
+            onPartialText = { partial -> setFormattedReaderText(partial, formatMarkdown = true, isStreaming = true) }
         )
     }
 
@@ -5843,7 +6114,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                             title = picked.name,
                             subtitle = "Выбран как активный ИИ. Открыть его вкладку на экран (для входа или диалога)?",
                             options = listOf(
-                                "🚀 Открыть вкладку на экран" to {
+                                "🔑 Открыть для входа + 🖐 Мышь" to {
+                                    openAiProviderForManualAuth(picked)
+                                },
+                                "🚀 Открыть вкладку как обычно" to {
                                     closeTvModal()
                                     switchToProviderTab(picked)
                                     closeTvMenu()
@@ -6495,13 +6769,21 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 if (event.repeatCount == 0) {
                     longPressMenuTriggered = false
                     mainHandler.removeCallbacks(longOkRunnable)
-                    mainHandler.postDelayed(longOkRunnable, 550L)
+                    val holdMs = if (prefs.navMode == NavMode.CURSOR) 430L else 550L
+                    mainHandler.postDelayed(longOkRunnable, holdMs)
                 }
                 return if (prefs.navMode == NavMode.CURSOR) cursorOverlay.handleKeyEvent(event) else true
             } else if (event.action == KeyEvent.ACTION_UP) {
                 mainHandler.removeCallbacks(longOkRunnable)
                 if (longPressMenuTriggered) {
                     longPressMenuTriggered = false
+                    if (prefs.navMode == NavMode.CURSOR &&
+                        cursorOverlay.isDragging &&
+                        cursorOverlay.consumeDragMovedFlag()
+                    ) {
+                        cursorOverlay.releaseDrag(cancel = false)
+                        toast("🖐 Отпущено")
+                    }
                     return true
                 }
             }
@@ -6627,6 +6909,12 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun handleBackNavigation() {
+        if (prefs.navMode == NavMode.CURSOR && cursorOverlay.isDragging) {
+            lastBackPressMs = 0L
+            cursorOverlay.releaseDrag(cancel = true)
+            toast("Перетаскивание отменено")
+            return
+        }
         if (tvModalOverlay.visibility == View.VISIBLE) {
             lastBackPressMs = 0L
             closeTvModal()
@@ -6858,6 +7146,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 put("customTabsCount", browserTabs.count())
                 put("tabsHubOpen", tabsOverlay.visibility == View.VISIBLE)
                 put("navMode", prefs.navMode.id)
+                put("cursorDragging", cursorOverlay.isDragging)
                 put("uaProfile", prefs.uaProfile.id)
                 put("themeMode", prefs.themeMode.id)
                 put("showTopToolbar", prefs.showTopToolbar)
@@ -7229,6 +7518,20 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     "navigate" -> req.optString("url", "").takeIf { it.isNotBlank() }?.let { activeWebView().loadUrl(it) }
                     "set_nav_mode" -> {
                         prefs.navMode = NavMode.fromId(req.optString("mode", ""))
+                        applyNavModeUi()
+                        updateMenuLabels()
+                    }
+                    "toggle_cursor_drag", "cursor_drag" -> {
+                        if (prefs.navMode != NavMode.CURSOR) {
+                            prefs.navMode = NavMode.CURSOR
+                        }
+                        applyNavModeUi()
+                        val want = if (req.has("dragging")) req.optBoolean("dragging") else !cursorOverlay.isDragging
+                        if (want && !cursorOverlay.isDragging) {
+                            cursorOverlay.startDrag()
+                        } else if (!want && cursorOverlay.isDragging) {
+                            cursorOverlay.releaseDrag(cancel = false)
+                        }
                         applyNavModeUi()
                         updateMenuLabels()
                     }

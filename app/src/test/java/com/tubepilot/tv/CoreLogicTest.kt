@@ -712,4 +712,44 @@ class CoreLogicTest {
         assertEquals("DE", s2!!.countryCode)
         assertEquals("1.2.3.4", s2.ip)
     }
+
+    @Test
+    fun markdownFormatterCleansThinkingAndParsesTablesAndChapters() {
+        val streaming = "<think>размышляю над транскриптом"
+        val cleanedStreaming = MarkdownFormatter.cleanAiDisplayText(streaming)
+        assertFalse(cleanedStreaming.contains("<think>"))
+        assertTrue(cleanedStreaming.contains("формирует ответ"))
+
+        val done = """
+            <think>черновик</think>
+            ## Ключевые выводы
+            1. *Первый* важный тезис [01:25]
+            2. Второй тезис на [04:10](https://youtu.be/abc?t=250)
+
+            | Тема | Время | Суть |
+            | --- | --- | --- |
+            | Введение | 00:30 | Постановка задачи |
+            | Итоги | 08:15 | Главный вывод |
+        """.trimIndent()
+        val cleanedDone = MarkdownFormatter.cleanAiDisplayText(done)
+        assertFalse(cleanedDone.contains("черновик"))
+        assertTrue(cleanedDone.contains("## Ключевые выводы"))
+
+        val (headers, rows) = MarkdownFormatter.simplifyTableLines(
+            listOf(
+                "| Тема | Время | Суть |",
+                "| --- | :---: | ---: |",
+                "| Введение | 00:30 | Постановка задачи |",
+                "| Итоги | 08:15 | Главный вывод |"
+            )
+        )
+        assertEquals(listOf("Тема", "Время", "Суть"), headers)
+        assertEquals(2, rows.size)
+        assertEquals(listOf("Введение", "00:30", "Постановка задачи"), rows[0])
+
+        val chapters = MarkdownFormatter.extractChapters(done)
+        assertTrue(chapters.any { it.seconds == 85 && it.timestamp == "01:25" })
+        assertTrue(chapters.any { it.seconds == 250 && it.timestamp == "04:10" })
+        assertTrue(chapters.any { it.seconds == 30 && it.timestamp == "00:30" })
+    }
 }
