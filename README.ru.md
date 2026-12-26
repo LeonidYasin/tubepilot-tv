@@ -9,13 +9,13 @@
 
 **TubePilot TV** — лёгкий Kotlin Android TV- и смартфон-браузер на системном `WebView` + `Media3 / ExoPlayer` для ТВ-приставок (**Xiaomi Mi Box 4**, **Vontar X3** и др.) и телефонов.
 
-- [Сайт проекта и документация](https://leonidyasin.github.io/tubepilot-tv/) · [Скачать актуальный APK (`v0.17.25`)](https://github.com/LeonidYasin/tubepilot-tv/releases/latest) · [English README](README.md)
+- [Сайт проекта и документация](https://leonidyasin.github.io/tubepilot-tv/) · [Скачать актуальный APK (`v0.17.26`)](https://github.com/LeonidYasin/tubepilot-tv/releases/latest) · [English README](README.md)
 
 <p align="center">
   <img src="screenshots/tv-ai-dock-comments.png" alt="Док-панель ИИ-саммари, транскрипта и комментариев в TubePilot TV" width="760">
 </p>
 
-## Основные возможности (`v0.17.25`)
+## Основные возможности (`v0.17.26`)
 
 - **Ускорение загрузки, виртуализация DOM и блокировка телеметрии (`AdTrackBlocker`, `tv_nav.js v44`):** локальная заглушка `204` для рекламы и телеметрии (`doubleclick.net`, `googlesyndication.com`, `googleadservices.com`, `/pagead/`, `/api/stats/ads`, `/api/stats/qoe`, `/api/stats/atr`, `/youtubei/v1/log_event`, `/ptracking`, `play.google.com/log`) без влияния на `googlevideo.com`, историю просмотров и авторизацию; `content-visibility: auto` для скрытия расчёта невидимых карточек/комментариев, отключение hover-превью и ripple-эффектов в ПК/мобильном режимах и C++ `checkVisibility()` в навигации.
 - **Универсальная синхронная озвучка субтитров во всех режимах (`🗣`, `SubtitleCueMatcher` + `TextToSpeech`):** ПК- и мобильный YouTube, ТВ-режим (`youtube.com/tv`), Shorts, полноэкранный режим, экспериментальный `SurfaceView`-плеер, многоэкранный Split-режим, произвольные HTML5 `<video>` вкладки и чтение веб-страниц/ответов ИИ выбранным мужским/женским голосом с настройкой громкости оригинала (`0%–100%`), скорости (`0.85x–1.6x`), языка и тембра (`🎚`).

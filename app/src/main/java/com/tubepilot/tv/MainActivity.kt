@@ -161,7 +161,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var readerStatus: TextView
     private lateinit var readerBody: TextView
     private lateinit var readerChipsBar: HorizontalScrollView
-    private lateinit var readerFooterBar: HorizontalScrollView
+    private lateinit var readerFooterBar: LinearLayout
     private lateinit var readerTimestampsScroll: HorizontalScrollView
     private lateinit var readerTimestampsRow: LinearLayout
     private lateinit var btnReaderDock: Button

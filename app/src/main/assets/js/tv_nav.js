@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  if (window.__tubePilotNav && window.__tubePilotNav.version >= 45) return;
+  if (window.__tubePilotNav && window.__tubePilotNav.version >= 47) return;
 
   if (!document.getElementById("__tp_tv_focus_reset")) {
     try {
@@ -212,7 +212,9 @@
       return st.display !== "none" && st.visibility !== "hidden";
     }
 
-    const isMobileCard = el.tagName === "YTM-VIDEO-WITH-CONTEXT-RENDERER" ||
+    const isEssenceBtn = !!(el.classList && el.classList.contains("tp-feed-essence-btn"));
+    const isMobileCard = isEssenceBtn ||
+      el.tagName === "YTM-VIDEO-WITH-CONTEXT-RENDERER" ||
       el.tagName === "YTM-RICH-ITEM-RENDERER" ||
       el.tagName === "YTM-COMPACT-VIDEO-RENDERER" ||
       el.tagName === "YTM-SHORTS-LOCKUP-VIEW-MODEL" ||
@@ -543,7 +545,7 @@
     return best || (items[0] && items[0].el) || null;
   }
 
-  function isInDirection(curRect, candRect, dir) {
+  function isInDirection(curRect, candRect, dir, candEl) {
     const cx = curRect.left + curRect.width / 2;
     const cy = curRect.top + curRect.height / 2;
     const tx = candRect.left + candRect.width / 2;
@@ -552,6 +554,9 @@
       case "left":
         return tx - cx < -8 && candRect.left < curRect.left - 10;
       case "right":
+        if (candEl && candEl.classList && candEl.classList.contains("tp-feed-essence-btn")) {
+          return tx - cx > 8;
+        }
         return tx - cx > 8 && candRect.right > curRect.right + 10;
       case "up": return ty - cy < -8;
       case "down": return ty - cy > 8;
@@ -1274,6 +1279,10 @@
       hitTopEdge = true;
     } else {
       const curRect = currentEl.getBoundingClientRect();
+      const cardSelForCur = "ytd-rich-item-renderer, yt-lockup-view-model, ytd-grid-video-renderer, ytd-compact-video-renderer, ytd-video-renderer, ytm-rich-item-renderer, ytm-video-with-context-renderer, ytm-compact-video-renderer, ytm-shorts-lockup-view-model, ytm-shorts-lockup-view-model-v2";
+      const curCardForEssence = (dir === "right" && currentEl && !(currentEl.classList && currentEl.classList.contains("tp-feed-essence-btn")) && currentEl.closest)
+        ? currentEl.closest(cardSelForCur)
+        : null;
       let best = null;
       let bestRect = null;
       let bestScore = Infinity;
@@ -1281,8 +1290,11 @@
         const cand = items[i].el;
         if (cand === currentEl) continue;
         const candRect = items[i].r;
-        if (!isInDirection(curRect, candRect, dir)) continue;
-        const s = directionScore(curRect, candRect, dir);
+        if (!isInDirection(curRect, candRect, dir, cand)) continue;
+        let s = directionScore(curRect, candRect, dir);
+        if (curCardForEssence && cand.classList && cand.classList.contains("tp-feed-essence-btn") && curCardForEssence.contains(cand)) {
+          s = -10000;
+        }
         if (s < bestScore) {
           bestScore = s;
           best = cand;
@@ -2269,7 +2281,7 @@
   }
 
   window.__tubePilotNav = {
-    version: 45,
+    version: 47,
     move,
     activate,
     openContextMenu,
