@@ -59,7 +59,7 @@
     };
   }
 
-  if (window.__tubePilotExtractor) return;
+  if (window.__tubePilotExtractor && window.__tubePilotExtractor.version >= 2) return;
 
   function sleep(ms) {
     return new Promise((r) => setTimeout(r, ms));
@@ -284,7 +284,10 @@
     const includeTimestamps = options.includeTimestamps !== false;
     const silent = options.silent === true;
     const maxChars = Math.max(2000, Number(options.maxChars) || 300000);
-    const videoId = resolveCurrentVideoId();
+    const explicitVid = String(options.videoId || "").trim();
+    const currentPageVid = resolveCurrentVideoId();
+    const videoId = explicitVid || currentPageVid;
+    const isCurrentVideo = !explicitVid || explicitVid === currentPageVid;
     const prevSaved = window.__tubePilotLastYtState || null;
     const stalePrevDomText =
       prevSaved && prevSaved.videoId && videoId && prevSaved.videoId !== videoId ? prevSaved.text || "" : "";
@@ -293,18 +296,20 @@
     let segmentCount = 0;
     let source = "";
     let language = document.documentElement.lang || "";
-    let resolvedTitle = "";
+    let resolvedTitle = String(options.title || "").trim();
 
-    const mp = getActivePlayer();
-    try {
-      const pr = (mp && typeof mp.getPlayerResponse === "function" ? mp.getPlayerResponse() : null) || window.ytInitialPlayerResponse;
-      if (pr?.videoDetails?.title && (!videoId || pr?.videoDetails?.videoId === videoId)) {
-        resolvedTitle = pr.videoDetails.title;
-      }
-    } catch (_) {}
+    const mp = isCurrentVideo ? getActivePlayer() : null;
+    if (!resolvedTitle && isCurrentVideo) {
+      try {
+        const pr = (mp && typeof mp.getPlayerResponse === "function" ? mp.getPlayerResponse() : null) || window.ytInitialPlayerResponse;
+        if (pr?.videoDetails?.title && (!videoId || pr?.videoDetails?.videoId === videoId)) {
+          resolvedTitle = pr.videoDetails.title;
+        }
+      } catch (_) {}
+    }
 
     // 1. Check pot-signed timedtext captured by our fetch/XHR sniffer
-    const cachedEntry = (videoId && cache[videoId]) || (!videoId && cache.__latest) || null;
+    const cachedEntry = (isCurrentVideo && ((videoId && cache[videoId]) || (!videoId && cache.__latest))) || null;
     if (cachedEntry && cachedEntry.body) {
       const parsed = parseTimedTextBody(cachedEntry.body, includeTimestamps);
       if (parsed) {
@@ -316,7 +321,7 @@
     }
 
     // 2. Check live HTML5 <video>.textTracks cues
-    if (!fullText) {
+    if (!fullText && isCurrentVideo) {
       const tt = extractFromVideoTextTracks(includeTimestamps);
       if (tt) {
         fullText = tt.text;
@@ -324,6 +329,62 @@
         source = "video_text_tracks";
         language = tt.lang || language;
       }
+    }
+
+    // 3. Fast IOS InnerTube /player captionTracks fetch (works without playback/CC and from feed cards)
+    if (!fullText && videoId && window.location.hostname.includes("youtube.com")) {
+      try {
+        const iosResp = await fetch("/youtubei/v1/player?prettyPrint=false", {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            videoId,
+            context: {
+              client: {
+                clientName: "IOS",
+                clientVersion: "20.10.4",
+                deviceMake: "Apple",
+                deviceModel: "iPhone16,2"
+              }
+            }
+          })
+        });
+        if (iosResp && iosResp.ok) {
+          const iosJson = await iosResp.json();
+          if (!resolvedTitle && iosJson?.videoDetails?.title) {
+            resolvedTitle = String(iosJson.videoDetails.title);
+          }
+          const tracks = iosJson?.captions?.playerCaptionsTracklistRenderer?.captionTracks;
+          if (Array.isArray(tracks) && tracks.length > 0) {
+            const docLang = (document.documentElement.lang || "ru").toLowerCase().slice(0, 2);
+            const chosen =
+              tracks.find((t) => (t.languageCode || "").toLowerCase().startsWith(docLang) && t.kind !== "asr") ||
+              tracks.find((t) => (t.languageCode || "").toLowerCase().startsWith(docLang)) ||
+              tracks.find((t) => (t.languageCode || "").toLowerCase().startsWith("en") && t.kind !== "asr") ||
+              tracks.find((t) => t.kind !== "asr") ||
+              tracks[0];
+            const base = chosen && chosen.baseUrl ? String(chosen.baseUrl) : "";
+            if (base) {
+              const tryUrls = base.indexOf("fmt=") >= 0 ? [base] : [base + "&fmt=json3", base];
+              for (const u of tryUrls) {
+                const tr = await fetch(u).catch(() => null);
+                if (tr && tr.ok) {
+                  const body = await tr.text();
+                  const parsed = parseTimedTextBody(body, includeTimestamps);
+                  if (parsed) {
+                    fullText = parsed.text;
+                    segmentCount = parsed.count;
+                    source = `ios_caption_${parsed.format}`;
+                    language = chosen.languageCode || language;
+                    break;
+                  }
+                }
+              }
+            }
+          }
+        }
+      } catch (_) {}
     }
 
     // 3. Try YouTube InnerTube get_transcript + captionTracks baseUrl using live ytcfg / playerResponse
@@ -473,7 +534,7 @@
     }
 
     // 5. Fallback to DOM transcript panel
-    if (!fullText) {
+    if (!fullText && isCurrentVideo) {
       const existing = collectDomSegments(includeTimestamps);
       if (existing.text && existing.text !== stalePrevDomText) {
         fullText = existing.text;
@@ -482,7 +543,7 @@
       }
     }
 
-    if (!silent && !fullText && window.location.hostname.includes("youtube.com")) {
+    if (!silent && !fullText && isCurrentVideo && window.location.hostname.includes("youtube.com")) {
       const expandBtn = document.querySelector("#description-inline-expander #expand, ytd-text-inline-expander #expand, tp-yt-paper-button#expand, ytm-expandable-video-description-body-renderer button");
       if (expandBtn) {
         try { expandBtn.click(); await sleep(700); } catch (_) {}
@@ -523,12 +584,15 @@
       };
     }
 
-    try { window.__tubePilotLastYtState = { videoId, text: fullText }; } catch (_) {}
+    const fallbackUrl = videoId ? `${window.location.origin}/watch?v=${encodeURIComponent(videoId)}` : window.location.href;
+    if (isCurrentVideo) {
+      try { window.__tubePilotLastYtState = { videoId, text: fullText }; } catch (_) {}
+    }
     const clipped = fullText.slice(0, maxChars);
     return {
       ok: true,
-      url: window.location.href,
-      title: resolvedTitle || (document.title || "").replace(/\s*-\s*YouTube$/, "").trim(),
+      url: isCurrentVideo ? window.location.href : fallbackUrl,
+      title: resolvedTitle || (document.title || "").replace(/\s*-\s*YouTube$/, "").trim() || "YouTube видео",
       videoId,
       source,
       language,
@@ -757,8 +821,25 @@
   }
 
   window.__tubePilotExtractor = {
+    version: 2,
     runYouTubeTranscript(requestId, includeTimestamps, silent) {
       extractYouTubeTranscript({ includeTimestamps, silent: silent === true })
+        .then((res) => {
+          if (window.TubePilotNative) {
+            window.TubePilotNative.onTranscriptResult(requestId, JSON.stringify(res));
+          }
+        })
+        .catch((err) => {
+          if (window.TubePilotNative) {
+            window.TubePilotNative.onTranscriptResult(
+              requestId,
+              JSON.stringify({ ok: false, error: String(err && err.message ? err.message : err) })
+            );
+          }
+        });
+    },
+    runYouTubeTranscriptForVideo(requestId, videoId, title, includeTimestamps, silent) {
+      extractYouTubeTranscript({ videoId, title, includeTimestamps, silent: silent !== false })
         .then((res) => {
           if (window.TubePilotNative) {
             window.TubePilotNative.onTranscriptResult(requestId, JSON.stringify(res));
