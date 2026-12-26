@@ -24,9 +24,16 @@ object AdTrackBlocker {
         "googleadservices.com"
     )
 
+    private val blockedExactHostPaths = listOf(
+        "play.google.com" to "/log"
+    )
+
     private val blockedPathPrefixes = listOf(
         "/pagead/",
         "/api/stats/ads",
+        "/api/stats/qoe",
+        "/api/stats/atr",
+        "/youtubei/v1/log_event",
         "/ptracking"
     )
 
@@ -38,12 +45,15 @@ object AdTrackBlocker {
         val host = uri.host?.lowercase() ?: return false
         val path = uri.rawPath?.lowercase().orEmpty()
 
-        // Never block actual video CDN, InnerTube API, thumbnails, or Google auth.
+        // Never block actual video CDN, InnerTube API (playback/player/transcript/browse), thumbnails, or Google auth.
         if (host.endsWith("googlevideo.com") || host.endsWith("ytimg.com") || host.startsWith("accounts.")) {
             return false
         }
 
         if (blockedHostSuffixes.any { host == it || host.endsWith(".$it") }) {
+            return true
+        }
+        if (blockedExactHostPaths.any { (h, prefix) -> host == h && path.startsWith(prefix) }) {
             return true
         }
         if ((host.endsWith("youtube.com") || host.endsWith("google.com") || regionalGoogleRegex.matches(host)) &&

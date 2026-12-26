@@ -2585,7 +2585,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                   if (!host) return;
                   var st = document.createElement('style');
                   st.id = '__tp_tv_perf_css';
-                  st.textContent = '#cinematics, #cinematics-container, ytd-watch-flexy #cinematics canvas, ytd-moving-thumbnail-renderer, ytd-video-preview, #preview, :fullscreen #secondary, :fullscreen #below, :fullscreen #masthead-container, :fullscreen ytd-miniplayer, ytd-watch-flexy[fullscreen] #secondary, ytd-watch-flexy[fullscreen] #below, ytd-watch-flexy[fullscreen] #masthead-container, ytd-watch-flexy[fullscreen] ytd-miniplayer, ytd-watch-flexy #chat-container { display: none !important; } #masthead-container, ytd-masthead, #chips-wrapper, .ytp-popup { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; } ytd-rich-item-renderer, ytd-compact-video-renderer { contain: layout style; } ytd-rich-item-renderer *, ytd-compact-video-renderer *, #masthead-container * { transition: none !important; animation-duration: 0.001ms !important; } *:focus, *:focus-visible { outline: none !important; } html.__tp_yt_tv .ytp-caption-window-container { position: fixed !important; left: 0 !important; top: 0 !important; right: 0 !important; bottom: 0 !important; width: 100% !important; height: 100% !important; pointer-events: none !important; z-index: 40 !important; } html.__tp_yt_tv .caption-window { display: flex !important; flex-direction: column !important; justify-content: flex-end !important; height: auto !important; min-height: 0 !important; max-height: 28vh !important; top: auto !important; overflow: hidden !important; transform: none !important; } html.__tp_yt_tv .caption-window.ytp-caption-window-top { bottom: 6% !important; } html.__tp_yt_tv .caption-window .captions-text { transform: none !important; display: block !important; position: static !important; top: auto !important; bottom: auto !important; } html.__tp_yt_tv .caption-window .caption-visual-line { transform: none !important; position: static !important; top: auto !important; bottom: auto !important; } html.__tp_yt_tv .caption-window .caption-visual-line:not(:nth-last-child(-n+2)) { display: none !important; } html.__tp_yt_tv .caption-window:not(:has(.caption-visual-line)) .ytp-caption-segment { transform: none !important; position: static !important; } html.__tp_yt_tv .caption-window:not(:has(.caption-visual-line)) .ytp-caption-segment:not(:nth-last-child(-n+6)) { display: none !important; }';
+                  st.textContent = '#cinematics, #cinematics-container, ytd-watch-flexy #cinematics canvas, ytd-moving-thumbnail-renderer, ytd-video-preview, #video-preview, #preview, ytd-merch-shelf-renderer, #donation-shelf, ytd-mealbar-promo-renderer, ytd-ghost-grid-renderer, #ghost-cards, tp-yt-paper-ripple, yt-interaction .stroke, yt-interaction .fill, :fullscreen #secondary, :fullscreen #below, :fullscreen #masthead-container, :fullscreen ytd-miniplayer, ytd-watch-flexy[fullscreen] #secondary, ytd-watch-flexy[fullscreen] #below, ytd-watch-flexy[fullscreen] #masthead-container, ytd-watch-flexy[fullscreen] ytd-miniplayer, ytd-watch-flexy #chat-container { display: none !important; } #masthead-container, ytd-masthead, #chips-wrapper, .ytp-popup, ytm-mobile-topbar-renderer { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; } ytd-rich-item-renderer, ytd-compact-video-renderer, ytd-video-renderer, ytd-grid-video-renderer, yt-lockup-view-model, ytd-comment-thread-renderer, ytm-rich-item-renderer, ytm-video-with-context-renderer, ytm-compact-video-renderer, ytm-comment-thread-renderer { content-visibility: auto; contain-intrinsic-size: 320px 260px; contain: layout style paint; } ytlr-tile-renderer { contain: layout style; } ytd-rich-item-renderer *, ytd-compact-video-renderer *, yt-lockup-view-model *, #masthead-container *, tp-yt-app-drawer *, ytm-rich-item-renderer *, ytm-video-with-context-renderer * { transition: none !important; animation-duration: 0.001ms !important; } *:focus, *:focus-visible { outline: none !important; } html.__tp_yt_tv .ytp-caption-window-container { position: fixed !important; left: 0 !important; top: 0 !important; right: 0 !important; bottom: 0 !important; width: 100% !important; height: 100% !important; pointer-events: none !important; z-index: 40 !important; } html.__tp_yt_tv .caption-window { display: flex !important; flex-direction: column !important; justify-content: flex-end !important; height: auto !important; min-height: 0 !important; max-height: 28vh !important; top: auto !important; overflow: hidden !important; transform: none !important; } html.__tp_yt_tv .caption-window.ytp-caption-window-top { bottom: 6% !important; } html.__tp_yt_tv .caption-window .captions-text { transform: none !important; display: block !important; position: static !important; top: auto !important; bottom: auto !important; } html.__tp_yt_tv .caption-window .caption-visual-line { transform: none !important; position: static !important; top: auto !important; bottom: auto !important; } html.__tp_yt_tv .caption-window .caption-visual-line:not(:nth-last-child(-n+2)) { display: none !important; } html.__tp_yt_tv .caption-window:not(:has(.caption-visual-line)) .ytp-caption-segment { transform: none !important; position: static !important; } html.__tp_yt_tv .caption-window:not(:has(.caption-visual-line)) .ytp-caption-segment:not(:nth-last-child(-n+6)) { display: none !important; }';
                   host.appendChild(st);
                 };
                 ensureStyle();
@@ -5318,10 +5318,36 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun readActivePageOrTranscript(sendToAiAfter: Boolean) {
-        if (isMainYouTubeVisible() && isYouTubeVideoUrl(youtubeWebView.url.orEmpty())) {
+        val currentUrl = youtubeWebView.url.orEmpty()
+        if (isMainYouTubeVisible() && isYouTubeVideoUrl(currentUrl)) {
             readCurrentTranscript(sendToAiAfter = sendToAiAfter, preset = "tldr")
             return
         }
+        if (sendToAiAfter && isMainYouTubeVisible() && currentUrl.contains("youtube.com")) {
+            youtubeWebView.evaluateJavascript(
+                "(function(){ return (window.__tubePilotNav && window.__tubePilotNav.getFocusedVideoInfo) ? window.__tubePilotNav.getFocusedVideoInfo() : ''; })()"
+            ) { raw ->
+                val obj = runCatching {
+                    val unwrapped = org.json.JSONTokener(raw ?: "\"\"").nextValue()?.toString().orEmpty()
+                    if (unwrapped.startsWith("{")) JSONObject(unwrapped) else null
+                }.getOrNull()
+                val vid = obj?.optString("vid").orEmpty()
+                if (vid.isNotBlank()) {
+                    summarizeVideoByIdFromFeed(
+                        vid,
+                        obj?.optString("title").orEmpty().ifBlank { "YouTube видео" },
+                        obj?.optString("url").orEmpty()
+                    )
+                } else {
+                    summarizeFocusedOrPageTab(sendToAiAfter)
+                }
+            }
+            return
+        }
+        summarizeFocusedOrPageTab(sendToAiAfter)
+    }
+
+    private fun summarizeFocusedOrPageTab(sendToAiAfter: Boolean) {
         val tabId = activeTabIdForAi()
         if (!sendToAiAfter) {
             closeTvMenu()
@@ -7878,6 +7904,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         switchToProviderTab(prov)
                     }
                     "return_youtube" -> switchToYouTube()
+                    "open_tv_mode" -> openTvMode()
                     "unload_ai" -> webAiPool.unloadInactiveTabs()
                     "open_settings" -> showSettingsDialog()
                     "open_signin" -> showYouTubeSignInDialog()
@@ -8836,6 +8863,19 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         fun summarizeFeedVideo(videoId: String, title: String, videoUrl: String) {
             mainHandler.post {
                 summarizeVideoByIdFromFeed(videoId, title, videoUrl)
+            }
+        }
+
+        @JavascriptInterface
+        fun onSpaUrlChanged(rawUrl: String?) {
+            mainHandler.post {
+                val u = rawUrl?.takeIf { it.isNotBlank() } ?: youtubeWebView.url.orEmpty()
+                if (u.contains("youtube.com")) {
+                    updateTvModeBarForUrl(u)
+                    injectTvPerfIfNeeded(youtubeWebView, u)
+                    schedulePrefetchIfVideo(u)
+                    applyBadgeUi()
+                }
             }
         }
 
