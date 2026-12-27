@@ -238,12 +238,14 @@ class WebAiPoolManager(
             }
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                WebViewNetworkHelper.syncWebViewNetwork(view)
                 TelemetryLogBuffer.record("WEBAI", "Start ${provider.id}: ${url.orEmpty()}")
                 onUiStateChanged?.invoke()
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 entry.pageFinished = true
+                WebViewNetworkHelper.syncWebViewNetwork(view)
                 val curUrl = url.orEmpty()
                 TelemetryLogBuffer.record("WEBAI", "Loaded ${provider.id}: $curUrl")
                 CookieManager.getInstance().flush()
@@ -299,11 +301,13 @@ class WebAiPoolManager(
             }
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                WebViewNetworkHelper.syncWebViewNetwork(view)
                 TelemetryLogBuffer.record("WEBAI", "Popup start: ${url.orEmpty()}")
                 onUiStateChanged?.invoke()
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
+                WebViewNetworkHelper.syncWebViewNetwork(view)
                 val curUrl = url.orEmpty()
                 TelemetryLogBuffer.record("WEBAI", "Popup finish: $curUrl")
                 CookieManager.getInstance().flush()
@@ -409,6 +413,12 @@ class WebAiPoolManager(
             setAcceptCookie(true)
             setAcceptThirdPartyCookies(wv, true)
         }
+        WebViewNetworkHelper.syncWebViewNetwork(wv)
+    }
+
+    fun syncNetworkStateAll() {
+        pool.values.forEach { WebViewNetworkHelper.syncWebViewNetwork(it.webView) }
+        WebViewNetworkHelper.syncWebViewNetwork(activePopupWebView)
     }
 
     private fun destroyEntry(entry: PoolEntry) {

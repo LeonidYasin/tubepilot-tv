@@ -120,11 +120,13 @@ class BrowserTabManager(
 
             override fun onPageStarted(view: WebView?, newUrl: String?, favicon: Bitmap?) {
                 if (!newUrl.isNullOrBlank()) tab.url = newUrl
+                WebViewNetworkHelper.syncWebViewNetwork(view)
                 TelemetryLogBuffer.record("TAB", "Start ($tabId): ${newUrl.orEmpty()}")
             }
 
             override fun onPageFinished(view: WebView?, newUrl: String?) {
                 if (!newUrl.isNullOrBlank()) tab.url = newUrl
+                WebViewNetworkHelper.syncWebViewNetwork(view)
                 val t = view?.title?.trim().orEmpty()
                 if (t.isNotBlank()) tab.title = t
                 view?.evaluateJavascript(navAssetJsProvider(), null)
@@ -239,6 +241,10 @@ class BrowserTabManager(
         tabs.values.forEach { applySettings(it.webView, userAgent, isMobile) }
     }
 
+    fun syncNetworkStateAll() {
+        tabs.values.forEach { WebViewNetworkHelper.syncWebViewNetwork(it.webView) }
+    }
+
     fun destroyAll() {
         tabs.values.toList().forEach { destroyTab(it) }
         tabs.clear()
@@ -264,6 +270,7 @@ class BrowserTabManager(
             setAcceptCookie(true)
             setAcceptThirdPartyCookies(wv, true)
         }
+        WebViewNetworkHelper.syncWebViewNetwork(wv)
     }
 
     private fun destroyTab(tab: CustomTab) {

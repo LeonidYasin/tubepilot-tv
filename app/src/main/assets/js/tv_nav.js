@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  if (window.__tubePilotNav && window.__tubePilotNav.version >= 47) return;
+  if (window.__tubePilotNav && window.__tubePilotNav.version >= 48) return;
 
   if (!document.getElementById("__tp_tv_focus_reset")) {
     try {
@@ -1273,9 +1273,9 @@
       }
     } else if (!currentEl || !currentEl.isConnected || !isSingleElInteractive(currentEl)) {
       currentEl = pickInitial(items);
-    } else if (dir === "up" && isMobileYouTubePage() && !openPopup && !canScrollUp() &&
-      currentEl.getBoundingClientRect().top <= 56 &&
-      currentEl.closest && currentEl.closest("ytm-mobile-topbar-renderer")) {
+    } else if (dir === "up" && !openPopup &&
+      currentEl.getBoundingClientRect().top <= 64 &&
+      currentEl.closest && currentEl.closest("#masthead-container, ytd-masthead, ytm-mobile-topbar-renderer")) {
       hitTopEdge = true;
     } else {
       const curRect = currentEl.getBoundingClientRect();
@@ -2281,7 +2281,7 @@
   }
 
   window.__tubePilotNav = {
-    version: 47,
+    version: 48,
     move,
     activate,
     openContextMenu,

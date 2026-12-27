@@ -1,0 +1,397 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/tvRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#060A12">
+
+    <!-- 1px off-screen pool container for WebAI background tabs -->
+    <FrameLayout
+        android:id="@+id/tvWebAiPoolContainer"
+        android:layout_width="1dp"
+        android:layout_height="1dp"
+        android:focusable="false"
+        android:visibility="invisible" />
+
+    <!-- Main Pure Leanback Fragment Container -->
+    <FrameLayout
+        android:id="@+id/tvContainer"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+    <!-- Right-side Dock Overlay (leaves left ~58% showing video card / feed / preview) -->
+    <FrameLayout
+        android:id="@+id/tvRightDockOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#55000000"
+        android:clickable="true"
+        android:focusable="false"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:id="@+id/tvRightDockPanel"
+            android:layout_width="370dp"
+            android:layout_height="match_parent"
+            android:layout_gravity="end"
+            android:background="#F50B1120"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <TextView
+                android:id="@+id/tvDockHeaderTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="2"
+                android:text="Видео YouTube"
+                android:textColor="@color/tv_focus"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvDockHeaderSub"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:layout_marginBottom="10dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Канал • Статус"
+                android:textColor="@color/tv_text_secondary"
+                android:textSize="12sp" />
+
+            <!-- Mode A: Action Menu for chosen video (right side while card stays visible left) -->
+            <LinearLayout
+                android:id="@+id/tvDockActionsPane"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnDockWatch"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:layout_marginBottom="8dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:focusable="true"
+                    android:gravity="start|center_vertical"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:text="▶ Смотреть видео"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_focus"
+                    android:textSize="14.5sp"
+                    android:textStyle="bold" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnDockTldr"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:layout_marginBottom="8dp"
+                    android:background="@drawable/tv_summary_pill_bg"
+                    android:focusable="true"
+                    android:gravity="start|center_vertical"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:text="✨ Суть (коротко — без прокрутки)"
+                    android:textAllCaps="false"
+                    android:textColor="#FACC15"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnDockDetailed"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:layout_marginBottom="8dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:focusable="true"
+                    android:gravity="start|center_vertical"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:text="📖 Суть подробнее"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="13.5sp" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnDockFull"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:layout_marginBottom="8dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:focusable="true"
+                    android:gravity="start|center_vertical"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:text="📚 Суть полностью"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="13.5sp" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnDockTranscript"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:layout_marginBottom="8dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:focusable="true"
+                    android:gravity="start|center_vertical"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:text="📄 Читать транскрипт"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="13.5sp" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnDockFavorite"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:layout_marginBottom="8dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:focusable="true"
+                    android:gravity="start|center_vertical"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:text="⭐ Сохранить в Избранное"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="13.5sp" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnDockCloseMenu"
+                    android:layout_width="match_parent"
+                    android:layout_height="40dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:focusable="true"
+                    android:gravity="start|center_vertical"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:text="◀ Закрыть"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_text_secondary"
+                    android:textSize="13sp" />
+            </LinearLayout>
+
+            <!-- Mode B: Summary & Transcript Reader in Right Dock (keeps image/video on left) -->
+            <LinearLayout
+                android:id="@+id/tvDockReaderPane"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <ScrollView
+                    android:id="@+id/svSumBody"
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/tv_scroll_bg"
+                    android:focusable="true"
+                    android:padding="12dp">
+
+                    <TextView
+                        android:id="@+id/tvSumBody"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:lineSpacingMultiplier="1.2"
+                        android:textColor="@color/tv_text_primary"
+                        android:textSize="14.5sp" />
+                </ScrollView>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:orientation="horizontal">
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/btnSumTldr"
+                        android:layout_width="0dp"
+                        android:layout_height="34dp"
+                        android:layout_marginEnd="4dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/tv_button_bg"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:padding="0dp"
+                        android:text="✨ Кратко"
+                        android:textAllCaps="false"
+                        android:textColor="@color/tv_focus"
+                        android:textSize="11.5sp" />
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/btnSumDetailed"
+                        android:layout_width="0dp"
+                        android:layout_height="34dp"
+                        android:layout_marginEnd="4dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/tv_button_bg"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:padding="0dp"
+                        android:text="📖 Подробно"
+                        android:textAllCaps="false"
+                        android:textColor="@color/tv_text_primary"
+                        android:textSize="11.5sp" />
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/btnSumFull"
+                        android:layout_width="0dp"
+                        android:layout_height="34dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/tv_button_bg"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:padding="0dp"
+                        android:text="📚 Полностью"
+                        android:textAllCaps="false"
+                        android:textColor="@color/tv_text_primary"
+                        android:textSize="11.5sp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:orientation="horizontal">
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/btnSumTimestamps"
+                        android:layout_width="0dp"
+                        android:layout_height="34dp"
+                        android:layout_marginEnd="4dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/tv_button_bg"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:padding="0dp"
+                        android:text="⏱ Коды"
+                        android:textAllCaps="false"
+                        android:textColor="@color/tv_text_primary"
+                        android:textSize="11.5sp" />
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/btnSumTranscript"
+                        android:layout_width="0dp"
+                        android:layout_height="34dp"
+                        android:layout_marginEnd="4dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/tv_button_bg"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:padding="0dp"
+                        android:text="📄 Текст"
+                        android:textAllCaps="false"
+                        android:textColor="@color/tv_text_primary"
+                        android:textSize="11.5sp" />
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/btnSumAsk"
+                        android:layout_width="0dp"
+                        android:layout_height="34dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/tv_button_bg"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:padding="0dp"
+                        android:text="💬 Вопрос"
+                        android:textAllCaps="false"
+                        android:textColor="@color/tv_text_primary"
+                        android:textSize="11.5sp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:orientation="horizontal">
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/btnSumWatch"
+                        android:layout_width="0dp"
+                        android:layout_height="36dp"
+                        android:layout_marginEnd="4dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/tv_button_bg"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:padding="0dp"
+                        android:text="▶ Смотреть"
+                        android:textAllCaps="false"
+                        android:textColor="@color/tv_success"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/btnSumTts"
+                        android:layout_width="0dp"
+                        android:layout_height="36dp"
+                        android:layout_marginEnd="4dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/tv_button_bg"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:padding="0dp"
+                        android:text="🔊 Вслух"
+                        android:textAllCaps="false"
+                        android:textColor="@color/tv_text_primary"
+                        android:textSize="12sp" />
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/btnSumExpand"
+                        android:layout_width="0dp"
+                        android:layout_height="36dp"
+                        android:layout_marginEnd="4dp"
+                        android:layout_weight="0.85"
+                        android:background="@drawable/tv_button_bg"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:padding="0dp"
+                        android:text="⛶ Шире"
+                        android:textAllCaps="false"
+                        android:textColor="@color/tv_text_primary"
+                        android:textSize="11.5sp" />
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/btnSumClose"
+                        android:layout_width="0dp"
+                        android:layout_height="36dp"
+                        android:layout_weight="0.85"
+                        android:background="@drawable/tv_button_bg"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:padding="0dp"
+                        android:text="◀ Назад"
+                        android:textAllCaps="false"
+                        android:textColor="@color/tv_text_secondary"
+                        android:textSize="11.5sp" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+    </FrameLayout>
+</FrameLayout>

@@ -1,0 +1,805 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:lb="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/leanbackYoutubeContainer"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#060A12"
+    android:visibility="gone">
+
+    <!-- 1. Leanback Browse View: Left TV Rail + Right VerticalGridView -->
+    <LinearLayout
+        android:id="@+id/lbBrowsePane"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="horizontal">
+
+        <!-- Left Navigation Rail -->
+        <ScrollView
+            android:id="@+id/lbLeftRailScroll"
+            android:layout_width="206dp"
+            android:layout_height="match_parent"
+            android:background="#0B1120"
+            android:fillViewport="true"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:id="@+id/lbLeftRail"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="10dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:paddingStart="6dp"
+                    android:paddingBottom="8dp"
+                    android:text="📺 Leanback ТВ"
+                    android:textColor="@color/tv_focus"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnLbHome"
+                    android:layout_width="match_parent"
+                    android:layout_height="38dp"
+                    android:layout_marginBottom="5dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:focusable="true"
+                    android:gravity="start|center_vertical"
+                    android:nextFocusRight="@+id/lbFeedGrid"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="10dp"
+                    android:text="🏠 Главная"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_focus"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnLbSubs"
+                    android:layout_width="match_parent"
+                    android:layout_height="38dp"
+                    android:layout_marginBottom="5dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:focusable="true"
+                    android:gravity="start|center_vertical"
+                    android:nextFocusRight="@+id/lbFeedGrid"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="10dp"
+                    android:text="📺 Подписки"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="13sp" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnLbHistory"
+                    android:layout_width="match_parent"
+                    android:layout_height="38dp"
+                    android:layout_marginBottom="5dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:focusable="true"
+                    android:gravity="start|center_vertical"
+                    android:nextFocusRight="@+id/lbFeedGrid"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="10dp"
+                    android:text="🕒 История"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="13sp" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnLbPlaylists"
+                    android:layout_width="match_parent"
+                    android:layout_height="38dp"
+                    android:layout_marginBottom="5dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:focusable="true"
+                    android:gravity="start|center_vertical"
+                    android:nextFocusRight="@+id/lbFeedGrid"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="10dp"
+                    android:text="📂 Плейлисты"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="13sp" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnLbSearch"
+                    android:layout_width="match_parent"
+                    android:layout_height="38dp"
+                    android:layout_marginBottom="5dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:focusable="true"
+                    android:gravity="start|center_vertical"
+                    android:nextFocusRight="@+id/etLbQuery"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="10dp"
+                    android:text="🔍 Поиск"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="13sp" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnLbFavs"
+                    android:layout_width="match_parent"
+                    android:layout_height="38dp"
+                    android:layout_marginBottom="5dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:focusable="true"
+                    android:gravity="start|center_vertical"
+                    android:nextFocusRight="@+id/lbFeedGrid"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="10dp"
+                    android:text="⭐ Избранное"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="13sp" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnLbRefresh"
+                    android:layout_width="match_parent"
+                    android:layout_height="36dp"
+                    android:layout_marginBottom="5dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:focusable="true"
+                    android:gravity="start|center_vertical"
+                    android:nextFocusRight="@+id/lbFeedGrid"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="10dp"
+                    android:text="↻ Обновить"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="12.5sp" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnLbAccount"
+                    android:layout_width="match_parent"
+                    android:layout_height="36dp"
+                    android:layout_marginBottom="8dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:focusable="true"
+                    android:gravity="start|center_vertical"
+                    android:nextFocusRight="@+id/lbFeedGrid"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="10dp"
+                    android:text="👤 Аккаунт"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_text_secondary"
+                    android:textSize="12.5sp" />
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginBottom="8dp"
+                    android:background="#1E293B" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnLbWebYt"
+                    android:layout_width="match_parent"
+                    android:layout_height="36dp"
+                    android:layout_marginBottom="5dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:focusable="true"
+                    android:gravity="start|center_vertical"
+                    android:nextFocusRight="@+id/lbFeedGrid"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="10dp"
+                    android:text="🌐 Веб-YouTube"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="12sp" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnLbNativeGrid"
+                    android:layout_width="match_parent"
+                    android:layout_height="36dp"
+                    android:layout_marginBottom="5dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:focusable="true"
+                    android:gravity="start|center_vertical"
+                    android:nextFocusRight="@+id/lbFeedGrid"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="10dp"
+                    android:text="⚡ Нат. сетка"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="12sp" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnLbShowTopBar"
+                    android:layout_width="match_parent"
+                    android:layout_height="36dp"
+                    android:layout_marginBottom="5dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:focusable="true"
+                    android:gravity="start|center_vertical"
+                    android:nextFocusRight="@+id/lbFeedGrid"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="10dp"
+                    android:text="🧭 Шапка ТВ"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_focus"
+                    android:textSize="12sp"
+                    android:visibility="gone" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnLbMenu"
+                    android:layout_width="match_parent"
+                    android:layout_height="36dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:focusable="true"
+                    android:gravity="start|center_vertical"
+                    android:nextFocusRight="@+id/lbFeedGrid"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="10dp"
+                    android:text="☰ Меню / Вкладки"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="12sp" />
+            </LinearLayout>
+        </ScrollView>
+
+        <!-- Right Content Column -->
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <!-- Search / History / Playlist Filter Bar -->
+            <LinearLayout
+                android:id="@+id/lbSearchRow"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:background="#0D1424"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:visibility="gone">
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnLbPlaylistBack"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:focusable="true"
+                    android:minHeight="0dp"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="10dp"
+                    android:text="◀ Плейлисты"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_focus"
+                    android:textSize="12sp"
+                    android:visibility="gone" />
+
+                <EditText
+                    android:id="@+id/etLbQuery"
+                    android:layout_width="0dp"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/tv_input_bg"
+                    android:hint="Поиск по истории / плейлистам / YouTube..."
+                    android:imeOptions="actionSearch"
+                    android:inputType="text"
+                    android:maxLines="1"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="10dp"
+                    android:textColor="@color/tv_text_primary"
+                    android:textColorHint="@color/tv_text_secondary"
+                    android:textSize="13sp" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnLbQueryGo"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:focusable="true"
+                    android:minHeight="0dp"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="10dp"
+                    android:text="🔍 Найти"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_focus"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnLbQueryClear"
+                    android:layout_width="34dp"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:focusable="true"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:padding="0dp"
+                    android:text="✕"
+                    android:textColor="@color/tv_text_secondary"
+                    android:textSize="12sp" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnLbVoice"
+                    android:layout_width="36dp"
+                    android:layout_height="34dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:focusable="true"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:padding="0dp"
+                    android:text="🎤"
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="13sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="#090D16"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="12dp"
+                android:paddingTop="5dp"
+                android:paddingEnd="12dp"
+                android:paddingBottom="5dp">
+
+                <TextView
+                    android:id="@+id/tvLbStatus"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="Загрузка Leanback ленты..."
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="12.5sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvLbHint"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="OK — ▶ Смотреть • ▶ на ✨ Суть — резюме • ◀ — меню"
+                    android:textColor="@color/tv_text_secondary"
+                    android:textSize="11.5sp" />
+            </LinearLayout>
+
+            <FrameLayout
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1">
+
+                <androidx.leanback.widget.VerticalGridView
+                    android:id="@+id/lbFeedGrid"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:clipToPadding="false"
+                    android:nextFocusLeft="@+id/btnLbHome"
+                    android:paddingStart="10dp"
+                    android:paddingTop="6dp"
+                    android:paddingEnd="10dp"
+                    android:paddingBottom="16dp"
+                    lb:focusOutEnd="true"
+                    lb:focusOutFront="true"
+                    lb:focusOutSideEnd="true"
+                    lb:focusOutSideStart="true"
+                    lb:numberOfColumns="3" />
+
+                <TextView
+                    android:id="@+id/tvLbEmpty"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center"
+                    android:gravity="center"
+                    android:padding="20dp"
+                    android:text="Ничего не найдено"
+                    android:textColor="@color/tv_text_secondary"
+                    android:textSize="15sp"
+                    android:visibility="gone" />
+            </FrameLayout>
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- 2. Leanback Watch View: Isolated Video + Native Kotlin Controls + VerticalGridView Related -->
+    <LinearLayout
+        android:id="@+id/lbWatchPane"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/tv_bg"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <FrameLayout
+            android:id="@+id/lbWatchPlayerBox"
+            android:layout_width="match_parent"
+            android:layout_height="300dp"
+            android:background="#000000">
+
+            <WebView
+                android:id="@+id/lbWatchWebView"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:focusable="false"
+                android:focusableInTouchMode="false" />
+
+            <TextView
+                android:id="@+id/tvLbSeekFlash"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:background="#CC090D16"
+                android:paddingStart="18dp"
+                android:paddingTop="10dp"
+                android:paddingEnd="18dp"
+                android:paddingBottom="10dp"
+                android:text="+10с"
+                android:textColor="@color/tv_focus"
+                android:textSize="18sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+
+            <LinearLayout
+                android:id="@+id/lbControlsBar"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_gravity="bottom"
+                android:background="#CC090D16"
+                android:orientation="vertical"
+                android:paddingStart="10dp"
+                android:paddingTop="4dp"
+                android:paddingEnd="10dp"
+                android:paddingBottom="6dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <SeekBar
+                        android:id="@+id/sbLbProgress"
+                        android:layout_width="0dp"
+                        android:layout_height="26dp"
+                        android:layout_marginEnd="8dp"
+                        android:layout_weight="1"
+                        android:focusable="true"
+                        android:max="1000"
+                        android:nextFocusUp="@+id/tbHome" />
+
+                    <TextView
+                        android:id="@+id/tvLbTime"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="00:00 / --:--"
+                        android:textColor="@color/tv_text_primary"
+                        android:textSize="11.5sp" />
+                </LinearLayout>
+
+                <HorizontalScrollView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:scrollbars="none">
+
+                    <LinearLayout
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <androidx.appcompat.widget.AppCompatButton
+                            android:id="@+id/btnLbRewind"
+                            android:layout_width="wrap_content"
+                            android:layout_height="32dp"
+                            android:layout_marginEnd="5dp"
+                            android:background="@drawable/tv_button_bg"
+                            android:focusable="true"
+                            android:minHeight="0dp"
+                            android:nextFocusDown="@+id/btnLbWatchTabRelated"
+                            android:nextFocusUp="@+id/sbLbProgress"
+                            android:paddingStart="9dp"
+                            android:paddingEnd="9dp"
+                            android:text="⏮ -10с"
+                            android:textAllCaps="false"
+                            android:textColor="@color/tv_text_primary"
+                            android:textSize="12sp" />
+
+                        <androidx.appcompat.widget.AppCompatButton
+                            android:id="@+id/btnLbPlayPause"
+                            android:layout_width="wrap_content"
+                            android:layout_height="32dp"
+                            android:layout_marginEnd="5dp"
+                            android:background="@drawable/tv_button_bg"
+                            android:focusable="true"
+                            android:minHeight="0dp"
+                            android:nextFocusDown="@+id/btnLbWatchTabRelated"
+                            android:nextFocusUp="@+id/sbLbProgress"
+                            android:paddingStart="11dp"
+                            android:paddingEnd="11dp"
+                            android:text="⏸ Пауза"
+                            android:textAllCaps="false"
+                            android:textColor="@color/tv_focus"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <androidx.appcompat.widget.AppCompatButton
+                            android:id="@+id/btnLbForward"
+                            android:layout_width="wrap_content"
+                            android:layout_height="32dp"
+                            android:layout_marginEnd="5dp"
+                            android:background="@drawable/tv_button_bg"
+                            android:focusable="true"
+                            android:minHeight="0dp"
+                            android:nextFocusDown="@+id/btnLbWatchTabRelated"
+                            android:nextFocusUp="@+id/sbLbProgress"
+                            android:paddingStart="9dp"
+                            android:paddingEnd="9dp"
+                            android:text="+10с ⏩"
+                            android:textAllCaps="false"
+                            android:textColor="@color/tv_text_primary"
+                            android:textSize="12sp" />
+
+                        <androidx.appcompat.widget.AppCompatButton
+                            android:id="@+id/btnLbEssence"
+                            android:layout_width="wrap_content"
+                            android:layout_height="32dp"
+                            android:layout_marginEnd="5dp"
+                            android:background="@drawable/tv_summary_pill_bg"
+                            android:focusable="true"
+                            android:minHeight="0dp"
+                            android:nextFocusDown="@+id/btnLbWatchTabRelated"
+                            android:nextFocusUp="@+id/sbLbProgress"
+                            android:paddingStart="10dp"
+                            android:paddingEnd="10dp"
+                            android:text="✨ Суть"
+                            android:textAllCaps="false"
+                            android:textColor="#FACC15"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <androidx.appcompat.widget.AppCompatButton
+                            android:id="@+id/btnLbTts"
+                            android:layout_width="wrap_content"
+                            android:layout_height="32dp"
+                            android:layout_marginEnd="5dp"
+                            android:background="@drawable/tv_button_bg"
+                            android:focusable="true"
+                            android:minHeight="0dp"
+                            android:nextFocusDown="@+id/btnLbWatchTabRelated"
+                            android:nextFocusUp="@+id/sbLbProgress"
+                            android:paddingStart="9dp"
+                            android:paddingEnd="9dp"
+                            android:text="🗣 Озвучка"
+                            android:textAllCaps="false"
+                            android:textColor="@color/tv_text_primary"
+                            android:textSize="12sp" />
+
+                        <androidx.appcompat.widget.AppCompatButton
+                            android:id="@+id/btnLbSound"
+                            android:layout_width="wrap_content"
+                            android:layout_height="32dp"
+                            android:layout_marginEnd="5dp"
+                            android:background="@drawable/tv_button_bg"
+                            android:focusable="true"
+                            android:minHeight="0dp"
+                            android:nextFocusDown="@+id/btnLbWatchTabRelated"
+                            android:nextFocusUp="@+id/sbLbProgress"
+                            android:paddingStart="9dp"
+                            android:paddingEnd="9dp"
+                            android:text="🔊 Звук"
+                            android:textAllCaps="false"
+                            android:textColor="@color/tv_text_primary"
+                            android:textSize="12sp" />
+
+                        <androidx.appcompat.widget.AppCompatButton
+                            android:id="@+id/btnLbSpeed"
+                            android:layout_width="wrap_content"
+                            android:layout_height="32dp"
+                            android:layout_marginEnd="5dp"
+                            android:background="@drawable/tv_button_bg"
+                            android:focusable="true"
+                            android:minHeight="0dp"
+                            android:nextFocusDown="@+id/btnLbWatchTabRelated"
+                            android:nextFocusUp="@+id/sbLbProgress"
+                            android:paddingStart="9dp"
+                            android:paddingEnd="9dp"
+                            android:text="⚡ 1x"
+                            android:textAllCaps="false"
+                            android:textColor="@color/tv_text_primary"
+                            android:textSize="12sp" />
+
+                        <androidx.appcompat.widget.AppCompatButton
+                            android:id="@+id/btnLbQuality"
+                            android:layout_width="wrap_content"
+                            android:layout_height="32dp"
+                            android:layout_marginEnd="5dp"
+                            android:background="@drawable/tv_button_bg"
+                            android:focusable="true"
+                            android:minHeight="0dp"
+                            android:nextFocusDown="@+id/btnLbWatchTabRelated"
+                            android:nextFocusUp="@+id/sbLbProgress"
+                            android:paddingStart="9dp"
+                            android:paddingEnd="9dp"
+                            android:text="📺 Авто"
+                            android:textAllCaps="false"
+                            android:textColor="@color/tv_text_primary"
+                            android:textSize="12sp" />
+
+                        <androidx.appcompat.widget.AppCompatButton
+                            android:id="@+id/btnLbFullscreen"
+                            android:layout_width="wrap_content"
+                            android:layout_height="32dp"
+                            android:layout_marginEnd="5dp"
+                            android:background="@drawable/tv_button_bg"
+                            android:focusable="true"
+                            android:minHeight="0dp"
+                            android:nextFocusDown="@+id/btnLbWatchTabRelated"
+                            android:nextFocusUp="@+id/sbLbProgress"
+                            android:paddingStart="9dp"
+                            android:paddingEnd="9dp"
+                            android:text="⛶ Экран"
+                            android:textAllCaps="false"
+                            android:textColor="@color/tv_text_primary"
+                            android:textSize="12sp" />
+
+                        <androidx.appcompat.widget.AppCompatButton
+                            android:id="@+id/btnLbWatchBack"
+                            android:layout_width="wrap_content"
+                            android:layout_height="32dp"
+                            android:background="@drawable/tv_button_bg"
+                            android:focusable="true"
+                            android:minHeight="0dp"
+                            android:nextFocusDown="@+id/btnLbWatchTabRelated"
+                            android:nextFocusRight="@+id/btnLbWatchBack"
+                            android:nextFocusUp="@+id/sbLbProgress"
+                            android:paddingStart="9dp"
+                            android:paddingEnd="9dp"
+                            android:text="◀ Назад"
+                            android:textAllCaps="false"
+                            android:textColor="@color/tv_text_primary"
+                            android:textSize="12sp" />
+                    </LinearLayout>
+                </HorizontalScrollView>
+            </LinearLayout>
+        </FrameLayout>
+
+        <LinearLayout
+            android:id="@+id/lbWatchBottomPane"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:paddingStart="10dp"
+            android:paddingTop="6dp"
+            android:paddingEnd="10dp"
+            android:paddingBottom="6dp">
+
+            <TextView
+                android:id="@+id/tvLbWatchTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Название ролика"
+                android:textColor="@color/tv_text_primary"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/tvLbWatchMeta"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="Канал"
+                    android:textColor="@color/tv_text_secondary"
+                    android:textSize="12sp" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnLbWatchTabRelated"
+                    android:layout_width="wrap_content"
+                    android:layout_height="30dp"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:focusable="true"
+                    android:minHeight="0dp"
+                    android:nextFocusLeft="@+id/btnLbWatchTabRelated"
+                    android:nextFocusUp="@+id/btnLbPlayPause"
+                    android:paddingStart="9dp"
+                    android:paddingEnd="9dp"
+                    android:text="📺 Похожие"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_focus"
+                    android:textSize="11.5sp"
+                    android:textStyle="bold" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnLbWatchTabComments"
+                    android:layout_width="wrap_content"
+                    android:layout_height="30dp"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:focusable="true"
+                    android:minHeight="0dp"
+                    android:nextFocusUp="@+id/btnLbPlayPause"
+                    android:paddingStart="9dp"
+                    android:paddingEnd="9dp"
+                    android:text="💬 Комменты"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="11.5sp" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnLbWatchTabDesc"
+                    android:layout_width="wrap_content"
+                    android:layout_height="30dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:focusable="true"
+                    android:minHeight="0dp"
+                    android:nextFocusRight="@+id/btnLbWatchTabDesc"
+                    android:nextFocusUp="@+id/btnLbPlayPause"
+                    android:paddingStart="9dp"
+                    android:paddingEnd="9dp"
+                    android:text="📄 Описание"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="11.5sp" />
+            </LinearLayout>
+
+            <FrameLayout
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_marginTop="4dp"
+                android:layout_weight="1">
+
+                <androidx.leanback.widget.VerticalGridView
+                    android:id="@+id/lbWatchRelatedGrid"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:nextFocusUp="@+id/btnLbWatchTabRelated"
+                    lb:focusOutEnd="true"
+                    lb:focusOutFront="true"
+                    lb:focusOutSideEnd="true"
+                    lb:focusOutSideStart="true"
+                    lb:numberOfColumns="3" />
+
+                <androidx.recyclerview.widget.RecyclerView
+                    android:id="@+id/lbWatchCommentsRv"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:visibility="gone" />
+
+                <ScrollView
+                    android:id="@+id/lbWatchDescScroll"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:background="@drawable/tv_scroll_bg"
+                    android:focusable="true"
+                    android:padding="10dp"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:id="@+id/tvLbWatchDescBody"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:lineSpacingMultiplier="1.15"
+                        android:textColor="@color/tv_text_primary"
+                        android:textSize="12.5sp" />
+                </ScrollView>
+            </FrameLayout>
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

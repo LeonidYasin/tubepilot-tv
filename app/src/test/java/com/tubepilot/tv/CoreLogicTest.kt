@@ -767,4 +767,45 @@ class CoreLogicTest {
         assertTrue(chapters.any { it.seconds == 250 && it.timestamp == "04:10" })
         assertTrue(chapters.any { it.seconds == 30 && it.timestamp == "00:30" })
     }
+
+    @Test
+    fun webViewNetworkHelperTreatsActiveVpnOrInternetAsOnline() {
+        assertFalse(
+            WebViewNetworkHelper.shouldTreatNetworkAsOnline(
+                hasValidatedInternet = false,
+                hasInternetCapability = false,
+                hasVpnTransport = false,
+                hasLegacyConnected = false
+            )
+        )
+        assertTrue(
+            WebViewNetworkHelper.shouldTreatNetworkAsOnline(
+                hasValidatedInternet = false,
+                hasInternetCapability = false,
+                hasVpnTransport = true
+            )
+        )
+        assertTrue(
+            WebViewNetworkHelper.shouldTreatNetworkAsOnline(
+                hasValidatedInternet = false,
+                hasInternetCapability = true,
+                hasVpnTransport = false
+            )
+        )
+        assertTrue(
+            WebViewNetworkHelper.shouldTreatNetworkAsOnline(
+                hasValidatedInternet = true,
+                hasInternetCapability = true,
+                hasVpnTransport = false
+            )
+        )
+        assertTrue(
+            WebViewNetworkHelper.shouldTreatNetworkAsOnline(
+                hasValidatedInternet = false,
+                hasInternetCapability = false,
+                hasVpnTransport = false,
+                hasLegacyConnected = true
+            )
+        )
+    }
 }

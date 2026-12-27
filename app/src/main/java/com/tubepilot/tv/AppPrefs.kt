@@ -231,6 +231,23 @@ class AppPrefs(context: Context) {
         get() = prefs.getBoolean("debug_allow_lan", defaultAllowLan)
         set(value) = prefs.edit().putBoolean("debug_allow_lan", value).apply()
 
+    var startInNativeYouTube: Boolean
+        get() = prefs.getBoolean("start_in_native_yt", defaultAllowLan)
+        set(value) = prefs.edit().putBoolean("start_in_native_yt", value).apply()
+
+    var startInLeanbackTv: Boolean
+        get() = prefs.getBoolean("start_in_leanback_tv", defaultAllowLan)
+        set(value) = prefs.edit().putBoolean("start_in_leanback_tv", value).apply()
+
+    /**
+     * TunXBox-style global UI mode flag:
+     * false = Pure Android TV Leanback Mode (TvMainActivity)
+     * true  = Smartphone / Classic Full Browser Mode (MainActivity)
+     */
+    var phoneMode: Boolean
+        get() = prefs.getBoolean("phone_mode", !defaultAllowLan)
+        set(value) = prefs.edit().putBoolean("phone_mode", value).apply()
+
     var debugToken: String
         get() = ensureDebugToken()
         set(value) = prefs.edit().putString("debug_token", normalizeBearerToken(value)).apply()

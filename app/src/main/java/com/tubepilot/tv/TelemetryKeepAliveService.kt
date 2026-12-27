@@ -32,6 +32,32 @@ class TelemetryKeepAliveService : Service() {
         @Volatile
         private var beacon: LanDiscoveryBeacon? = null
 
+        private val proxyBackend = object : DebugTelemetryServer.Backend {
+            private fun active(): DebugTelemetryServer.Backend =
+                backendRef ?: error("No active UI backend attached")
+            override fun getStatusJson() = active().getStatusJson()
+            override fun getTabsJson() = active().getTabsJson()
+            override fun getSnapshotJson(tabId: String?) = active().getSnapshotJson(tabId)
+            override fun getUiAuditJson() = active().getUiAuditJson()
+            override fun evalJs(js: String, tabId: String?) = active().evalJs(js, tabId)
+            override fun dispatchRemoteKey(keyCode: Int) = active().dispatchRemoteKey(keyCode)
+            override fun typeTextInActive(text: String, submit: Boolean) = active().typeTextInActive(text, submit)
+            override fun applyRemoteCredentials(email: String, password: String, saveToVault: Boolean, submit: Boolean) =
+                active().applyRemoteCredentials(email, password, saveToVault, submit)
+            override fun performAction(req: org.json.JSONObject) = active().performAction(req)
+            override fun jsOverrideAction(req: org.json.JSONObject) = active().jsOverrideAction(req)
+            override fun importCookies(url: String, cookies: List<String>) = active().importCookies(url, cookies)
+            override fun captureScreenshotPng() = active().captureScreenshotPng()
+            override fun handleMcp(rawBody: String) = active().handleMcp(rawBody)
+        }
+
+        fun attachBackend(context: Context, prefs: AppPrefs, backend: DebugTelemetryServer.Backend) {
+            backendRef = backend
+            if (server == null) {
+                start(context, prefs, backend)
+            }
+        }
+
         fun start(context: Context, prefs: AppPrefs, backend: DebugTelemetryServer.Backend) {
             backendRef = backend
             restartServer(context.applicationContext, prefs)
@@ -61,7 +87,7 @@ class TelemetryKeepAliveService : Service() {
             val port = prefs.debugServerPort
             prefs.ensureDebugToken()
             runCatching {
-                val srv = DebugTelemetryServer(appCtx, bindHost, port, { prefs.debugToken }, backend)
+                val srv = DebugTelemetryServer(appCtx, bindHost, port, { prefs.debugToken }, proxyBackend)
                 srv.start()
                 server = srv
                 TelemetryLogBuffer.record("APP", "Telemetry server active on $bindHost:$port")

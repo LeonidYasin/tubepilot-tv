@@ -22,4 +22,20 @@
         <item name="colorControlHighlight">#66FACC15</item>
         <item name="android:listChoiceBackgroundIndicator">@drawable/tv_button_bg</item>
     </style>
+
+    <style name="Theme.Leanback.TubePilot" parent="Theme.Leanback">
+        <item name="browsePaddingStart">@dimen/tv_browse_padding_start</item>
+        <item name="browsePaddingEnd">@dimen/tv_browse_padding_end</item>
+        <item name="browsePaddingTop">@dimen/tv_browse_padding_top</item>
+        <item name="browsePaddingBottom">@dimen/tv_browse_padding_bottom</item>
+        <item name="browseRowsMarginStart">@dimen/tv_browse_rows_margin_start</item>
+        <item name="browseRowsMarginTop">@dimen/tv_browse_rows_margin_top</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowBackground">@color/tv_bg</item>
+        <item name="android:colorPrimary">@color/tv_accent</item>
+        <item name="android:colorAccent">@color/tv_focus</item>
+        <item name="colorPrimary">@color/tv_accent</item>
+        <item name="colorAccent">@color/tv_focus</item>
+        <item name="alertDialogTheme">@style/Theme.TubePilotTv.AlertDialog</item>
+    </style>
 </resources>

@@ -1,0 +1,159 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:lb="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#060A12"
+    android:orientation="vertical"
+    android:paddingStart="24dp"
+    android:paddingTop="16dp"
+    android:paddingEnd="24dp"
+    android:paddingBottom="12dp">
+
+    <!-- Pure Leanback Search / History Filter / Playlist Header Bar -->
+    <LinearLayout
+        android:id="@+id/colHeaderBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingBottom="10dp">
+
+        <androidx.appcompat.widget.AppCompatButton
+            android:id="@+id/btnColBack"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:layout_marginEnd="10dp"
+            android:background="@drawable/tv_button_bg"
+            android:focusable="true"
+            android:gravity="center"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:nextFocusDown="@+id/colGrid"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:text="◀ Назад"
+            android:textAllCaps="false"
+            android:textColor="@color/tv_focus"
+            android:textSize="13.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvColTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="12dp"
+            android:ellipsize="end"
+            android:maxWidth="280dp"
+            android:maxLines="1"
+            android:text="Раздел"
+            android:textColor="@color/tv_text_primary"
+            android:textSize="17sp"
+            android:textStyle="bold" />
+
+        <EditText
+            android:id="@+id/etColQuery"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_marginEnd="8dp"
+            android:layout_weight="1"
+            android:background="@drawable/tv_input_bg"
+            android:hint="Поиск..."
+            android:imeOptions="actionSearch"
+            android:inputType="text"
+            android:maxLines="1"
+            android:nextFocusDown="@+id/colGrid"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:textColor="@color/tv_text_primary"
+            android:textColorHint="@color/tv_text_secondary"
+            android:textSize="14sp" />
+
+        <androidx.appcompat.widget.AppCompatButton
+            android:id="@+id/btnColGo"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:layout_marginEnd="6dp"
+            android:background="@drawable/tv_button_bg"
+            android:focusable="true"
+            android:gravity="center"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:nextFocusDown="@+id/colGrid"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:text="🔍 Найти"
+            android:textAllCaps="false"
+            android:textColor="@color/tv_focus"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <androidx.appcompat.widget.AppCompatButton
+            android:id="@+id/btnColClear"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_marginEnd="6dp"
+            android:background="@drawable/tv_button_bg"
+            android:focusable="true"
+            android:gravity="center"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:nextFocusDown="@+id/colGrid"
+            android:padding="0dp"
+            android:text="✕"
+            android:textColor="@color/tv_text_secondary"
+            android:textSize="14sp" />
+
+        <androidx.appcompat.widget.AppCompatButton
+            android:id="@+id/btnColVoice"
+            android:layout_width="42dp"
+            android:layout_height="40dp"
+            android:background="@drawable/tv_button_bg"
+            android:focusable="true"
+            android:gravity="center"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:nextFocusDown="@+id/colGrid"
+            android:padding="0dp"
+            android:text="🎤"
+            android:textColor="@color/tv_text_primary"
+            android:textSize="15sp" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/tvColStatus"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingBottom="6dp"
+        android:text="Загрузка..."
+        android:textColor="@color/tv_text_secondary"
+        android:textSize="12.5sp" />
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
+
+        <androidx.leanback.widget.VerticalGridView
+            android:id="@+id/colGrid"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clipToPadding="false"
+            android:nextFocusUp="@+id/etColQuery"
+            android:paddingTop="6dp"
+            android:paddingBottom="18dp"
+            lb:focusOutEnd="true"
+            lb:focusOutFront="true"
+            lb:numberOfColumns="3" />
+
+        <TextView
+            android:id="@+id/tvColEmpty"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:text="Ничего не найдено"
+            android:textColor="@color/tv_text_secondary"
+            android:textSize="16sp"
+            android:visibility="gone" />
+    </FrameLayout>
+</LinearLayout>

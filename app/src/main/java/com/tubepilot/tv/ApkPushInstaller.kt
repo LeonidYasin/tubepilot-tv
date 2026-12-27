@@ -11,8 +11,11 @@ import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -23,6 +26,7 @@ import java.io.EOFException
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.lang.ref.WeakReference
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
@@ -46,10 +50,38 @@ object ApkPushInstaller {
     var isAppForeground: Boolean = false
 
     @Volatile
+    private var foregroundActivityRef: WeakReference<Activity>? = null
+
+    @Volatile
     private var activeDialog: AlertDialog? = null
 
     @Volatile
+    private var activeNativeDialog: android.app.AlertDialog? = null
+
+    @Volatile
     private var awaitingPermissionSettingsReturn: Boolean = false
+
+    private fun runOnMainUi(action: () -> Unit) {
+        Handler(Looper.getMainLooper()).post(action)
+    }
+
+    fun setForegroundActivity(activity: Activity?, active: Boolean) {
+        if (active && activity != null) {
+            isAppForeground = true
+            foregroundActivityRef = WeakReference(activity)
+        } else {
+            val cur = foregroundActivityRef?.get()
+            if (cur == null || cur === activity) {
+                isAppForeground = false
+                if (cur === activity) {
+                    foregroundActivityRef = null
+                }
+            }
+        }
+    }
+
+    private fun currentForegroundActivity(): Activity? =
+        foregroundActivityRef?.get()?.takeIf { !it.isFinishing && !it.isDestroyed }
 
     data class InstallPlan(
         val status: String,
@@ -306,7 +338,8 @@ object ApkPushInstaller {
             val archiveVersionName = archive.versionName.orEmpty()
             val canInstall = canRequestPackageInstalls(appContext)
             val notificationsEnabled = areNotificationsEnabled(appContext)
-            val inForeground = isAppForeground
+            val fgActivity = currentForegroundActivity()
+            val inForeground = isAppForeground || fgActivity != null
 
             val plan = resolveInstallPlan(
                 installRequested = install,
@@ -325,7 +358,7 @@ object ApkPushInstaller {
             var launchError = ""
 
             if (plan.shouldOpenInstallerNow) {
-                val launchRes = launchInstaller(appContext, readyFile)
+                val launchRes = launchInstaller(fgActivity ?: appContext, readyFile)
                 installerLaunched = launchRes.first
                 launchError = launchRes.second
                 if (!installerLaunched) {
@@ -372,6 +405,20 @@ object ApkPushInstaller {
                 "v$archiveVersionName ($archiveVersionCode): status=$finalStatus reason=$finalReason launched=$installerLaunched fg=$inForeground canInstall=$canInstall notifPosted=$notificationPosted",
                 isError = finalStatus == "launch_failed"
             )
+
+            fgActivity?.let { act ->
+                runOnMainUi {
+                    if (act.isFinishing || act.isDestroyed) return@runOnMainUi
+                    if (act is TvMainActivity) {
+                        act.onOtaUpdateStaged()
+                    }
+                    if (install && (!installerLaunched || !canInstall || finalStatus == "same_version_staged")) {
+                        if (activeDialog?.isShowing != true && activeNativeDialog?.isShowing != true) {
+                            showConfirmationDialog(act, readyFile, archiveVersionName, archiveVersionCode)
+                        }
+                    }
+                }
+            }
 
             return JSONObject()
                 .put("verified", true)
@@ -468,6 +515,31 @@ object ApkPushInstaller {
             .put("updatedAtMs", p.getLong("updatedAtMs", 0L))
     }
 
+    fun getPendingVersionName(context: Context): String? {
+        val st = getStatusJson(context)
+        val status = st.optString("status")
+        if (status == "none" || status == "installed" || status == "expired_or_missing" || status == "cancelled_by_user") {
+            return null
+        }
+        if (!st.optBoolean("stagedFileExists", false)) return null
+        val vName = st.optString("pendingVersionName", "").trim()
+        return vName.takeIf { it.isNotBlank() }
+    }
+
+    fun triggerPendingUpdate(activity: Activity) {
+        val st = getStatusJson(activity)
+        val p = prefs(activity)
+        val stagedPath = p.getString("stagedPath", "").orEmpty()
+        val stagedFile = stagedPath.takeIf { it.isNotBlank() }?.let { File(it) }
+        if (stagedFile == null || !stagedFile.isFile || !st.optBoolean("stagedFileExists", false)) {
+            android.widget.Toast.makeText(activity, "Файл обновления не найден", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        val pendingCode = p.getLong("versionCode", 0L)
+        val pendingName = p.getString("versionName", "").orEmpty()
+        showConfirmationDialog(activity, stagedFile, pendingName, pendingCode)
+    }
+
     fun checkPendingUpdateOnResume(activity: Activity, intent: Intent?) {
         val statusObj = getStatusJson(activity)
         val status = statusObj.optString("status")
@@ -498,7 +570,7 @@ object ApkPushInstaller {
         val dismissed = p.getBoolean("dismissed", false)
         if (!explicitPrompt && dismissed) return
         if (!explicitPrompt && status == "installer_opened") return
-        if (activeDialog?.isShowing == true) return
+        if (activeDialog?.isShowing == true || activeNativeDialog?.isShowing == true) return
 
         showConfirmationDialog(activity, stagedFile, pendingName, pendingCode)
     }
@@ -528,58 +600,102 @@ object ApkPushInstaller {
         }
 
         val positiveLabel = if (canInstall) "Установить" else "Разрешить"
-        val dialog = AlertDialog.Builder(activity)
-            .setTitle(title)
-            .setMessage(body)
-            .setCancelable(true)
-            .setPositiveButton(positiveLabel) { d, _ ->
-                d.dismiss()
-                activeDialog = null
-                if (canRequestPackageInstalls(activity)) {
-                    launchStagedWithStateUpdate(activity, stagedFile, versionName, versionCode)
-                } else {
-                    awaitingPermissionSettingsReturn = true
-                    openUnknownSourcesSettings(activity)
-                    prefs(activity).edit()
-                        .putString("status", "awaiting_permission")
-                        .putString("reason", "permission_settings_opened")
-                        .putString("message", "Открыты настройки «Установка неизвестных приложений» для v$versionName")
-                        .putLong("updatedAtMs", System.currentTimeMillis())
-                        .putBoolean("dismissed", false)
-                        .apply()
-                }
-            }
-            .setNeutralButton("Позже") { d, _ ->
-                d.dismiss()
-                activeDialog = null
+        val onConfirm = {
+            if (canRequestPackageInstalls(activity)) {
+                launchStagedWithStateUpdate(activity, stagedFile, versionName, versionCode)
+            } else {
+                awaitingPermissionSettingsReturn = true
+                openUnknownSourcesSettings(activity)
                 prefs(activity).edit()
-                    .putBoolean("dismissed", true)
-                    .putString("status", "pending_user_confirmation")
-                    .putString("reason", "deferred_by_user")
-                    .putString("message", "Пользователь отложил установку v$versionName")
+                    .putString("status", "awaiting_permission")
+                    .putString("reason", "permission_settings_opened")
+                    .putString("message", "Открыты настройки «Установка неизвестных приложений» для v$versionName")
                     .putLong("updatedAtMs", System.currentTimeMillis())
+                    .putBoolean("dismissed", false)
                     .apply()
             }
-            .setNegativeButton("Удалить") { d, _ ->
-                d.dismiss()
-                activeDialog = null
-                stagedFile.delete()
-                cancelUpdateNotification(activity)
-                prefs(activity).edit()
-                    .putString("status", "cancelled_by_user")
-                    .putString("reason", "deleted_by_user")
-                    .putString("message", "Пользователь удалил файл обновления v$versionName")
-                    .putString("stagedPath", "")
-                    .putLong("updatedAtMs", System.currentTimeMillis())
-                    .putBoolean("dismissed", true)
-                    .apply()
-            }
-            .create()
-        dialog.setOnDismissListener {
-            if (activeDialog === dialog) activeDialog = null
         }
-        activeDialog = dialog
-        dialog.show()
+        val onLater = {
+            prefs(activity).edit()
+                .putBoolean("dismissed", true)
+                .putString("status", "pending_user_confirmation")
+                .putString("reason", "deferred_by_user")
+                .putString("message", "Пользователь отложил установку v$versionName")
+                .putLong("updatedAtMs", System.currentTimeMillis())
+                .apply()
+            if (activity is TvMainActivity) {
+                activity.onOtaUpdateStaged()
+            }
+        }
+        val onDelete = {
+            stagedFile.delete()
+            cancelUpdateNotification(activity)
+            prefs(activity).edit()
+                .putString("status", "cancelled_by_user")
+                .putString("reason", "deleted_by_user")
+                .putString("message", "Пользователь удалил файл обновления v$versionName")
+                .putString("stagedPath", "")
+                .putLong("updatedAtMs", System.currentTimeMillis())
+                .putBoolean("dismissed", true)
+                .apply()
+            if (activity is TvMainActivity) {
+                activity.onOtaUpdateStaged()
+            }
+        }
+
+        if (activity is AppCompatActivity) {
+            val dialog = AlertDialog.Builder(activity)
+                .setTitle(title)
+                .setMessage(body)
+                .setCancelable(true)
+                .setPositiveButton(positiveLabel) { d, _ ->
+                    d.dismiss()
+                    activeDialog = null
+                    onConfirm()
+                }
+                .setNeutralButton("Позже") { d, _ ->
+                    d.dismiss()
+                    activeDialog = null
+                    onLater()
+                }
+                .setNegativeButton("Удалить") { d, _ ->
+                    d.dismiss()
+                    activeDialog = null
+                    onDelete()
+                }
+                .create()
+            dialog.setOnDismissListener {
+                if (activeDialog === dialog) activeDialog = null
+            }
+            activeDialog = dialog
+            dialog.show()
+        } else {
+            val dialog = android.app.AlertDialog.Builder(activity)
+                .setTitle(title)
+                .setMessage(body)
+                .setCancelable(true)
+                .setPositiveButton(positiveLabel) { d, _ ->
+                    d.dismiss()
+                    activeNativeDialog = null
+                    onConfirm()
+                }
+                .setNeutralButton("Позже") { d, _ ->
+                    d.dismiss()
+                    activeNativeDialog = null
+                    onLater()
+                }
+                .setNegativeButton("Удалить") { d, _ ->
+                    d.dismiss()
+                    activeNativeDialog = null
+                    onDelete()
+                }
+                .create()
+            dialog.setOnDismissListener {
+                if (activeNativeDialog === dialog) activeNativeDialog = null
+            }
+            activeNativeDialog = dialog
+            dialog.show()
+        }
     }
 
     private fun launchStagedWithStateUpdate(
@@ -666,9 +782,14 @@ object ApkPushInstaller {
             ensureUpdateNotificationChannel(context)
             val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
-            val openIntent = Intent(context, MainActivity::class.java).apply {
+            val useTvActivity = !AppPrefs(context).phoneMode && TvDeviceUtil.isTvDevice(context)
+            val targetClass = if (useTvActivity) TvMainActivity::class.java else MainActivity::class.java
+            val openIntent = Intent(context, targetClass).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                 putExtra(EXTRA_OTA_ACTION, ACTION_PROMPT)
+                if (useTvActivity) {
+                    putExtra("force_tv_mode", true)
+                }
             }
             val openPi = PendingIntent.getActivity(context, NOTIFICATION_ID, openIntent, piFlags)
 
@@ -705,14 +826,17 @@ object ApkPushInstaller {
         runCatching { NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID) }
     }
 
-    private fun launchInstaller(appContext: Context, apkFile: File): Pair<Boolean, String> {
+    private fun launchInstaller(launchContext: Context, apkFile: File): Pair<Boolean, String> {
         return try {
-            val uri = FileProvider.getUriForFile(appContext, "${appContext.packageName}.updatefiles", apkFile)
+            val uri = FileProvider.getUriForFile(launchContext, "${launchContext.packageName}.updatefiles", apkFile)
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, "application/vnd.android.package-archive")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                if (launchContext !is Activity) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
             }
-            appContext.startActivity(intent)
+            launchContext.startActivity(intent)
             true to ""
         } catch (t: Throwable) {
             false to (t.message ?: t.javaClass.simpleName)

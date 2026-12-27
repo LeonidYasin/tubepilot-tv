@@ -1,0 +1,679 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/nativeYoutubeContainer"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/tv_bg"
+    android:visibility="gone">
+
+    <!-- 1. Native Feed / History / Playlists / Search Grid Pane -->
+    <LinearLayout
+        android:id="@+id/nativeFeedPane"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical">
+
+        <HorizontalScrollView
+            android:id="@+id/nativeNavTabsScroll"
+            android:layout_width="match_parent"
+            android:layout_height="42dp"
+            android:background="#0F172A"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp">
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnNativeTabHome"
+                    android:layout_width="wrap_content"
+                    android:layout_height="32dp"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:focusable="true"
+                    android:minHeight="0dp"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="10dp"
+                    android:text="🏠 Главная"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_focus"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnNativeTabSubs"
+                    android:layout_width="wrap_content"
+                    android:layout_height="32dp"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:focusable="true"
+                    android:minHeight="0dp"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="10dp"
+                    android:text="📺 Подписки"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="12sp" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnNativeTabHistory"
+                    android:layout_width="wrap_content"
+                    android:layout_height="32dp"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:focusable="true"
+                    android:minHeight="0dp"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="10dp"
+                    android:text="🕒 История"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="12sp" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnNativeTabPlaylists"
+                    android:layout_width="wrap_content"
+                    android:layout_height="32dp"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:focusable="true"
+                    android:minHeight="0dp"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="10dp"
+                    android:text="📂 Плейлисты"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="12sp" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnNativeTabSearch"
+                    android:layout_width="wrap_content"
+                    android:layout_height="32dp"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:focusable="true"
+                    android:minHeight="0dp"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="10dp"
+                    android:text="🔍 Поиск"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="12sp" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnNativeTabFavs"
+                    android:layout_width="wrap_content"
+                    android:layout_height="32dp"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:focusable="true"
+                    android:minHeight="0dp"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="10dp"
+                    android:text="⭐ Избранное"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="12sp" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnNativeRefreshFeed"
+                    android:layout_width="34dp"
+                    android:layout_height="32dp"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:focusable="true"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:padding="0dp"
+                    android:text="↻"
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="14sp" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnNativeAccountPill"
+                    android:layout_width="wrap_content"
+                    android:layout_height="32dp"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:focusable="true"
+                    android:minHeight="0dp"
+                    android:paddingStart="9dp"
+                    android:paddingEnd="9dp"
+                    android:text="👤 Аккаунт"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_text_secondary"
+                    android:textSize="11.5sp" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnNativeShowTopBar"
+                    android:layout_width="wrap_content"
+                    android:layout_height="32dp"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:focusable="true"
+                    android:minHeight="0dp"
+                    android:paddingStart="9dp"
+                    android:paddingEnd="9dp"
+                    android:text="🧭 Шапка"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_focus"
+                    android:textSize="11.5sp"
+                    android:visibility="gone" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnNativeMenu"
+                    android:layout_width="34dp"
+                    android:layout_height="32dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:contentDescription="Меню TubePilot"
+                    android:focusable="true"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:padding="0dp"
+                    android:text="☰"
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="13sp" />
+            </LinearLayout>
+        </HorizontalScrollView>
+
+        <!-- Search & Local Filter Bar (for Search, History, Playlists & inside a Playlist) -->
+        <LinearLayout
+            android:id="@+id/nativeSearchFilterRow"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:background="#0D1424"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:visibility="gone">
+
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/btnNativePlaylistBack"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/tv_button_bg"
+                android:focusable="true"
+                android:minHeight="0dp"
+                android:paddingStart="9dp"
+                android:paddingEnd="9dp"
+                android:text="◀ Плейлисты"
+                android:textAllCaps="false"
+                android:textColor="@color/tv_focus"
+                android:textSize="12sp"
+                android:visibility="gone" />
+
+            <EditText
+                android:id="@+id/etNativeQuery"
+                android:layout_width="0dp"
+                android:layout_height="34dp"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/tv_input_bg"
+                android:hint="Поиск по истории / плейлистам / YouTube..."
+                android:imeOptions="actionSearch"
+                android:inputType="text"
+                android:maxLines="1"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:textColor="@color/tv_text_primary"
+                android:textColorHint="@color/tv_text_secondary"
+                android:textSize="13sp" />
+
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/btnNativeQueryGo"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/tv_button_bg"
+                android:focusable="true"
+                android:minHeight="0dp"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:text="🔍 Найти"
+                android:textAllCaps="false"
+                android:textColor="@color/tv_focus"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/btnNativeQueryClear"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/tv_button_bg"
+                android:focusable="true"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:padding="0dp"
+                android:text="✕"
+                android:textColor="@color/tv_text_secondary"
+                android:textSize="12sp" />
+
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/btnNativeVoiceQuery"
+                android:layout_width="34dp"
+                android:layout_height="32dp"
+                android:background="@drawable/tv_button_bg"
+                android:focusable="true"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:padding="0dp"
+                android:text="🎤"
+                android:textColor="@color/tv_text_primary"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/tvNativeFeedStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="#090D16"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:paddingStart="10dp"
+            android:paddingTop="4dp"
+            android:paddingEnd="10dp"
+            android:paddingBottom="4dp"
+            android:text="Загрузка..."
+            android:textColor="@color/tv_text_secondary"
+            android:textSize="12sp" />
+
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1">
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/rvNativeFeed"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:clipToPadding="false"
+                android:padding="6dp" />
+
+            <TextView
+                android:id="@+id/tvNativeEmptyState"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:gravity="center"
+                android:padding="20dp"
+                android:text="Ничего не найдено"
+                android:textColor="@color/tv_text_secondary"
+                android:textSize="15sp"
+                android:visibility="gone" />
+        </FrameLayout>
+    </LinearLayout>
+
+    <!-- 2. Native Watch View: Isolated Video Box + 100% Native Kotlin Playback Controls & Details -->
+    <LinearLayout
+        android:id="@+id/nativeWatchPane"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/tv_bg"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <FrameLayout
+            android:id="@+id/nativeWatchPlayerBox"
+            android:layout_width="match_parent"
+            android:layout_height="280dp"
+            android:background="#000000">
+
+            <WebView
+                android:id="@+id/nativeWatchWebView"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:focusable="false"
+                android:focusableInTouchMode="false" />
+
+            <TextView
+                android:id="@+id/tvNativeWebSeekFlash"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:background="#CC090D16"
+                android:paddingStart="18dp"
+                android:paddingTop="10dp"
+                android:paddingEnd="18dp"
+                android:paddingBottom="10dp"
+                android:text="+10с"
+                android:textColor="@color/tv_focus"
+                android:textSize="18sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+
+            <!-- Native Fullscreen / Compact Controls Bar overlaid cleanly on bottom or visible below -->
+            <LinearLayout
+                android:id="@+id/nativeWebControlsBar"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_gravity="bottom"
+                android:background="#CC090D16"
+                android:orientation="vertical"
+                android:paddingStart="10dp"
+                android:paddingTop="4dp"
+                android:paddingEnd="10dp"
+                android:paddingBottom="6dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <SeekBar
+                        android:id="@+id/sbNativeWebProgress"
+                        android:layout_width="0dp"
+                        android:layout_height="26dp"
+                        android:layout_marginEnd="8dp"
+                        android:layout_weight="1"
+                        android:focusable="true"
+                        android:max="1000" />
+
+                    <TextView
+                        android:id="@+id/tvNativeWebTime"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="00:00 / --:--"
+                        android:textColor="@color/tv_text_primary"
+                        android:textSize="11.5sp" />
+                </LinearLayout>
+
+                <HorizontalScrollView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:scrollbars="none">
+
+                    <LinearLayout
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <androidx.appcompat.widget.AppCompatButton
+                            android:id="@+id/btnNativeWebRewind"
+                            android:layout_width="wrap_content"
+                            android:layout_height="32dp"
+                            android:layout_marginEnd="5dp"
+                            android:background="@drawable/tv_button_bg"
+                            android:focusable="true"
+                            android:minHeight="0dp"
+                            android:paddingStart="9dp"
+                            android:paddingEnd="9dp"
+                            android:text="⏮ -10с"
+                            android:textAllCaps="false"
+                            android:textColor="@color/tv_text_primary"
+                            android:textSize="12sp" />
+
+                        <androidx.appcompat.widget.AppCompatButton
+                            android:id="@+id/btnNativeWebPlayPause"
+                            android:layout_width="wrap_content"
+                            android:layout_height="32dp"
+                            android:layout_marginEnd="5dp"
+                            android:background="@drawable/tv_button_bg"
+                            android:focusable="true"
+                            android:minHeight="0dp"
+                            android:paddingStart="11dp"
+                            android:paddingEnd="11dp"
+                            android:text="⏸ Пауза"
+                            android:textAllCaps="false"
+                            android:textColor="@color/tv_focus"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <androidx.appcompat.widget.AppCompatButton
+                            android:id="@+id/btnNativeWebForward"
+                            android:layout_width="wrap_content"
+                            android:layout_height="32dp"
+                            android:layout_marginEnd="5dp"
+                            android:background="@drawable/tv_button_bg"
+                            android:focusable="true"
+                            android:minHeight="0dp"
+                            android:paddingStart="9dp"
+                            android:paddingEnd="9dp"
+                            android:text="+10с ⏩"
+                            android:textAllCaps="false"
+                            android:textColor="@color/tv_text_primary"
+                            android:textSize="12sp" />
+
+                        <androidx.appcompat.widget.AppCompatButton
+                            android:id="@+id/btnNativeWebEssence"
+                            android:layout_width="wrap_content"
+                            android:layout_height="32dp"
+                            android:layout_marginEnd="5dp"
+                            android:background="@drawable/tv_summary_pill_bg"
+                            android:focusable="true"
+                            android:minHeight="0dp"
+                            android:paddingStart="10dp"
+                            android:paddingEnd="10dp"
+                            android:text="✨ Суть"
+                            android:textAllCaps="false"
+                            android:textColor="#FACC15"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <androidx.appcompat.widget.AppCompatButton
+                            android:id="@+id/btnNativeWebTts"
+                            android:layout_width="wrap_content"
+                            android:layout_height="32dp"
+                            android:layout_marginEnd="5dp"
+                            android:background="@drawable/tv_button_bg"
+                            android:focusable="true"
+                            android:minHeight="0dp"
+                            android:paddingStart="9dp"
+                            android:paddingEnd="9dp"
+                            android:text="🗣 Озвучка"
+                            android:textAllCaps="false"
+                            android:textColor="@color/tv_text_primary"
+                            android:textSize="12sp" />
+
+                        <androidx.appcompat.widget.AppCompatButton
+                            android:id="@+id/btnNativeWebSound"
+                            android:layout_width="wrap_content"
+                            android:layout_height="32dp"
+                            android:layout_marginEnd="5dp"
+                            android:background="@drawable/tv_button_bg"
+                            android:focusable="true"
+                            android:minHeight="0dp"
+                            android:paddingStart="9dp"
+                            android:paddingEnd="9dp"
+                            android:text="🔊 Звук"
+                            android:textAllCaps="false"
+                            android:textColor="@color/tv_text_primary"
+                            android:textSize="12sp" />
+
+                        <androidx.appcompat.widget.AppCompatButton
+                            android:id="@+id/btnNativeWebSpeed"
+                            android:layout_width="wrap_content"
+                            android:layout_height="32dp"
+                            android:layout_marginEnd="5dp"
+                            android:background="@drawable/tv_button_bg"
+                            android:focusable="true"
+                            android:minHeight="0dp"
+                            android:paddingStart="9dp"
+                            android:paddingEnd="9dp"
+                            android:text="⚡ 1x"
+                            android:textAllCaps="false"
+                            android:textColor="@color/tv_text_primary"
+                            android:textSize="12sp" />
+
+                        <androidx.appcompat.widget.AppCompatButton
+                            android:id="@+id/btnNativeWebQuality"
+                            android:layout_width="wrap_content"
+                            android:layout_height="32dp"
+                            android:layout_marginEnd="5dp"
+                            android:background="@drawable/tv_button_bg"
+                            android:focusable="true"
+                            android:minHeight="0dp"
+                            android:paddingStart="9dp"
+                            android:paddingEnd="9dp"
+                            android:text="📺 Авто"
+                            android:textAllCaps="false"
+                            android:textColor="@color/tv_text_primary"
+                            android:textSize="12sp" />
+
+                        <androidx.appcompat.widget.AppCompatButton
+                            android:id="@+id/btnNativeWebFullscreen"
+                            android:layout_width="wrap_content"
+                            android:layout_height="32dp"
+                            android:layout_marginEnd="5dp"
+                            android:background="@drawable/tv_button_bg"
+                            android:focusable="true"
+                            android:minHeight="0dp"
+                            android:paddingStart="9dp"
+                            android:paddingEnd="9dp"
+                            android:text="⛶ Экран"
+                            android:textAllCaps="false"
+                            android:textColor="@color/tv_text_primary"
+                            android:textSize="12sp" />
+
+                        <androidx.appcompat.widget.AppCompatButton
+                            android:id="@+id/btnNativeWatchBack"
+                            android:layout_width="wrap_content"
+                            android:layout_height="32dp"
+                            android:background="@drawable/tv_button_bg"
+                            android:focusable="true"
+                            android:minHeight="0dp"
+                            android:paddingStart="9dp"
+                            android:paddingEnd="9dp"
+                            android:text="◀ К роликам"
+                            android:textAllCaps="false"
+                            android:textColor="@color/tv_text_primary"
+                            android:textSize="12sp" />
+                    </LinearLayout>
+                </HorizontalScrollView>
+            </LinearLayout>
+        </FrameLayout>
+
+        <!-- Below Video: Video Metadata, Related Videos (with ✨ Суть) & Comments -->
+        <LinearLayout
+            android:id="@+id/nativeWatchBottomPane"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:paddingStart="10dp"
+            android:paddingTop="6dp"
+            android:paddingEnd="10dp"
+            android:paddingBottom="6dp">
+
+            <TextView
+                android:id="@+id/tvNativeWatchTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Название ролика"
+                android:textColor="@color/tv_text_primary"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/tvNativeWatchMeta"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="Канал • Просмотры"
+                    android:textColor="@color/tv_text_secondary"
+                    android:textSize="12sp" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnNativeWatchTabRelated"
+                    android:layout_width="wrap_content"
+                    android:layout_height="30dp"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:focusable="true"
+                    android:minHeight="0dp"
+                    android:paddingStart="9dp"
+                    android:paddingEnd="9dp"
+                    android:text="📺 Похожие"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_focus"
+                    android:textSize="11.5sp"
+                    android:textStyle="bold" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnNativeWatchTabComments"
+                    android:layout_width="wrap_content"
+                    android:layout_height="30dp"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:focusable="true"
+                    android:minHeight="0dp"
+                    android:paddingStart="9dp"
+                    android:paddingEnd="9dp"
+                    android:text="💬 Комменты"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="11.5sp" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnNativeWatchTabDesc"
+                    android:layout_width="wrap_content"
+                    android:layout_height="30dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:focusable="true"
+                    android:minHeight="0dp"
+                    android:paddingStart="9dp"
+                    android:paddingEnd="9dp"
+                    android:text="📄 Описание"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="11.5sp" />
+            </LinearLayout>
+
+            <FrameLayout
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_marginTop="4dp"
+                android:layout_weight="1">
+
+                <androidx.recyclerview.widget.RecyclerView
+                    android:id="@+id/rvNativeWatchRelated"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent" />
+
+                <androidx.recyclerview.widget.RecyclerView
+                    android:id="@+id/rvNativeWatchComments"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:visibility="gone" />
+
+                <ScrollView
+                    android:id="@+id/svNativeWatchDesc"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:background="@drawable/tv_scroll_bg"
+                    android:focusable="true"
+                    android:padding="10dp"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:id="@+id/tvNativeWatchDescBody"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:lineSpacingMultiplier="1.15"
+                        android:textColor="@color/tv_text_primary"
+                        android:textSize="12.5sp" />
+                </ScrollView>
+            </FrameLayout>
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

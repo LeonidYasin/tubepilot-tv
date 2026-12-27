@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/tvVideoCardContainer"
+    android:layout_width="264dp"
+    android:layout_height="wrap_content"
+    android:clipChildren="false"
+    android:clipToPadding="false"
+    android:descendantFocusability="afterDescendants"
+    android:padding="5dp">
+
+    <!-- Child 0 MUST be tvVideoCardMain so container.requestFocus() defaults to the video card -->
+    <LinearLayout
+        android:id="@+id/tvVideoCardMain"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_below="@id/btnTvCardEssence"
+        android:background="@drawable/tv_leanback_card_bg"
+        android:clickable="true"
+        android:focusable="true"
+        android:orientation="vertical"
+        android:padding="6dp">
+
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="124dp"
+            android:background="#090D16">
+
+            <ImageView
+                android:id="@+id/ivTvThumb"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="@null"
+                android:scaleType="centerCrop" />
+
+            <TextView
+                android:id="@+id/tvTvDuration"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="bottom|end"
+                android:layout_margin="5dp"
+                android:background="#D9090D16"
+                android:paddingStart="6dp"
+                android:paddingTop="2dp"
+                android:paddingEnd="6dp"
+                android:paddingBottom="2dp"
+                android:text="12:34"
+                android:textColor="@color/tv_text_primary"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+        </FrameLayout>
+
+        <TextView
+            android:id="@+id/tvTvTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="5dp"
+            android:ellipsize="end"
+            android:maxLines="2"
+            android:minLines="2"
+            android:text="Видео YouTube"
+            android:textColor="@color/tv_text_primary"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvTvChannel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="Канал"
+            android:textColor="@color/tv_text_secondary"
+            android:textSize="11sp" />
+
+        <TextView
+            android:id="@+id/tvTvMeta"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="2dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="Просмотры • Дата"
+            android:textColor="@color/tv_text_secondary"
+            android:textSize="10.5sp" />
+    </LinearLayout>
+
+    <!-- Non-overlapping top strip: active & focusable ONLY on the active row -->
+    <androidx.appcompat.widget.AppCompatButton
+        android:id="@+id/btnTvCardEssence"
+        android:layout_width="match_parent"
+        android:layout_height="26dp"
+        android:layout_alignParentTop="true"
+        android:layout_marginBottom="4dp"
+        android:alpha="0.0"
+        android:background="@drawable/tv_summary_pill_bg"
+        android:clickable="true"
+        android:focusable="false"
+        android:gravity="center"
+        android:minWidth="0dp"
+        android:minHeight="0dp"
+        android:nextFocusDown="@+id/tvVideoCardMain"
+        android:padding="0dp"
+        android:text="✨ Суть"
+        android:textAllCaps="false"
+        android:textColor="#FACC15"
+        android:textSize="11.5sp"
+        android:textStyle="bold" />
+</RelativeLayout>

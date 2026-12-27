@@ -1,0 +1,358 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:lb="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#060A12"
+    android:orientation="vertical">
+
+    <!-- Isolated non-focusable video surface + Leanback control strip -->
+    <FrameLayout
+        android:id="@+id/tvWatchPlayerBox"
+        android:layout_width="match_parent"
+        android:layout_height="268dp"
+        android:background="#000000">
+
+        <WebView
+            android:id="@+id/tvWatchWebView"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:focusable="false"
+            android:focusableInTouchMode="false" />
+
+        <TextView
+            android:id="@+id/tvWatchSeekFlash"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:background="#D9090D16"
+            android:paddingStart="20dp"
+            android:paddingTop="10dp"
+            android:paddingEnd="20dp"
+            android:paddingBottom="10dp"
+            android:text="+10с"
+            android:textColor="@color/tv_focus"
+            android:textSize="20sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
+        <LinearLayout
+            android:id="@+id/tvWatchControlsBar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom"
+            android:background="#D9090D16"
+            android:orientation="vertical"
+            android:paddingStart="18dp"
+            android:paddingTop="6dp"
+            android:paddingEnd="18dp"
+            android:paddingBottom="8dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <SeekBar
+                    android:id="@+id/sbTvProgress"
+                    android:layout_width="0dp"
+                    android:layout_height="28dp"
+                    android:layout_marginEnd="10dp"
+                    android:layout_weight="1"
+                    android:focusable="true"
+                    android:max="1000"
+                    android:nextFocusDown="@+id/btnTvPlayPause"
+                    android:nextFocusUp="@+id/sbTvProgress" />
+
+                <TextView
+                    android:id="@+id/tvTvTime"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="00:00 / --:--"
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="12.5sp" />
+            </LinearLayout>
+
+            <HorizontalScrollView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/btnTvRewind"
+                        android:layout_width="wrap_content"
+                        android:layout_height="32dp"
+                        android:layout_marginEnd="4dp"
+                        android:background="@drawable/tv_button_bg"
+                        android:focusable="true"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:nextFocusDown="@+id/tvWatchRelatedRow"
+                        android:nextFocusUp="@+id/sbTvProgress"
+                        android:paddingStart="7dp"
+                        android:paddingEnd="7dp"
+                        android:text="⏮-10с"
+                        android:textAllCaps="false"
+                        android:textColor="@color/tv_text_primary"
+                        android:textSize="11.5sp" />
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/btnTvPlayPause"
+                        android:layout_width="wrap_content"
+                        android:layout_height="32dp"
+                        android:layout_marginEnd="4dp"
+                        android:background="@drawable/tv_button_bg"
+                        android:focusable="true"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:nextFocusDown="@+id/tvWatchRelatedRow"
+                        android:nextFocusUp="@+id/sbTvProgress"
+                        android:paddingStart="9dp"
+                        android:paddingEnd="9dp"
+                        android:text="⏸ Пауза"
+                        android:textAllCaps="false"
+                        android:textColor="@color/tv_focus"
+                        android:textSize="11.5sp"
+                        android:textStyle="bold" />
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/btnTvForward"
+                        android:layout_width="wrap_content"
+                        android:layout_height="32dp"
+                        android:layout_marginEnd="4dp"
+                        android:background="@drawable/tv_button_bg"
+                        android:focusable="true"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:nextFocusDown="@+id/tvWatchRelatedRow"
+                        android:nextFocusUp="@+id/sbTvProgress"
+                        android:paddingStart="7dp"
+                        android:paddingEnd="7dp"
+                        android:text="+10с⏩"
+                        android:textAllCaps="false"
+                        android:textColor="@color/tv_text_primary"
+                        android:textSize="11.5sp" />
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/btnTvEssence"
+                        android:layout_width="wrap_content"
+                        android:layout_height="32dp"
+                        android:layout_marginEnd="4dp"
+                        android:background="@drawable/tv_summary_pill_bg"
+                        android:focusable="true"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:nextFocusDown="@+id/tvWatchRelatedRow"
+                        android:nextFocusUp="@+id/sbTvProgress"
+                        android:paddingStart="9dp"
+                        android:paddingEnd="9dp"
+                        android:text="✨ Суть"
+                        android:textAllCaps="false"
+                        android:textColor="#FACC15"
+                        android:textSize="11.5sp"
+                        android:textStyle="bold" />
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/btnTvTts"
+                        android:layout_width="wrap_content"
+                        android:layout_height="32dp"
+                        android:layout_marginEnd="4dp"
+                        android:background="@drawable/tv_button_bg"
+                        android:focusable="true"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:nextFocusDown="@+id/tvWatchRelatedRow"
+                        android:nextFocusUp="@+id/sbTvProgress"
+                        android:paddingStart="7dp"
+                        android:paddingEnd="7dp"
+                        android:text="🗣 Озвучка"
+                        android:textAllCaps="false"
+                        android:textColor="@color/tv_text_primary"
+                        android:textSize="11.5sp" />
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/btnTvSound"
+                        android:layout_width="wrap_content"
+                        android:layout_height="32dp"
+                        android:layout_marginEnd="4dp"
+                        android:background="@drawable/tv_button_bg"
+                        android:focusable="true"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:nextFocusDown="@+id/tvWatchRelatedRow"
+                        android:nextFocusUp="@+id/sbTvProgress"
+                        android:paddingStart="7dp"
+                        android:paddingEnd="7dp"
+                        android:text="🔊 Звук"
+                        android:textAllCaps="false"
+                        android:textColor="@color/tv_text_primary"
+                        android:textSize="11.5sp" />
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/btnTvSpeed"
+                        android:layout_width="wrap_content"
+                        android:layout_height="32dp"
+                        android:layout_marginEnd="4dp"
+                        android:background="@drawable/tv_button_bg"
+                        android:focusable="true"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:nextFocusDown="@+id/tvWatchRelatedRow"
+                        android:nextFocusUp="@+id/sbTvProgress"
+                        android:paddingStart="7dp"
+                        android:paddingEnd="7dp"
+                        android:text="⚡ 1x"
+                        android:textAllCaps="false"
+                        android:textColor="@color/tv_text_primary"
+                        android:textSize="11.5sp" />
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/btnTvQuality"
+                        android:layout_width="wrap_content"
+                        android:layout_height="32dp"
+                        android:layout_marginEnd="4dp"
+                        android:background="@drawable/tv_button_bg"
+                        android:focusable="true"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:nextFocusDown="@+id/tvWatchRelatedRow"
+                        android:nextFocusUp="@+id/sbTvProgress"
+                        android:paddingStart="7dp"
+                        android:paddingEnd="7dp"
+                        android:text="📺 Авто"
+                        android:textAllCaps="false"
+                        android:textColor="@color/tv_text_primary"
+                        android:textSize="11.5sp" />
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/btnTvFullscreen"
+                        android:layout_width="wrap_content"
+                        android:layout_height="32dp"
+                        android:layout_marginEnd="4dp"
+                        android:background="@drawable/tv_button_bg"
+                        android:focusable="true"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:nextFocusDown="@+id/tvWatchRelatedRow"
+                        android:nextFocusUp="@+id/sbTvProgress"
+                        android:paddingStart="7dp"
+                        android:paddingEnd="7dp"
+                        android:text="⛶ Экран"
+                        android:textAllCaps="false"
+                        android:textColor="@color/tv_text_primary"
+                        android:textSize="11.5sp" />
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/btnTvComments"
+                        android:layout_width="wrap_content"
+                        android:layout_height="32dp"
+                        android:layout_marginEnd="4dp"
+                        android:background="@drawable/tv_button_bg"
+                        android:focusable="true"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:nextFocusDown="@+id/tvWatchRelatedRow"
+                        android:nextFocusUp="@+id/sbTvProgress"
+                        android:paddingStart="7dp"
+                        android:paddingEnd="7dp"
+                        android:text="💬 Комменты"
+                        android:textAllCaps="false"
+                        android:textColor="@color/tv_text_primary"
+                        android:textSize="11.5sp" />
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/btnTvDesc"
+                        android:layout_width="wrap_content"
+                        android:layout_height="32dp"
+                        android:layout_marginEnd="4dp"
+                        android:background="@drawable/tv_button_bg"
+                        android:focusable="true"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:nextFocusDown="@+id/tvWatchRelatedRow"
+                        android:nextFocusUp="@+id/sbTvProgress"
+                        android:paddingStart="7dp"
+                        android:paddingEnd="7dp"
+                        android:text="📄 Описание"
+                        android:textAllCaps="false"
+                        android:textColor="@color/tv_text_primary"
+                        android:textSize="11.5sp" />
+
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/btnTvBack"
+                        android:layout_width="wrap_content"
+                        android:layout_height="32dp"
+                        android:background="@drawable/tv_button_bg"
+                        android:focusable="true"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:nextFocusDown="@+id/tvWatchRelatedRow"
+                        android:nextFocusRight="@+id/btnTvBack"
+                        android:nextFocusUp="@+id/sbTvProgress"
+                        android:paddingStart="7dp"
+                        android:paddingEnd="7dp"
+                        android:text="◀ Назад"
+                        android:textAllCaps="false"
+                        android:textColor="@color/tv_text_primary"
+                        android:textSize="11.5sp" />
+                </LinearLayout>
+            </HorizontalScrollView>
+        </LinearLayout>
+    </FrameLayout>
+
+    <LinearLayout
+        android:id="@+id/tvWatchBottomArea"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:orientation="vertical"
+        android:paddingStart="20dp"
+        android:paddingTop="4dp"
+        android:paddingEnd="20dp"
+        android:paddingBottom="6dp">
+
+        <TextView
+            android:id="@+id/tvWatchTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="Название ролика"
+            android:textColor="@color/tv_text_primary"
+            android:textSize="14.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvWatchMeta"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="1dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="Похожие видео"
+            android:textColor="@color/tv_text_secondary"
+            android:textSize="11.5sp" />
+
+        <androidx.leanback.widget.HorizontalGridView
+            android:id="@+id/tvWatchRelatedRow"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_marginTop="4dp"
+            android:layout_weight="1"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:nextFocusUp="@+id/btnTvPlayPause"
+            lb:focusOutEnd="false"
+            lb:focusOutFront="true" />
+    </LinearLayout>
+</LinearLayout>

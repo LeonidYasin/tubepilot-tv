@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="tv_browse_padding_start">40dp</dimen>
+    <dimen name="tv_browse_padding_end">40dp</dimen>
+    <dimen name="tv_browse_padding_top">24dp</dimen>
+    <dimen name="tv_browse_padding_bottom">24dp</dimen>
+    <dimen name="tv_browse_rows_margin_start">220dp</dimen>
+    <dimen name="tv_browse_rows_margin_top">84dp</dimen>
+    <dimen name="tv_browse_title_size">20sp</dimen>
+    <dimen name="tv_browse_title_height">40dp</dimen>
+</resources>

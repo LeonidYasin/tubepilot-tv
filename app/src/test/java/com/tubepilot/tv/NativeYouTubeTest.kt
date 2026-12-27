@@ -1,0 +1,326 @@
+package com.tubepilot.tv
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class NativeYouTubeTest {
+
+    @Test
+    fun buildSapisidAuthHeaderFormatsSha1Hash() {
+        val cookies = "PREF=tz=Europe.Moscow; SAPISID=test_sapisid_123; SID=abc"
+        val auth = YouTubeInnerTubeClient.buildSapisidAuthHeader(cookies, nowSec = 1700000000L)
+        assertNotNull(auth)
+        assertTrue(auth!!.startsWith("SAPISIDHASH 1700000000_"))
+        val hex = auth.substringAfter("_")
+        assertEquals(40, hex.length)
+        assertTrue(hex.all { it in '0'..'9' || it in 'a'..'f' })
+    }
+
+    @Test
+    fun buildSapisidAuthHeaderFallsBackToSecure3PApiSidAndReturnsNullWhenMissing() {
+        val secureCookie = "__Secure-3PAPISID=sec_val_456; OTHER=1"
+        val auth = YouTubeInnerTubeClient.buildSapisidAuthHeader(secureCookie, nowSec = 12345L)
+        assertNotNull(auth)
+        assertTrue(auth!!.startsWith("SAPISIDHASH 12345_"))
+        assertNull(YouTubeInnerTubeClient.buildSapisidAuthHeader("PREF=1; VISITOR=2", nowSec = 12345L))
+    }
+
+    @Test
+    fun extractConfigFromHtmlReadsKeyVisitorVersionAndLoginFlag() {
+        val html = """
+            <html><script>
+            ytcfg.set({"INNERTUBE_API_KEY":"AIzaTestKey99","VISITOR_DATA":"CgtTestVis","INNERTUBE_CLIENT_VERSION":"2.20260101.00.00","LOGGED_IN":true});
+            </script></html>
+        """.trimIndent()
+        val cfg = YouTubeInnerTubeClient.extractConfigFromHtml(html)
+        assertEquals("AIzaTestKey99", cfg.apiKey)
+        assertEquals("CgtTestVis", cfg.visitorData)
+        assertEquals("2.20260101.00.00", cfg.clientVersion)
+        assertTrue(cfg.loggedIn)
+    }
+
+    @Test
+    fun extractBalancedJsonObjectHandlesNestedBracesAndEscapedQuotes() {
+        val src = """prefix; var ytInitialData = {"a":1,"txt":"hello \"}\" world","nested":{"b":[1,2]}}; tail;"""
+        val obj = YouTubeInnerTubeClient.extractBalancedJsonObject(src, "ytInitialData =")
+        assertNotNull(obj)
+        assertTrue(obj!!.startsWith("{\"a\":1"))
+        assertTrue(obj.endsWith("}}"))
+        assertNull(YouTubeInnerTubeClient.extractBalancedJsonObject(src, "missingMarker"))
+    }
+
+    @Test
+    fun defaultSystemPlaylistsIncludeWatchLaterAndLiked() {
+        val pls = YouTubeInnerTubeClient.defaultSystemPlaylists()
+        val ids = pls.map { it.playlistId }
+        assertTrue(ids.contains("WL"))
+        assertTrue(ids.contains("LL"))
+        assertTrue(pls.all { it.isSystem })
+    }
+
+    @Test
+    fun parseFeedResponseParsesLockupAndLegacyRenderersAndContinuation() {
+        val payload = """
+            {
+              "contents": {
+                "twoColumnBrowseResultsRenderer": {
+                  "tabs": [{
+                    "tabRenderer": {
+                      "content": {
+                        "richGridRenderer": {
+                          "contents": [
+                            {
+                              "richItemRenderer": {
+                                "content": {
+                                  "lockupViewModel": {
+                                    "contentId": "dQw4w9WgXcQ",
+                                    "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+                                    "metadata": {
+                                      "lockupMetadataViewModel": {
+                                        "title": { "content": "Modern Kotlin TV Video" },
+                                        "metadata": {
+                                          "contentMetadataViewModel": {
+                                            "metadataRows": [
+                                              { "metadataParts": [{ "text": { "content": "Android Dev" } }] },
+                                              { "metadataParts": [{ "text": { "content": "120K views" } }, { "text": { "content": "2 days ago" } }] }
+                                            ]
+                                          }
+                                        }
+                                      }
+                                    },
+                                    "contentImage": {
+                                      "thumbnailViewModel": {
+                                        "image": { "sources": [{ "url": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg" }] },
+                                        "overlays": [
+                                          { "thumbnailOverlayBadgeViewModel": { "thumbnailBadges": [{ "thumbnailBadgeViewModel": { "text": "14:22" } }] } }
+                                        ]
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            },
+                            {
+                              "richItemRenderer": {
+                                "content": {
+                                  "videoRenderer": {
+                                    "videoId": "abc123XYZ00",
+                                    "title": { "runs": [{ "text": "Kabbalah Lecture" }] },
+                                    "ownerText": { "runs": [{ "text": "Prof Jiang" }] },
+                                    "publishedTimeText": { "simpleText": "1 year ago" },
+                                    "lengthText": { "simpleText": "42:10" }
+                                  }
+                                }
+                              }
+                            },
+                            {
+                              "continuationItemRenderer": {
+                                "continuationEndpoint": {
+                                  "continuationCommand": { "token": "NEXT_PAGE_TOK_1" }
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }]
+                }
+              }
+            }
+        """.trimIndent()
+
+        val page = YouTubeFeedParser.parseFeedResponse(payload)
+        assertEquals(2, page.videos.size)
+        assertEquals("dQw4w9WgXcQ", page.videos[0].videoId)
+        assertEquals("Modern Kotlin TV Video", page.videos[0].title)
+        assertEquals("Android Dev", page.videos[0].channelName)
+        assertEquals("14:22", page.videos[0].durationText)
+        assertEquals("abc123XYZ00", page.videos[1].videoId)
+        assertEquals("Prof Jiang", page.videos[1].channelName)
+        assertEquals("NEXT_PAGE_TOK_1", page.continuationToken)
+
+        val filtered = YouTubeFeedParser.filterVideosByQuery(page.videos, "jiang kabbalah")
+        assertEquals(1, filtered.size)
+        assertEquals("abc123XYZ00", filtered[0].videoId)
+    }
+
+    @Test
+    fun parseFeedResponseParsesPlaylistsAndFiltersByQuery() {
+        val payload = """
+            {
+              "contents": {
+                "twoColumnBrowseResultsRenderer": {
+                  "tabs": [{
+                    "tabRenderer": {
+                      "content": {
+                        "sectionListRenderer": {
+                          "contents": [{
+                            "itemSectionRenderer": {
+                              "contents": [{
+                                "playlistRenderer": {
+                                  "playlistId": "PL_MY_KOTLIN_01",
+                                  "title": { "simpleText": "Лекции по философии" },
+                                  "videoCountText": { "runs": [{ "text": "18 видео" }] },
+                                  "shortBylineText": { "runs": [{ "text": "Leonid" }] }
+                                }
+                              }]
+                            }
+                          }]
+                        }
+                      }
+                    }
+                  }]
+                }
+              }
+            }
+        """.trimIndent()
+
+        val page = YouTubeFeedParser.parseFeedResponse(payload)
+        assertEquals(1, page.playlists.size)
+        assertEquals("PL_MY_KOTLIN_01", page.playlists[0].playlistId)
+        assertEquals("VLPL_MY_KOTLIN_01", page.playlists[0].browseId)
+        assertEquals(1, YouTubeFeedParser.filterPlaylistsByQuery(page.playlists, "философии").size)
+        assertEquals(0, YouTubeFeedParser.filterPlaylistsByQuery(page.playlists, "кулинария").size)
+    }
+
+    @Test
+    fun parseWatchNextAndCommentsExtractsDescriptionRelatedAndComments() {
+        val nextJson = """
+            {
+              "contents": {
+                "twoColumnWatchNextResults": {
+                  "results": {
+                    "results": {
+                      "contents": [
+                        {
+                          "videoPrimaryInfoRenderer": {
+                            "title": { "runs": [{ "text": "Main Lecture Title" }] },
+                            "viewCount": { "videoViewCountRenderer": { "viewCount": { "simpleText": "95K views" } } }
+                          }
+                        },
+                        {
+                          "videoSecondaryInfoRenderer": {
+                            "owner": { "videoOwnerRenderer": { "title": { "runs": [{ "text": "Deep Channel" }] } } },
+                            "attributedDescription": { "content": "Detailed course notes line 1\nLine 2" }
+                          }
+                        },
+                        {
+                          "itemSectionRenderer": {
+                            "sectionIdentifier": "comment-item-section",
+                            "contents": [
+                              {
+                                "continuationItemRenderer": {
+                                  "continuationEndpoint": {
+                                    "continuationCommand": { "token": "COMMENTS_CONT_XYZ" }
+                                  }
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  "secondaryResults": {
+                    "secondaryResults": {
+                      "results": [
+                        {
+                          "compactVideoRenderer": {
+                            "videoId": "rel_vid_777",
+                            "title": { "simpleText": "Related Video 1" },
+                            "shortBylineText": { "runs": [{ "text": "Related Channel" }] },
+                            "lengthText": { "simpleText": "08:15" }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+
+        val meta = YouTubeFeedParser.parseWatchNext("mainVid1", nextJson)
+        assertEquals("Main Lecture Title", meta.title)
+        assertEquals("Deep Channel", meta.channelName)
+        assertTrue(meta.description.contains("Detailed course notes"))
+        assertEquals("COMMENTS_CONT_XYZ", meta.commentsContinuation)
+        assertEquals(1, meta.relatedVideos.size)
+        assertEquals("rel_vid_777", meta.relatedVideos[0].videoId)
+
+        val commentsJson = """
+            {
+              "frameworkUpdates": {
+                "entityBatchUpdate": {
+                  "mutations": [
+                    {
+                      "payload": {
+                        "commentEntityPayload": {
+                          "properties": {
+                            "content": { "content": "Отличный разбор темы!" },
+                            "publishedTime": "3 days ago"
+                          },
+                          "author": { "displayName": "@viewer1" },
+                          "toolbar": { "likeCountLiked": "42" }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+        """.trimIndent()
+        val cmPage = YouTubeFeedParser.parseComments(commentsJson)
+        assertEquals(1, cmPage.items.size)
+        assertEquals("@viewer1", cmPage.items[0].author)
+        assertEquals("Отличный разбор темы!", cmPage.items[0].text)
+        assertEquals("42", cmPage.items[0].likesText)
+    }
+
+    @Test
+    fun transcriptClientParsesTracksPicksPreferredAndParsesJson3Cues() {
+        val playerJson = """
+            {
+              "videoDetails": { "title": "Quantum History" },
+              "captions": {
+                "playerCaptionsTracklistRenderer": {
+                  "captionTracks": [
+                    { "baseUrl": "https://yt/cap?lang=en", "languageCode": "en", "kind": "asr" },
+                    { "baseUrl": "https://yt/cap?lang=ru&kind=asr", "languageCode": "ru", "kind": "asr" },
+                    { "baseUrl": "https://yt/cap?lang=ru", "languageCode": "ru" }
+                  ]
+                }
+              }
+            }
+        """.trimIndent()
+
+        val (title, tracks) = YouTubeTranscriptClient.parseTracksFromPlayerJson(playerJson)
+        assertEquals("Quantum History", title)
+        assertEquals(3, tracks.size)
+
+        val pickedRu = YouTubeTranscriptClient.pickBestTrack(tracks, "ru")
+        assertNotNull(pickedRu)
+        assertEquals("ru", pickedRu!!.langCode)
+        assertFalse(pickedRu.isAutoGenerated)
+
+        val json3 = """
+            {
+              "events": [
+                { "tStartMs": 1200, "dDurationMs": 2000, "segs": [{ "utf8": "Привет " }, { "utf8": "мир!" }] },
+                { "tStartMs": 65000, "dDurationMs": 2500, "segs": [{ "utf8": "Вторая реплика." }] }
+              ]
+            }
+        """.trimIndent()
+        val cues = YouTubeTranscriptClient.parseJson3TimedCues(json3)
+        assertEquals(2, cues.size)
+        assertEquals("Привет мир!", cues[0].text)
+        val formatted = YouTubeTranscriptClient.formatCuesAsText(cues, includeTimestamps = true)
+        assertTrue(formatted.contains("[00:01] Привет мир!"))
+        assertTrue(formatted.contains("[01:05] Вторая реплика."))
+    }
+}
