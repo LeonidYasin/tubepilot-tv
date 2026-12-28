@@ -7577,8 +7577,36 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val etPoolLimit = labeledInput("Макс. живых фоновых вкладок ИИ (1–4):", prefs.maxAliveWebAiTabs.toString())
         val etCustomWebUrl = labeledInput("URL для «Другой веб-чат»:", prefs.customWebAiUrl)
         val etApiBase = labeledInput("Direct API Base URL:", prefs.apiBaseUrl)
-        val etApiKey = labeledInput("Direct API Key:", prefs.apiKey)
+        val etApiKey = labeledInput("Direct API Key (для ПК llama.cpp можно пусто):", prefs.apiKey)
         val etApiModel = labeledInput("Direct API Model:", prefs.apiModel)
+        createModalButton("🖥 Шаблон: ПК llama.cpp (192.168.0.50:8080)") {
+            etApiBase.setText("http://192.168.0.50:8080/v1")
+            etApiModel.setText("Qwen3-14B")
+            toast("Подставлен ПК-сервер (выберите провайдер «Прямой API»)")
+        }.apply {
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (8 * dp).toInt() }
+        }.also {
+            bodyViews += it
+            focusables += it
+        }
+        createModalButton("🌐 Шаблон: OpenRouter API") {
+            etApiBase.setText("https://openrouter.ai/api/v1")
+            etApiModel.setText("qwen/qwen3-32b")
+            toast("Подставлен OpenRouter — укажите API Key")
+        }.apply {
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (10 * dp).toInt() }
+        }.also {
+            bodyViews += it
+            focusables += it
+        }
         val currentDebugToken = prefs.ensureDebugToken()
         val etDebugToken = labeledInput("Токен LAN-отладки / OTA (:8778):", currentDebugToken, "Bearer токен для push_to_tv.py")
 
@@ -8946,6 +8974,26 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         confirmedDirectHosts.clear()
                         lastTunXboxSummary = "TunXBox: токен сохранён"
                         toast("Токен TunXBox сохранён")
+                    }
+                    "set_ai_config" -> {
+                        req.optString("provider_id", "").trim().takeIf { it.isNotBlank() }?.let { pid ->
+                            prefs.selectedProviderId = pid
+                        }
+                        req.optString("api_base_url", "").trim().takeIf { it.isNotBlank() }?.let { u ->
+                            prefs.apiBaseUrl = u
+                        }
+                        if (req.has("api_key")) {
+                            prefs.apiKey = req.optString("api_key", "")
+                        }
+                        req.optString("api_model", "").trim().takeIf { it.isNotBlank() }?.let { m ->
+                            prefs.apiModel = m
+                        }
+                        if (req.has("auto_summarize")) {
+                            prefs.autoSummarizeOnOpen = req.optBoolean("auto_summarize", false)
+                        }
+                        updateMenuLabels()
+                        refreshMenuStatus()
+                        toast("ИИ-провайдер: ${WebAiProviderRegistry.getById(prefs.selectedProviderId, prefs.customWebAiUrl).name}")
                     }
                     "open_signin" -> showYouTubeSignInDialog()
                     "open_qr_login" -> showQrCookieLoginModal()

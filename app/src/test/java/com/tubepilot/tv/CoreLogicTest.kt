@@ -82,6 +82,15 @@ class CoreLogicTest {
     }
 
     @Test
+    fun directApiClientDetectsLocalLanAndStripsThinkBlocks() {
+        assertTrue(DirectApiClient.isLocalOrPrivateUrl("http://192.168.0.50:8080/v1"))
+        assertTrue(DirectApiClient.isLocalOrPrivateUrl("http://127.0.0.1:8080/v1"))
+        assertFalse(DirectApiClient.isLocalOrPrivateUrl("https://openrouter.ai/api/v1"))
+        val raw = "<think>\ninternal reasoning\n</think>\n\nКороткое резюме ролика."
+        assertEquals("Короткое резюме ролика.", DirectApiClient.stripReasoningTags(raw))
+    }
+
+    @Test
     fun parseTimestampSecondsSupportsMmSsAndHhMmSs() {
         assertEquals(185, MarkdownFormatter.parseTimestampSeconds("03:05"))
         assertEquals(3723, MarkdownFormatter.parseTimestampSeconds("1:02:03"))
