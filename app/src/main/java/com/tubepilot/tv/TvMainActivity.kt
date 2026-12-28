@@ -312,11 +312,45 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             return true
         }
 
+        if (code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE && event.action == KeyEvent.ACTION_UP) {
+            val wf = watchFragment()
+            if (wf != null) {
+                wf.webPlayer?.togglePlayPause()
+                return true
+            }
+        }
+
         if (rightDockOverlay.visibility == View.VISIBLE) {
-            if (handleSumDockKey(event)) return true
-            if (super.dispatchKeyEvent(event)) return true
-            if (inSyntheticKeyDispatch && event.action == KeyEvent.ACTION_DOWN && tryMoveTvFocus(code)) return true
-            return false
+            val wf = watchFragment()
+            val focused = window?.decorView?.findFocus() ?: currentFocus
+            val inRightDock = focused != null && isDescendantOf(focused, rightDockPanel)
+            if (inRightDock) {
+                if (handleSumDockKey(event)) return true
+                if (!summaryExpanded && wf != null &&
+                    event.action == KeyEvent.ACTION_DOWN &&
+                    code == KeyEvent.KEYCODE_DPAD_LEFT
+                ) {
+                    val nextInside = focused?.let { rightDockPanel.focusSearch(it, View.FOCUS_LEFT) }
+                    if (nextInside == null || nextInside === focused || !isDescendantOf(nextInside, rightDockPanel)) {
+                        wf.focusPlayPauseButton()
+                        return true
+                    }
+                }
+                if (super.dispatchKeyEvent(event)) return true
+                if (inSyntheticKeyDispatch && event.action == KeyEvent.ACTION_DOWN && tryMoveTvFocus(code)) return true
+                return false
+            } else if (!summaryExpanded && wf != null && focused != null && isDescendantOf(focused, tvContainer)) {
+                if (event.action == KeyEvent.ACTION_DOWN &&
+                    code == KeyEvent.KEYCODE_DPAD_RIGHT &&
+                    focused !is android.widget.SeekBar
+                ) {
+                    val nextInWatch = tvContainer.focusSearch(focused, View.FOCUS_RIGHT)
+                    if (nextInWatch == null || nextInWatch === focused || !isDescendantOf(nextInWatch, tvContainer)) {
+                        focusRightDockPrimary()
+                        return true
+                    }
+                }
+            }
         }
 
         val wf = watchFragment()
@@ -451,7 +485,6 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         summaryVideo = item
         dockReturnFocusView = window?.decorView?.findFocus()
         summaryExpanded = false
-        applyRightDockSize()
         tvDockTitle.text = item.title
         tvDockSub.text = listOf(item.channelName, item.metaText, item.durationText)
             .filter { it.isNotBlank() }
@@ -460,7 +493,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         dockActionsPane.visibility = View.VISIBLE
         dockReaderPane.visibility = View.GONE
         rightDockOverlay.visibility = View.VISIBLE
-        tvContainer.descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        applyRightDockSize()
         btnDockWatch.post { btnDockWatch.requestFocus() }
     }
 
@@ -632,7 +665,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                     btnSumTldr.requestFocus()
                     true
                 }
-                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> true
+                KeyEvent.KEYCODE_DPAD_RIGHT -> true
                 else -> false
             }
         }
@@ -645,9 +678,24 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         return false
     }
 
+    private fun isDescendantOf(child: View, parent: View): Boolean {
+        var cur: View? = child
+        while (cur != null) {
+            if (cur === parent) return true
+            cur = cur.parent as? View
+        }
+        return false
+    }
+
+    private fun focusRightDockPrimary() {
+        val target = if (dockReaderPane.visibility == View.VISIBLE) btnSumTldr else btnDockWatch
+        target.post { target.requestFocus() }
+    }
+
     private fun applyRightDockSize() {
         val lp = rightDockPanel.layoutParams as FrameLayout.LayoutParams
         val wf = watchFragment()
+        val splitActive = rightDockOverlay.visibility == View.VISIBLE && !summaryExpanded && wf != null
         val totalWidthPx = tvContainer.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
         val defaultDockPx = (370 * resources.displayMetrics.density).toInt()
         val dockWidthPx = when {
@@ -659,17 +707,20 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         rightDockPanel.layoutParams = lp
         btnSumExpand.text = if (summaryExpanded) "◫ Сбоку" else "⛶ Шире"
 
+        // Allow live D-Pad navigation into the video pane when playing 50/50 split-screen
+        tvContainer.descendantFocusability = if (splitActive || rightDockOverlay.visibility != View.VISIBLE) {
+            android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS
+        } else {
+            android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        }
+
         // Never dim or cover the playing video when splitting the TV screen into two panes
         rightDockOverlay.setBackgroundColor(
             if (wf != null || summaryExpanded) 0x00000000 else 0x33000000
         )
 
         if (wf != null) {
-            val inset = if (rightDockOverlay.visibility == View.VISIBLE && !summaryExpanded) {
-                dockWidthPx
-            } else {
-                0
-            }
+            val inset = if (splitActive) dockWidthPx else 0
             wf.setRightDockInset(inset)
         }
         syncClockVisibility()

@@ -274,7 +274,6 @@
                     android:focusable="true"
                     android:focusableInTouchMode="true"
                     android:nextFocusDown="@+id/btnSumTldr"
-                    android:nextFocusLeft="@+id/svSumBody"
                     android:nextFocusRight="@+id/svSumBody"
                     android:nextFocusUp="@+id/svSumBody"
                     android:padding="12dp"

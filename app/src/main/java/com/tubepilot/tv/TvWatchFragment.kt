@@ -805,14 +805,28 @@ class TvWatchFragment : Fragment() {
 
     private var rightDockInsetPx: Int = 0
 
+    fun focusPlayPauseButton() {
+        if (!::btnPlayPause.isInitialized) return
+        if (webPlayer?.isFullscreen == true) {
+            webPlayer?.showControlsAndScheduleHide()
+        } else {
+            watchScroll.smoothScrollTo(0, 0)
+        }
+        btnPlayPause.post { btnPlayPause.requestFocus() }
+    }
+
     fun setRightDockInset(rightPx: Int) {
         val clamped = rightPx.coerceAtLeast(0)
+        val changed = rightDockInsetPx != clamped
+        val wasPlaying = webPlayer?.isPlaying == true
         rightDockInsetPx = clamped
         val root = view ?: return
         root.setPadding(0, 0, clamped, 0)
-        applyFullscreenLayout(webPlayer?.isFullscreen == true)
-        root.post {
-            if (isAdded) webPlayer?.notifyContainerResized()
+        if (changed) {
+            applyFullscreenLayout(webPlayer?.isFullscreen == true)
+            root.post {
+                if (isAdded) webPlayer?.notifyContainerResized(resumeIfPaused = wasPlaying)
+            }
         }
     }
 

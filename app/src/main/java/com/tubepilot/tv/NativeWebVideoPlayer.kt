@@ -346,22 +346,27 @@ class NativeWebVideoPlayer(
         }
     }
 
-    fun notifyContainerResized() {
+    fun notifyContainerResized(resumeIfPaused: Boolean = false) {
+        val resumeFlag = if (resumeIfPaused) "true" else "false"
         webView.evaluateJavascript(
             """
             (function(){
               try {
                 window.dispatchEvent(new Event('resize'));
-                var p = document.getElementById('movie_player');
-                if (p && p.setSize) p.setSize(window.innerWidth, window.innerHeight);
-                var v = document.querySelector('video');
-                if (v) {
+                var fitAndPlay = function(){
+                  var v = document.querySelector('video');
+                  if (!v) return;
                   v.style.left = '0px';
                   v.style.top = '0px';
                   v.style.width = '100%';
                   v.style.height = '100%';
                   v.style.objectFit = 'contain';
-                }
+                  if ($resumeFlag && v.paused && !v.ended) {
+                    try { v.play().catch(function(){}); } catch(_) {}
+                  }
+                };
+                fitAndPlay();
+                if ($resumeFlag) setTimeout(fitAndPlay, 160);
               } catch(_) {}
             })()
             """.trimIndent(),
