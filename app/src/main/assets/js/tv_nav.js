@@ -2083,7 +2083,7 @@
       if (location.hostname.indexOf("youtube.com") !== -1) return;
       const iw = window.innerWidth || document.documentElement.clientWidth || 0;
       const ih = window.innerHeight || document.documentElement.clientHeight || 0;
-      if (!(iw > ih && ih > 0 && ih < 780)) return;
+      if (!(iw > ih && ih >= 380 && ih < 780)) return;
       const f = findBlockingChallengeIframe();
       if (!f) return;
       const r = f.getBoundingClientRect();
@@ -2094,11 +2094,17 @@
       while (
         modal.parentElement &&
         modal.parentElement !== document.body &&
-        modal.parentElement.getBoundingClientRect().width < iw * 0.92 &&
-        modal.parentElement.getBoundingClientRect().height <= r.height + 160
+        (modal.parentElement.offsetWidth || iw) < iw * 0.92 &&
+        (modal.parentElement.offsetHeight || 9999) <= (f.offsetHeight || r.height) + 180
       ) {
         modal = modal.parentElement;
       }
+
+      const fitKey = ih + "x" + Math.round(f.offsetWidth || r.width);
+      if (modal.dataset.tpFitKey === fitKey && modal.style.top === "4px") {
+        return;
+      }
+
       const backdrop = modal.parentElement;
       if (backdrop && backdrop !== document.body) {
         const bSt = window.getComputedStyle(backdrop);
@@ -2110,22 +2116,28 @@
         backdrop.style.setProperty("overflow", "visible", "important");
       }
 
+      // Reset transform temporarily to measure true unscaled height once
+      modal.style.removeProperty("transform");
       const mRect = modal.getBoundingClientRect();
-      const rawH = Math.max(mRect.height, r.height + 44, 620);
-      const availH = Math.max(280, ih - 12);
-      const scale = Math.max(0.50, Math.min(1.0, availH / rawH));
-      if (scale < 0.99 || mRect.top < 4 || mRect.bottom > ih - 4) {
-        modal.style.setProperty("position", "fixed", "important");
-        modal.style.setProperty("top", "4px", "important");
-        modal.style.setProperty("left", "50%", "important");
-        modal.style.setProperty("bottom", "auto", "important");
-        modal.style.setProperty("margin", "0", "important");
-        modal.style.setProperty("max-height", "none", "important");
-        modal.style.setProperty("transform-origin", "top center", "important");
-        modal.style.setProperty("transform", "translateX(-50%) scale(" + scale.toFixed(3) + ")", "important");
-        modal.style.setProperty("z-index", "2147483647", "important");
-        if ((window.scrollY || 0) > 0) window.scrollTo(0, 0);
-      }
+      const natH = Math.max(modal.scrollHeight || 0, modal.offsetHeight || 0, mRect.height || 0, (f.offsetHeight || r.height) + 52, 620);
+      const availH = Math.max(300, ih - 14);
+      const scale = Math.max(0.56, Math.min(1.0, availH / natH));
+
+      modal.style.setProperty("position", "fixed", "important");
+      modal.style.setProperty("top", "4px", "important");
+      modal.style.setProperty("left", "50%", "important");
+      modal.style.setProperty("bottom", "auto", "important");
+      modal.style.setProperty("margin", "0", "important");
+      modal.style.setProperty("max-height", "none", "important");
+      modal.style.setProperty("display", "flex", "important");
+      modal.style.setProperty("flex-direction", "column", "important");
+      modal.style.setProperty("align-items", "center", "important");
+      modal.style.setProperty("gap", "6px", "important");
+      modal.style.setProperty("transform-origin", "top center", "important");
+      modal.style.setProperty("transform", "translateX(-50%) scale(" + scale.toFixed(3) + ")", "important");
+      modal.style.setProperty("z-index", "2147483647", "important");
+      modal.dataset.tpFitKey = fitKey;
+      if ((window.scrollY || 0) > 0) window.scrollTo(0, 0);
     } catch (_) {}
   }
 
@@ -2290,7 +2302,6 @@
 
   let feedAnnotateTimer = 0;
   function scheduleFeedAnnotate() {
-    fitBlockingChallengeViewport();
     if (feedAnnotateTimer) return;
     feedAnnotateTimer = setTimeout(() => {
       feedAnnotateTimer = 0;
@@ -2299,8 +2310,6 @@
         window.requestIdleCallback(annotateFeedVideoCards, { timeout: 350 });
       } else {
         annotateFeedVideoCards();
-  fitBlockingChallengeViewport();
-  setInterval(fitBlockingChallengeViewport, 1200);
       }
     }, 480);
   }
@@ -2329,7 +2338,9 @@
   }
   annotateFeedVideoCards();
   fitBlockingChallengeViewport();
-  setInterval(fitBlockingChallengeViewport, 1200);
+  if (!window.__tpChallengeFitInterval && location.hostname.indexOf("youtube.com") === -1) {
+    window.__tpChallengeFitInterval = setInterval(fitBlockingChallengeViewport, 1200);
+  }
 
   function resetFocus() {
     currentEl = null;

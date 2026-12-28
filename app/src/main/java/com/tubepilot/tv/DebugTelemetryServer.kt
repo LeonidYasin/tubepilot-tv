@@ -89,11 +89,7 @@ class DebugTelemetryServer(
         }
 
         val body = if (method == "POST" || method == "PUT") {
-            runCatching {
-                val files = HashMap<String, String>()
-                session.parseBody(files)
-                files["postData"].orEmpty()
-            }.getOrDefault("")
+            readPostBodyUtf8(session)
         } else {
             ""
         }
@@ -201,6 +197,28 @@ class DebugTelemetryServer(
         } catch (t: Throwable) {
             jsonError(Response.Status.INTERNAL_ERROR, t.message ?: t.javaClass.simpleName)
         }
+    }
+
+    private fun readPostBodyUtf8(session: IHTTPSession): String {
+        val len = session.headers["content-length"]?.toIntOrNull()
+        if (len != null && len in 1..4_194_304) {
+            return runCatching {
+                val buf = ByteArray(len)
+                var read = 0
+                val inp = session.inputStream
+                while (read < len) {
+                    val n = inp.read(buf, read, len - read)
+                    if (n <= 0) break
+                    read += n
+                }
+                String(buf, 0, read, Charsets.UTF_8)
+            }.getOrDefault("")
+        }
+        return runCatching {
+            val files = HashMap<String, String>()
+            session.parseBody(files)
+            files["postData"].orEmpty()
+        }.getOrDefault("")
     }
 
     private fun resolveKeyCode(req: JSONObject): Int? {

@@ -509,13 +509,24 @@ class WebAiPoolManager(
                     loggedMid = true
                     TelemetryLogBuffer.record("WEBAI", "${provider.id} still waiting: reason=$lastReason $lastDiag")
                 }
-                if (reason == "login_required" || reason == "challenge") {
+                if (reason == "challenge") {
                     TelemetryLogBuffer.record("WEBAI", "${provider.id} blocked in checkReady: reason=$reason $lastDiag", isError = true)
                     return@withContext QueryResult(
                         ok = false,
-                        error = parsed?.optString("message", "Требуется вход во вкладке ${provider.name}.").orEmpty(),
+                        error = parsed?.optString("message", "Требуется проверка безопасности во вкладке ${provider.name}.").orEmpty(),
                         needsManualTab = true
                     )
+                }
+                if (reason == "login_required") {
+                    val elapsedMs = 55_000L - (deadlineMs - System.currentTimeMillis())
+                    if (elapsedMs >= 8_000L && diagUrl.isNotBlank() && bodyLen > 120) {
+                        TelemetryLogBuffer.record("WEBAI", "${provider.id} blocked in checkReady: reason=$reason $lastDiag", isError = true)
+                        return@withContext QueryResult(
+                            ok = false,
+                            error = parsed?.optString("message", "Требуется вход во вкладке ${provider.name}.").orEmpty(),
+                            needsManualTab = true
+                        )
+                    }
                 }
             }
             delay(750L)

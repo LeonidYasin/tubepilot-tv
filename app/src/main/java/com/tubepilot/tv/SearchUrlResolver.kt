@@ -82,6 +82,11 @@ object SearchUrlResolver {
         "hcaptcha.com"
     )
 
+    val AI_DIRECT_HOSTS = listOf(
+        "deepseek.com",
+        "hcaptcha.com"
+    )
+
     fun looksLikeUrl(raw: String): Boolean {
         val s = raw.trim()
         if (s.isEmpty() || s.contains(' ')) return false

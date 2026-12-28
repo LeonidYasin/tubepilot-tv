@@ -10,7 +10,7 @@
 
 **TubePilot TV** is a lightweight, open-source Kotlin **Android TV** (Xiaomi Mi Box 4, Vontar X3, Leanback boxes) and **Android Smartphone** YouTube & web browser built on the system `WebView` + `Media3 / ExoPlayer`. It adds full TV D-Pad remote navigation across Desktop, Mobile (`m.youtube.com`), and Smart TV (`youtube.com/tv`) layouts, **real-time AI subtitle voice dubbing (`🗣` Male/Female TTS)**, a **Gemini-style AI summary & transcript dock (`✨ AI`)**, **2–4 simultaneous split-screen tabs (`⊞`)**, an embedded **Streamable HTTP MCP server (`:8778/mcp`)**, and **per-domain direct routing via [TunXBox](https://github.com/LeonidYasin/TunXBox)**.
 
-- [Project Website & Guide](https://leonidyasin.github.io/tubepilot-tv/) · [Download Latest APK (`v0.19.12`)](https://github.com/LeonidYasin/tubepilot-tv/releases/latest) · [Русская документация](README.ru.md) · [Navigation & Troubleshooting](README.ru.md#поиск-тв-приставки-и-обновление-по-wi-fi)
+- [Project Website & Guide](https://leonidyasin.github.io/tubepilot-tv/) · [Download Latest APK (`v0.19.14`)](https://github.com/LeonidYasin/tubepilot-tv/releases/latest) · [Русская документация](README.ru.md) · [Navigation & Troubleshooting](README.ru.md#поиск-тв-приставки-и-обновление-по-wi-fi)
 
 <p align="center">
   <img src="screenshots/tv-ai-dock-comments.png" alt="TubePilot TV side AI Summary, Transcript and Comments Dock on Android TV" width="760">
@@ -18,7 +18,7 @@
 
 ## Key Capabilities
 
-| Area | What TubePilot TV Provides (`v0.19.12`) |
+| Area | What TubePilot TV Provides (`v0.19.14`) |
 |---|---|
 | **📺 Two Dedicated Modes (`TvMainActivity` Leanback + `MainActivity` Phone/Browser)** | TunXBox-style dual UI: **Pure Android TV Leanback (`TvMainActivity` / `BrowseSupportFragment`)** by default on TV boxes (clean header without redundant yellow Search Orb, collapsible Left Sidebar Rail with `🔍 Поиск и Голос`, optional top-right **24h TV Clock**, unclipped cards with **active-row `✨ Суть` strip** and red YouTube watch-progress bars, **right-side `370dp` action & D-Pad-scrollable AI Summary dock** that reuses active DeepSeek chat sessions without resending transcripts, built-in **D-Pad Russian `ЙЦУКЕН` / English `QWERTY` virtual keyboard + `SpeechRecognizer` (`ru-RU`) + Phone QR remote input**, deep **Watch History** & **Playlists** with search, Watch player centered cleanly in both windowed and fullscreen modes with buttons ordered by frequency around `⏸ Пауза`, predictable `BACK` destination preservation, **official PC YouTube settings** (`Voice Boost`, `Stable Volume/DRC`, `Audio Track`, `Subtitles` positioned above controls in windowed mode + native fallback overlay, `Sleep Timer`, `0.25x–2x` Speed, `Quality`, `Loop`, `Autonav`), **chapter segments + "Most Replayed" popularity heatmap curve** above the SeekBar, interactive **End Screen** recommendations, and direct Wi-Fi OTA updates), plus one-click switch to **📱 Smartphone / Full Browser Mode (`MainActivity`)**. |
 | **Universal D-Pad Navigation & Grab-and-Drag Mouse (`tv_nav.js v48`, `CursorOverlayView`)** | Crisp spatial highlight ring across **Desktop**, **Mobile (`m.youtube.com`)**, and **Smart TV (`youtube.com/tv`)** YouTube (with direct D-Pad focus onto each feed card's `✨ Суть` button, reliable `DPAD_UP` escape from YouTube masthead to toolbar), plus a virtual mouse cursor (`🖱`) with **Grab & Drag (`🖐`)** mode and direct `±10s` Player mode. |

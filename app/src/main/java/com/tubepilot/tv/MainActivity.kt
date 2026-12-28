@@ -1970,6 +1970,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun switchToTvLeanbackActivity() {
+        runCatching { CookieManager.getInstance().flush() }
         switchingMode = true
         prefs.phoneMode = false
         startActivity(Intent(this, TvMainActivity::class.java).apply {
@@ -2059,6 +2060,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         applyToolbarUi()
         applyNavModeUi()
         updateMenuLabels()
+        if (provider.id == "deepseek") {
+            ensureTunXboxBypassForHosts(SearchUrlResolver.AI_DIRECT_HOSTS, explicit = false, ruleName = "TubePilot DeepSeek Direct")
+        }
     }
 
     private fun openNewBrowserTabInternal(url: String, directBypass: Boolean? = null, skipAsyncBypass: Boolean = false): BrowserTabManager.CustomTab {
@@ -2086,19 +2090,32 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun ensureTunXboxBypassForUrl(url: String, explicit: Boolean = false) {
         val host = SearchUrlResolver.registrableDirectHost(url)
+        ensureTunXboxBypassForHosts(
+            hosts = if (host.isNotBlank()) listOf(host) else emptyList(),
+            explicit = explicit
+        )
+    }
+
+    private fun ensureTunXboxBypassForHosts(
+        hosts: List<String>,
+        explicit: Boolean = false,
+        ruleName: String? = null
+    ) {
+        val label = hosts.firstOrNull().orEmpty()
         lifecycleScope.launch {
             val res = applyTunXboxBypassSync(
-                action = if (host.isNotBlank()) "add" else "list",
-                domains = if (host.isNotBlank()) listOf(host) else emptyList(),
-                enableRu = true
+                action = if (hosts.isNotEmpty()) "add" else "list",
+                domains = hosts,
+                enableRu = true,
+                ruleName = ruleName
             )
             if (explicit) {
                 val ok = res.optBoolean("ok", false)
                 val fallback = res.optString("fallback", "")
                 val msg = when {
-                    !ok -> "⚠️ TunXBox не ответил (проверьте токен :8766): ${res.optString("error")}"
+                    !ok -> "⚠️ TunXBox не ответил (откройте TunXBox / проверьте :8766): ${res.optString("error")}"
                     fallback == "ru_protection_only" -> "🛡 TunXBox: Защита РФ активна (.ru мимо VPN)"
-                    host.isNotBlank() -> "🌐 $host направлен мимо VPN через TunXBox"
+                    label.isNotBlank() -> "🌐 $label направлен мимо VPN через TunXBox"
                     else -> "🌐 Прямой доступ мимо VPN включён в TunXBox"
                 }
                 toast(msg)
@@ -2110,7 +2127,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         action: String,
         domains: List<String> = emptyList(),
         enableRu: Boolean? = null,
-        reload: Boolean = true
+        reload: Boolean = true,
+        ruleName: String? = null
     ): JSONObject {
         val baseUrl = prefs.tunXboxBaseUrl
         val token = prefs.tunXboxToken
@@ -2138,7 +2156,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 action = action,
                 domains = normalized,
                 enableRuProtection = enableRu,
-                reload = reload
+                reload = reload,
+                packages = if (!ruleName.isNullOrBlank()) listOf(BuildConfig.APPLICATION_ID) else emptyList(),
+                ruleName = ruleName
             )
         }
         return res.fold(
@@ -2710,6 +2730,31 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 }
             }
         }
+        if (curUrl.contains("deepseek.com", ignoreCase = true)) {
+            options += "🌐 Направить DeepSeek + hCaptcha мимо VPN (TunXBox)" to {
+                closeTvModal()
+                lifecycleScope.launch {
+                    val res = tunXboxClient.configureDirectDomains(
+                        baseUrl = prefs.tunXboxBaseUrl,
+                        token = prefs.tunXboxToken,
+                        action = "add",
+                        domains = listOf("deepseek.com", "hcaptcha.com"),
+                        enableRuProtection = true,
+                        packages = listOf(BuildConfig.APPLICATION_ID),
+                        ruleName = "TubePilot DeepSeek Direct"
+                    )
+                    res.fold(
+                        onSuccess = {
+                            toast("✓ DeepSeek + hCaptcha направлены мимо VPN в TunXBox")
+                            activeWebView().reload()
+                        },
+                        onFailure = { err ->
+                            toast("⚠️ TunXBox (${prefs.tunXboxBaseUrl}): включите Remote Control / :8766 на приставке (${err.message})")
+                        }
+                    )
+                }
+            }
+        }
         options += "🔄 Обновить IP и страну" to {
             refreshIpInfoAsync(force = true)
             toast("Обновляю внешний IP…")
@@ -2744,6 +2789,16 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     )
                     refreshAddressBarUi()
                     tab.webView.reload()
+                }
+            }
+        }
+        if (packageManager.getLaunchIntentForPackage("com.tunxbox.app") != null) {
+            options += "📡 Открыть TunXBox (разбудить :8766)" to {
+                closeTvModal()
+                runCatching {
+                    packageManager.getLaunchIntentForPackage("com.tunxbox.app")?.let { startActivity(it) }
+                }.onFailure {
+                    toast("Не удалось открыть TunXBox")
                 }
             }
         }
@@ -3359,6 +3414,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private fun applyNavModeUi() {
         val mode = prefs.navMode
         val isCursorVisible = (mode == NavMode.CURSOR && !isNativePlayerVisible())
+        if (isCursorVisible) {
+            runCatching {
+                activeWebView().evaluateJavascript("window.__tubePilotNav && window.__tubePilotNav.clearFocusRing && window.__tubePilotNav.clearFocusRing()", null)
+            }
+        }
         cursorOverlay.visibility = if (isCursorVisible) View.VISIBLE else View.GONE
         cursorOverlay.cursorEnabled = (isCursorVisible &&
             tvMenuOverlay.visibility != View.VISIBLE &&

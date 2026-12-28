@@ -290,10 +290,11 @@ class CursorOverlayView @JvmOverloads constructor(
     private fun stepCursor() {
         if (width <= 0 || height <= 0) return
         moveTicks++
+        val densityFactor = (density / 1.5f).coerceIn(1.0f, 2.0f)
         val speed = if (isDragging) {
-            (5.5f + (moveTicks * 1.1f).coerceAtMost(18f)).coerceAtLeast(4f)
+            (6.5f + (moveTicks * 1.4f).coerceAtMost(24f)) * densityFactor
         } else {
-            11f + (moveTicks * 2.2f).coerceAtMost(34f)
+            (15f + (moveTicks * 3.4f).coerceAtMost(46f)) * densityFactor
         }
 
         val prevX = cursorX

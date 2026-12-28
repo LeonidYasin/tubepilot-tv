@@ -754,6 +754,29 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                 if (useNewChat) "Отправляю в ${provider.name}..."
                 else "Продолжаю в этом же чате ${provider.name}..."
             )
+            if (!provider.isApi && provider.id == "deepseek") {
+                runCatching {
+                    val bypassRes = withTimeoutOrNull(2_500L) {
+                        tunXboxClient.configureDirectDomains(
+                            baseUrl = prefs.tunXboxBaseUrl,
+                            token = prefs.tunXboxToken,
+                            action = "add",
+                            domains = SearchUrlResolver.AI_DIRECT_HOSTS,
+                            enableRuProtection = true,
+                            reload = false,
+                            packages = listOf(BuildConfig.APPLICATION_ID),
+                            ruleName = "TubePilot DeepSeek Direct"
+                        )
+                    }
+                    if (bypassRes?.isFailure == true) {
+                        TelemetryLogBuffer.record(
+                            "VPN",
+                            "DeepSeek on-demand TunXBox bypass unreachable (${prefs.tunXboxBaseUrl}): ${bypassRes.exceptionOrNull()?.message}",
+                            isError = false
+                        )
+                    }
+                }
+            }
             val res: WebAiPoolManager.QueryResult = if (provider.isApi) {
                 val fullPrompt = PromptBuilder.buildTranscriptPrompt(
                     title = transcriptTitle,
