@@ -365,7 +365,12 @@ class NativeWebVideoPlayer(
                 if (lp) { try { lp.click(); } catch(_) {} }
               }
               if (v.paused) {
-                v.play().catch(function(){
+                v.play().catch(function(e){
+                  try {
+                    if (window.TubePilotPlayerBridge) {
+                      TubePilotPlayerBridge.onEvent('log:playErr ' + (e && e.name ? e.name : 'err') + ': ' + (e && e.message ? e.message : ''));
+                    }
+                  } catch(_) {}
                   if (!$mutedFlag) {
                     try { v.muted = true; } catch(_) {}
                     v.play().then(function(){ try { v.muted = false; } catch(_) {} }).catch(function(){});
@@ -387,6 +392,7 @@ class NativeWebVideoPlayer(
             """
             (function(){
               try {
+                $OUTER_VIEWPORT_GUARD_JS
                 var v0 = document.querySelector('video');
                 var p0 = document.getElementById('movie_player');
                 var st0 = (p0 && p0.getPlayerState) ? p0.getPlayerState() : -1;
@@ -872,12 +878,18 @@ class NativeWebVideoPlayer(
               var v = document.querySelector('video');
               var p = document.getElementById('movie_player');
               if (!v) return '';
+              $OUTER_VIEWPORT_GUARD_JS
+              if (p && p.getVisibilityState && p.getVisibilityState() === 7) {
+                try { window.dispatchEvent(new Event('resize')); } catch(_) {}
+              }
               if (!v.__tpMonitored && window.TubePilotPlayerBridge) {
                 v.__tpMonitored = true;
                 v.addEventListener('pause', function(){
                   try {
-                    var st = (p && p.getPlayerState) ? p.getPlayerState() : -1;
-                    TubePilotPlayerBridge.onEvent('log:pause t=' + Math.round(v.currentTime || 0) + ' st=' + st + ' rs=' + v.readyState);
+                    var mp = document.getElementById('movie_player');
+                    var st = (mp && mp.getPlayerState) ? mp.getPlayerState() : -1;
+                    var vis = (mp && mp.getVisibilityState) ? mp.getVisibilityState() : -1;
+                    TubePilotPlayerBridge.onEvent('log:pause t=' + Math.round(v.currentTime || 0) + ' st=' + st + ' rs=' + v.readyState + ' vis=' + vis);
                   } catch(_) {}
                 });
                 v.addEventListener('stalled', function(){
@@ -1090,6 +1102,7 @@ class NativeWebVideoPlayer(
         val js = """
             (function(){
               try {
+                $OUTER_VIEWPORT_GUARD_JS
                 $tvCodecGuard
                 var ensure = function(){
                   if (document.getElementById('__tp_video_only_css')) return;
@@ -1189,6 +1202,15 @@ class NativeWebVideoPlayer(
         }
     }
 
+    fun evalJs(js: String, onResult: (String) -> Unit) {
+        webView.evaluateJavascript(js) { raw ->
+            val unwrapped = runCatching {
+                org.json.JSONTokener(raw ?: "null").nextValue()?.toString() ?: "null"
+            }.getOrDefault(raw ?: "null")
+            onResult(unwrapped)
+        }
+    }
+
     private inner class PlayerJsBridge {
         @JavascriptInterface
         fun onEvent(type: String) {
@@ -1204,6 +1226,19 @@ class NativeWebVideoPlayer(
     }
 
     companion object {
+        // Prevent YouTube player anti-PiP resize check (outerWidth*outerHeight / screen area < 0.33)
+        // from setting visibilityState=7 and pausing playback on every timeupdate in 50/50 split-screen.
+        internal const val OUTER_VIEWPORT_GUARD_JS: String =
+            "if (!window.__tpOuterVpGuard) {" +
+                "window.__tpOuterVpGuard = true;" +
+                "try {" +
+                "var tpW = function(){ return Math.max(window.innerWidth || 0, (window.screen && window.screen.width) || 960); };" +
+                "var tpH = function(){ return Math.max(window.innerHeight || 0, (window.screen && window.screen.height) || 540); };" +
+                "Object.defineProperty(window, 'outerWidth', { configurable: true, get: tpW });" +
+                "Object.defineProperty(window, 'outerHeight', { configurable: true, get: tpH });" +
+                "} catch(_) {}" +
+                "}"
+
         fun computeWatchProgressPercent(posMs: Long, durMs: Long): Int {
             if (durMs < 10_000L || posMs < 2_000L) return 0
             val pct = ((posMs * 100L) / durMs).toInt().coerceIn(0, 100)

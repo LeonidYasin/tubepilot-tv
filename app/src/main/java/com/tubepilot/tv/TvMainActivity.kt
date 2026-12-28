@@ -2181,8 +2181,22 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         override fun getTabsJson(): JSONObject = JSONObject().put("tabs", JSONArray())
         override fun getSnapshotJson(tabId: String?): JSONObject = getStatusJson()
         override fun getUiAuditJson(): JSONObject = getStatusJson()
-        override fun evalJs(js: String, tabId: String?): JSONObject =
-            JSONObject().put("ok", false).put("error", "WebView eval not active in Pure Leanback TV mode")
+        override fun evalJs(js: String, tabId: String?): JSONObject {
+            val res = CompletableDeferred<JSONObject>()
+            mainHandler.post {
+                val wf = watchFragment()
+                if (wf == null || !wf.evalPlayerJs(js) { out ->
+                        res.complete(JSONObject().put("ok", true).put("result", out))
+                    }
+                ) {
+                    res.complete(JSONObject().put("ok", false).put("error", "No active player WebView in TV Leanback mode"))
+                }
+            }
+            return runBlocking {
+                withTimeoutOrNull(4_000L) { res.await() }
+                    ?: JSONObject().put("ok", false).put("error", "evalJs timeout")
+            }
+        }
 
         override fun dispatchRemoteKey(keyCode: Int): JSONObject {
             mainHandler.post {
@@ -2333,7 +2347,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                 override fun scrollTool(args: JSONObject) = JSONObject().put("ok", false)
                 override fun backTool(args: JSONObject) = dispatchRemoteKey(KeyEvent.KEYCODE_BACK)
                 override fun reloadTool(args: JSONObject) = performAction(JSONObject().put("action", "reload"))
-                override fun evalJsTool(args: JSONObject) = JSONObject().put("ok", false)
+                override fun evalJsTool(args: JSONObject) = evalJs(args.optString("js", ""), null)
                 override fun screenshotTool() = JSONObject().put("ok", true)
                 override fun sendKeyTool(args: JSONObject) = dispatchRemoteKey(args.optInt("keyCode", KeyEvent.KEYCODE_DPAD_CENTER))
                 override fun youtubeInfoTool(args: JSONObject) = getStatusJson()

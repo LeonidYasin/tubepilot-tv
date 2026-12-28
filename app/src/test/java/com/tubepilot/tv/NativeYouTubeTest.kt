@@ -446,4 +446,13 @@ class NativeYouTubeTest {
         assertNotNull(intensity)
         assertEquals(0.92f, intensity!!, 0.001f)
     }
+
+    @Test
+    fun outerViewportGuardPreventsYoutubePipPauseOnSplitScreen() {
+        val js = NativeWebVideoPlayer.OUTER_VIEWPORT_GUARD_JS
+        assertTrue(js.contains("outerWidth"))
+        assertTrue(js.contains("outerHeight"))
+        assertTrue(js.contains("screen.width"))
+        assertTrue(js.contains("screen.height"))
+    }
 }

@@ -496,6 +496,12 @@ class TvWatchFragment : Fragment() {
         return webPlayer?.handleKeyWhenPlayerBarFocused(event) == true
     }
 
+    fun evalPlayerJs(js: String, onResult: (String) -> Unit): Boolean {
+        val wp = webPlayer ?: return false
+        wp.evalJs(js, onResult)
+        return true
+    }
+
     fun handleBack(): Boolean {
         if (::endScreenBox.isInitialized && endScreenBox.visibility == View.VISIBLE) {
             hideEndScreen()
