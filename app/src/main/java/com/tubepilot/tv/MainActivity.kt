@@ -7759,6 +7759,21 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun overlayDefaultFocusTarget(scope: ViewGroup): View? = when (scope) {
+        readerOverlay -> when {
+            btnReaderOpenAiTab.visibility == View.VISIBLE -> btnReaderOpenAiTab
+            readerFooterBar.visibility == View.VISIBLE && btnReaderDetailed.visibility == View.VISIBLE -> btnReaderDetailed
+            else -> findViewById(R.id.btnReaderClose)
+        }
+        tabsOverlay -> if (::btnTabsSendSelectedToAi.isInitialized && btnTabsSendSelectedToAi.visibility == View.VISIBLE) {
+            btnTabsSendSelectedToAi
+        } else {
+            findViewById(R.id.btnCloseTabsHub)
+        }
+        tvMenuOverlay -> findViewById(R.id.btnCycleNavMode)
+        else -> btnCloseModal
+    }
+
     private fun restoreFocusTarget(candidate: View?, fallback: View?) {
         val scope = activeOverlayRoot() ?: mainWorkspace
         val validCandidate = candidate?.takeIf {
@@ -7778,6 +7793,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
         val target = validCandidate
             ?: fallback?.takeIf { it.isAttachedToWindow && it.isFocusable && it.visibility == View.VISIBLE && isDescendantOf(it, scope) }
+            ?: overlayDefaultFocusTarget(scope)?.takeIf {
+                it.isAttachedToWindow && it.isFocusable && it.visibility == View.VISIBLE && isDescendantOf(it, scope)
+            }
             ?: scope
         target.requestFocus()
     }
@@ -7794,11 +7812,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val scopeRoot = activeOverlayRoot() ?: mainWorkspace
         val focused = window?.decorView?.findFocus()?.takeIf { isDescendantOf(it, scopeRoot) }
             ?: scopeRoot.findFocus()
+        if (focused == null || focused === scopeRoot) {
+            val defaultTarget = overlayDefaultFocusTarget(scopeRoot)
+            if (defaultTarget != null && defaultTarget.requestFocus()) return true
+        }
         val next = focused?.focusSearch(dir)?.takeIf { isDescendantOf(it, scopeRoot) }
-            ?: if (focused != null) {
-                android.view.FocusFinder.getInstance().findNextFocus(scopeRoot, focused, dir)
-                    ?.takeIf { isDescendantOf(it, scopeRoot) }
-            } else null
+            ?: android.view.FocusFinder.getInstance().findNextFocus(scopeRoot, focused, dir)
+                ?.takeIf { isDescendantOf(it, scopeRoot) }
         return next != null && next !== focused && next.requestFocus(dir)
     }
 
@@ -7850,12 +7870,20 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 code == KeyEvent.KEYCODE_DPAD_DOWN ||
                 code == KeyEvent.KEYCODE_DPAD_LEFT ||
                 code == KeyEvent.KEYCODE_DPAD_RIGHT
+            val scope = activeOverlayRoot()!!
+            val preFocus = window?.decorView?.findFocus()
+            if (isDirKey && event.action == KeyEvent.ACTION_DOWN && !(preFocus is EditText && (code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT))) {
+                if (tryMoveNativeFocus(code)) return true
+                if (preFocus == null || !isDescendantOf(preFocus, scope)) {
+                    restoreFocusTarget(null, overlayDefaultFocusTarget(scope))
+                }
+                return true
+            }
             if (super.dispatchKeyEvent(event)) {
-                // Clamp accidental Android focus escape if FocusSearch moved outside topmost overlay
                 val nowFocus = window?.decorView?.findFocus()
-                val scope = activeOverlayRoot()
-                if (scope != null && nowFocus != null && !isDescendantOf(nowFocus, scope)) {
-                    restoreFocusTarget(null, btnCloseModal)
+                val postScope = activeOverlayRoot()
+                if (postScope != null && nowFocus != null && !isDescendantOf(nowFocus, postScope)) {
+                    restoreFocusTarget(preFocus, overlayDefaultFocusTarget(postScope))
                 }
                 return true
             }

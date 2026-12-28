@@ -1551,7 +1551,7 @@
             android:layout_margin="8dp"
             android:background="@drawable/tv_reader_overlay_bg"
             android:clickable="true"
-            android:focusable="true"
+            android:focusable="false"
             android:orientation="vertical"
             android:padding="10dp">
 
