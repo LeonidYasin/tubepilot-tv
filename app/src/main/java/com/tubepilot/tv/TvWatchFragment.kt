@@ -803,8 +803,17 @@ class TvWatchFragment : Fragment() {
         btnTts.text = if (on) "🗣 $langUp✓" else "🗣 Озвучка"
     }
 
+    private var rightDockInsetPx: Int = 0
+
     fun setRightDockInset(rightPx: Int) {
-        view?.setPadding(0, 0, rightPx.coerceAtLeast(0), 0)
+        val clamped = rightPx.coerceAtLeast(0)
+        rightDockInsetPx = clamped
+        val root = view ?: return
+        root.setPadding(0, 0, clamped, 0)
+        applyFullscreenLayout(webPlayer?.isFullscreen == true)
+        root.post {
+            if (isAdded) webPlayer?.notifyContainerResized()
+        }
     }
 
     private fun applyFullscreenLayout(full: Boolean) {
@@ -832,7 +841,14 @@ class TvWatchFragment : Fragment() {
             lp.weight = 0f
             watchScroll.scrollTo(0, 0)
         } else {
-            lp.height = (352 * dm.density).toInt()
+            val totalW = (watchScroll.width.takeIf { it > 0 } ?: dm.widthPixels)
+            val paneW = (totalW - rightDockInsetPx).coerceAtLeast((240 * dm.density).toInt())
+            val fullWindowH = (352 * dm.density).toInt()
+            lp.height = if (rightDockInsetPx > 0) {
+                (paneW * 9f / 16f).toInt().coerceIn((200 * dm.density).toInt(), fullWindowH)
+            } else {
+                fullWindowH
+            }
             lp.weight = 0f
         }
         playerBox.layoutParams = lp

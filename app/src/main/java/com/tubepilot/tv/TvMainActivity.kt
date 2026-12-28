@@ -647,18 +647,25 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
 
     private fun applyRightDockSize() {
         val lp = rightDockPanel.layoutParams as FrameLayout.LayoutParams
-        val dockWidthPx = if (summaryExpanded) {
-            android.view.ViewGroup.LayoutParams.MATCH_PARENT
-        } else {
-            (370 * resources.displayMetrics.density).toInt()
+        val wf = watchFragment()
+        val totalWidthPx = tvContainer.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+        val defaultDockPx = (370 * resources.displayMetrics.density).toInt()
+        val dockWidthPx = when {
+            summaryExpanded -> android.view.ViewGroup.LayoutParams.MATCH_PARENT
+            wf != null -> (totalWidthPx / 2).coerceAtLeast((360 * resources.displayMetrics.density).toInt())
+            else -> defaultDockPx
         }
         lp.width = dockWidthPx
         rightDockPanel.layoutParams = lp
         btnSumExpand.text = if (summaryExpanded) "◫ Сбоку" else "⛶ Шире"
 
-        val wf = watchFragment()
+        // Never dim or cover the playing video when splitting the TV screen into two panes
+        rightDockOverlay.setBackgroundColor(
+            if (wf != null || summaryExpanded) 0x00000000 else 0x33000000
+        )
+
         if (wf != null) {
-            val inset = if (rightDockOverlay.visibility == View.VISIBLE && !summaryExpanded && dockReaderPane.visibility == View.VISIBLE) {
+            val inset = if (rightDockOverlay.visibility == View.VISIBLE && !summaryExpanded) {
                 dockWidthPx
             } else {
                 0

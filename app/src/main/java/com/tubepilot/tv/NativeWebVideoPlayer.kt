@@ -346,6 +346,29 @@ class NativeWebVideoPlayer(
         }
     }
 
+    fun notifyContainerResized() {
+        webView.evaluateJavascript(
+            """
+            (function(){
+              try {
+                window.dispatchEvent(new Event('resize'));
+                var p = document.getElementById('movie_player');
+                if (p && p.setSize) p.setSize(window.innerWidth, window.innerHeight);
+                var v = document.querySelector('video');
+                if (v) {
+                  v.style.left = '0px';
+                  v.style.top = '0px';
+                  v.style.width = '100%';
+                  v.style.height = '100%';
+                  v.style.objectFit = 'contain';
+                }
+              } catch(_) {}
+            })()
+            """.trimIndent(),
+            null
+        )
+    }
+
     fun setFullscreen(full: Boolean) {
         isFullscreen = full
         btnFullscreen.text = if (full) "◫ Выйти" else "⛶ Экран"
@@ -983,10 +1006,10 @@ class NativeWebVideoPlayer(
                   var st = document.createElement('style');
                   st.id = '__tp_video_only_css';
                   st.textContent =
-                    'html, body { background: #000 !important; overflow: hidden !important; margin: 0 !important; padding: 0 !important; }' +
+                    'html, body { background: #000 !important; overflow: hidden !important; width: 100% !important; height: 100% !important; margin: 0 !important; padding: 0 !important; }' +
                     'ytm-mobile-topbar-renderer, ytm-watch-next-secondary-results-renderer, ytm-item-section-renderer, .related-chips-slot-wrapper, ytm-slim-video-metadata-section-renderer, ytm-engagement-panel-section-list-renderer, #player-control-overlay, .player-controls-content, ytm-pivot-bar-renderer, bottom-sheet-container, .ytp-chrome-top, .ytp-chrome-bottom, .ytp-gradient-top, .ytp-gradient-bottom, .ytp-watermark { display: none !important; }' +
                     '.ytp-unmute { opacity: 0 !important; pointer-events: none !important; }' +
-                    '#player-container-id, #player, #movie_player, .html5-video-player { position: fixed !important; inset: 0 !important; top: 0 !important; left: 0 !important; width: 100vw !important; height: 100vh !important; max-height: 100vh !important; z-index: 9990 !important; background: #000 !important; }' +
+                    '#player-container-id, #player, #movie_player, .html5-video-player { position: fixed !important; inset: 0 !important; top: 0 !important; left: 0 !important; width: 100% !important; height: 100% !important; max-width: 100% !important; max-height: 100% !important; overflow: hidden !important; z-index: 9990 !important; background: #000 !important; }' +
                     '.html5-video-container { position: fixed !important; inset: 0 !important; top: 0 !important; left: 0 !important; width: 100% !important; height: 100% !important; transform: none !important; z-index: 9992 !important; }' +
                     'video.html5-main-video { position: fixed !important; inset: 0 !important; top: 0 !important; left: 0 !important; right: 0 !important; bottom: 0 !important; width: 100% !important; height: 100% !important; max-width: 100% !important; max-height: 100% !important; margin: 0 !important; transform: none !important; z-index: 9995 !important; object-fit: contain !important; background: transparent !important; }';
                   host.appendChild(st);

@@ -44,12 +44,12 @@
         android:textStyle="bold"
         android:visibility="gone" />
 
-    <!-- Right-side Dock Overlay (leaves left ~58% showing video card / feed / preview) -->
+    <!-- Right-side Dock Overlay (true 50/50 split during playback without dimming or cropping video) -->
     <FrameLayout
         android:id="@+id/tvRightDockOverlay"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="#55000000"
+        android:background="@android:color/transparent"
         android:clickable="true"
         android:focusable="false"
         android:visibility="gone">
@@ -59,7 +59,7 @@
             android:layout_width="370dp"
             android:layout_height="match_parent"
             android:layout_gravity="end"
-            android:background="#F50B1120"
+            android:background="#FF0B1120"
             android:orientation="vertical"
             android:padding="14dp">
 
