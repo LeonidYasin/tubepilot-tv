@@ -933,4 +933,74 @@ class CoreLogicTest {
         assertEquals("Ответ №1", msgs2.getJSONObject(2).getString("content"))
         assertEquals("FOLLOW_UP_ONLY", msgs2.getJSONObject(3).getString("content"))
     }
+
+    @Test
+    fun parseEndScreenItemsExtractsVideosAndSkipsChannelsAndCurrentVideo() {
+        val playerPayload = """
+            {
+              "endscreen": {
+                "endscreenRenderer": {
+                  "elements": [
+                    {
+                      "endscreenElementRenderer": {
+                        "style": "CHANNEL",
+                        "title": {"simpleText": "Channel Card"},
+                        "endpoint": {"browseEndpoint": {"browseId": "UC123"}}
+                      }
+                    },
+                    {
+                      "endscreenElementRenderer": {
+                        "style": "VIDEO",
+                        "title": {"simpleText": "Self Video"},
+                        "endpoint": {"watchEndpoint": {"videoId": "CUR_VID"}}
+                      }
+                    },
+                    {
+                      "endscreenElementRenderer": {
+                        "style": "VIDEO",
+                        "title": {"simpleText": "Следующий разбор"},
+                        "metadata": {"simpleText": "120 тыс. просмотров"},
+                        "thumbnailOverlays": [
+                          {"thumbnailOverlayTimeStatusRenderer": {"text": {"simpleText": "12:34"}}}
+                        ],
+                        "image": {"thumbnails": [{"url": "https://i.ytimg.com/vi/REC_111111/hqdefault.jpg", "width": 336, "height": 188}]},
+                        "endpoint": {"watchEndpoint": {"videoId": "REC_111111"}}
+                      }
+                    },
+                    {
+                      "endscreenElementRenderer": {
+                        "style": "PLAYLIST",
+                        "title": {"simpleText": "Плейлист курса"},
+                        "metadata": {"simpleText": "Автор: Канал"},
+                        "endpoint": {"watchEndpoint": {"videoId": "REC_222222", "playlistId": "PLxyz"}}
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+        """.trimIndent()
+        val parsed = YouTubeFeedParser.parseEndScreenItems(playerPayload, currentVideoId = "CUR_VID")
+        assertEquals(2, parsed.size)
+        assertEquals("REC_111111", parsed[0].videoId)
+        assertEquals("Следующий разбор", parsed[0].title)
+        assertEquals("12:34", parsed[0].durationText)
+        assertEquals("https://i.ytimg.com/vi/REC_111111/hqdefault.jpg", parsed[0].thumbnailUrl)
+        assertEquals("REC_222222", parsed[1].videoId)
+        assertEquals("Плейлист", parsed[1].channelName)
+
+        val domPayload = """
+            {
+              "domCards": [
+                {"videoId": "DOM_333333", "href": "/watch?v=DOM_333333", "title": "Лучшее для вас", "duration": "08:15", "meta": "YouTube", "thumb": "https://i.ytimg.com/vi/DOM_333333/hqdefault.jpg"}
+              ],
+              "endscreen": null
+            }
+        """.trimIndent()
+        val domParsed = YouTubeFeedParser.parseEndScreenItems(domPayload, currentVideoId = "CUR_VID")
+        assertEquals(1, domParsed.size)
+        assertEquals("DOM_333333", domParsed[0].videoId)
+        assertEquals("Лучшее для вас", domParsed[0].title)
+        assertEquals("08:15", domParsed[0].durationText)
+    }
 }

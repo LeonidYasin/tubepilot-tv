@@ -48,7 +48,9 @@ class NativeWebVideoPlayer(
     private val onRequestQualityPicker: (List<String>, String, (String) -> Unit) -> Unit,
     private val onPlaybackEnded: () -> Unit,
     private val btnSound: Button? = null,
-    private val btnCaptions: Button? = null
+    private val btnCaptions: Button? = null,
+    private val isOverlayBlocking: () -> Boolean = { false },
+    private val onPlaybackActive: (videoId: String) -> Unit = {}
 ) {
     data class CaptionTrack(
         val languageCode: String,
@@ -301,6 +303,12 @@ class NativeWebVideoPlayer(
 
         val tParam = if (startSeconds > 0L) "&t=${startSeconds}s" else ""
         webView.onResume()
+        // Stop and detach previous <video> synchronously before navigating so an in-flight poll
+        // or stale ended event from the previous page cannot re-open end-screen on the new video.
+        webView.evaluateJavascript(
+            "(function(){try{var v=document.querySelector('video');if(v){v.pause();v.removeAttribute('src');v.load();}}catch(_){}})()",
+            null
+        )
         webView.loadUrl("https://m.youtube.com/watch?v=$clean$tParam")
         mainHandler.removeCallbacks(pollRunnable)
         mainHandler.postDelayed(pollRunnable, 450L)
@@ -705,6 +713,7 @@ class NativeWebVideoPlayer(
     }
 
     fun handleKeyWhenPlayerBarFocused(event: KeyEvent): Boolean {
+        if (isOverlayBlocking()) return false
         if (!isFullscreen || event.action != KeyEvent.ACTION_DOWN) return false
         if (controlsBar.visibility == View.VISIBLE) {
             showControlsAndScheduleHide()
@@ -740,6 +749,8 @@ class NativeWebVideoPlayer(
     }
 
     private fun syncPlaybackMetricsFromJs() {
+        val expectedId = activeVideoId
+        if (expectedId.isBlank()) return
         val now = System.currentTimeMillis()
         val tryKickPlay = (now - lastAutoPlayAttemptMs < 14_000L)
         val wantMuted = userExplicitMute || pendingVolume <= 0.01f
@@ -750,6 +761,14 @@ class NativeWebVideoPlayer(
               var v = document.querySelector('video');
               var p = document.getElementById('movie_player');
               if (!v) return '';
+              var domVid = '';
+              try {
+                domVid = new URLSearchParams(location.search || '').get('v') || '';
+                if (!domVid && p && p.getVideoData) {
+                  var vd = p.getVideoData();
+                  if (vd && vd.video_id) domVid = vd.video_id;
+                }
+              } catch(_) {}
               if (!$wantMuted) {
                 var u = document.querySelector('.ytp-unmute, button.ytp-unmute, button[aria-label*="Включить звук" i], button[aria-label*="Unmute" i]');
                 if (u) { try { u.click(); } catch(_) {} }
@@ -820,6 +839,7 @@ class NativeWebVideoPlayer(
               var drcPref = (p && p.getDrcUserPreference) ? p.getDrcUserPreference() : 1;
               var hasDrc = (p && p.hasDrcAudioTrack) ? !!p.hasDrcAudioTrack() : false;
               return JSON.stringify({
+                domVid: domVid,
                 posMs: Math.round((v.currentTime || 0) * 1000),
                 durMs: isFinite(v.duration) ? Math.round(v.duration * 1000) : 0,
                 playing: !v.paused && !v.ended,
@@ -842,10 +862,14 @@ class NativeWebVideoPlayer(
             })()
             """.trimIndent()
         ) { raw ->
+            if (expectedId != activeVideoId) return@evaluateJavascript
             val json = runCatching {
                 val unwrapped = org.json.JSONTokener(raw ?: "\"\"").nextValue()?.toString().orEmpty()
                 if (unwrapped.startsWith("{")) JSONObject(unwrapped) else null
             }.getOrNull() ?: return@evaluateJavascript
+
+            val domVid = json.optString("domVid", "").trim()
+            if (domVid.isNotBlank() && domVid != activeVideoId) return@evaluateJavascript
 
             val posMs = json.optLong("posMs", 0L).coerceAtLeast(0L)
             val durMs = json.optLong("durMs", 0L).coerceAtLeast(0L)
@@ -891,8 +915,9 @@ class NativeWebVideoPlayer(
             hasDrcTrack = json.optBoolean("hasDrc", false)
 
             val wasEnded = ended && !isLooping && !isPlaying && durMs > 0L && posMs >= durMs - 800L
-            if (playing && endedNotifiedForVideoId == activeVideoId) {
-                endedNotifiedForVideoId = ""
+            if (playing) {
+                if (endedNotifiedForVideoId == activeVideoId) endedNotifiedForVideoId = ""
+                onPlaybackActive(activeVideoId)
             }
             currentPositionMs = posMs
             currentDurationMs = durMs
@@ -972,6 +997,76 @@ class NativeWebVideoPlayer(
             })()
         """.trimIndent()
         webView.evaluateJavascript(js, null)
+    }
+
+    /**
+     * Reads official YouTube end-screen cards directly from the live `#movie_player` DOM
+     * (`.ytp-ce-element` / `.ytp-videowall-still`) and `getPlayerResponse().endscreen`.
+     */
+    fun extractEndScreenVideos(onResult: (List<YouTubeFeedParser.NativeVideoItem>) -> Unit) {
+        val expectedId = activeVideoId
+        if (expectedId.isBlank()) {
+            onResult(emptyList())
+            return
+        }
+        val js = """
+            (function(){
+              try {
+                var domCards = [];
+                var pushUrl = function(href, title, thumb, dur, meta){
+                  if (!href) return;
+                  var m = href.match(/[?&]v=([a-zA-Z0-9_-]{6,})/) || href.match(/youtu\.be\/([a-zA-Z0-9_-]{6,})/);
+                  if (!m) return;
+                  domCards.push({
+                    videoId: m[1],
+                    href: href,
+                    title: (title || '').trim(),
+                    thumb: (thumb || '').trim(),
+                    duration: (dur || '').trim(),
+                    meta: (meta || '').trim()
+                  });
+                };
+                var ceList = document.querySelectorAll('.ytp-ce-element');
+                for (var i = 0; i < ceList.length; i++) {
+                  var el = ceList[i];
+                  if (el.classList.contains('ytp-ce-channel') || el.classList.contains('ytp-ce-website')) continue;
+                  var a = el.querySelector('a.ytp-ce-covering-overlay, a[href*="/watch"], a[href*="youtu.be/"]');
+                  if (!a) continue;
+                  var tEl = el.querySelector('.ytp-ce-video-title, .ytp-ce-playlist-title, .ytp-ce-link');
+                  var dEl = el.querySelector('.ytp-ce-video-duration');
+                  var mEl = el.querySelector('.ytp-ce-channel-title, .ytp-ce-video-metadata');
+                  var imgEl = el.querySelector('.ytp-ce-covering-image');
+                  var thumb = '';
+                  if (imgEl && imgEl.style && imgEl.style.backgroundImage) {
+                    var bgm = imgEl.style.backgroundImage.match(/url\(["']?([^"')]+)["']?\)/i);
+                    if (bgm) thumb = bgm[1];
+                  }
+                  pushUrl(a.getAttribute('href') || a.href || '', tEl ? tEl.textContent : '', thumb, dEl ? dEl.textContent : '', mEl ? mEl.textContent : '');
+                }
+                var p = document.getElementById('movie_player');
+                var pr = (p && p.getPlayerResponse) ? p.getPlayerResponse() : window.ytInitialPlayerResponse;
+                var endscreen = pr && pr.endscreen ? pr.endscreen : null;
+                return JSON.stringify({ domCards: domCards, endscreen: endscreen });
+              } catch(_) {
+                return '';
+              }
+            })()
+        """.trimIndent()
+        webView.evaluateJavascript(js) { raw ->
+            if (expectedId != activeVideoId) {
+                onResult(emptyList())
+                return@evaluateJavascript
+            }
+            val unwrapped = runCatching {
+                org.json.JSONTokener(raw ?: "\"\"").nextValue()?.toString().orEmpty()
+            }.getOrDefault("")
+            val parsed = if (unwrapped.startsWith("{")) {
+                YouTubeFeedParser.parseEndScreenItems(unwrapped, expectedId)
+            } else {
+                emptyList()
+            }
+            onResult(parsed)
+        }
     }
 
     private inner class PlayerJsBridge {

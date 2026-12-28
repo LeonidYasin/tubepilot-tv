@@ -253,6 +253,32 @@ class YouTubeInnerTubeClient(
             YouTubeFeedParser.parseWatchNext(videoId, json)
         }
 
+    fun fetchEndScreenVideos(videoId: String): Result<List<YouTubeFeedParser.NativeVideoItem>> =
+        runCatching {
+            val cookies = cookieProvider().trim()
+            val reqBuilder = Request.Builder()
+                .url("$ORIGIN/watch?v=$videoId&hl=ru")
+                .header("User-Agent", WEB_UA)
+                .header("Accept-Language", "ru-RU,ru;q=0.9,en-US;q=0.8")
+            if (cookies.isNotBlank()) reqBuilder.header("Cookie", cookies)
+            httpClient.newCall(reqBuilder.build()).execute().use { resp ->
+                val html = resp.body?.string().orEmpty()
+                val playerJson = extractBalancedJsonObject(html, "var ytInitialPlayerResponse =")
+                    ?: extractBalancedJsonObject(html, "window[\"ytInitialPlayerResponse\"] =")
+                if (!playerJson.isNullOrBlank()) {
+                    val items = YouTubeFeedParser.parseEndScreenItems(playerJson, videoId)
+                    if (items.isNotEmpty()) return@runCatching items
+                }
+            }
+            ensureConfigLoaded()
+            val body = JSONObject().apply {
+                put("context", buildWebContext())
+                put("videoId", videoId)
+            }
+            val playerApiJson = postInnertube("player", body)
+            YouTubeFeedParser.parseEndScreenItems(playerApiJson, videoId)
+        }
+
     fun fetchComments(continuation: String): Result<YouTubeFeedParser.CommentsPage> =
         runCatching {
             ensureConfigLoaded()

@@ -658,6 +658,107 @@ object YouTubeFeedParser {
         }.trim()
     }
 
+    /**
+     * Parses YouTube official video end-screen elements from:
+     * 1) Player response JSON (`endscreen.endscreenRenderer.elements` / `endscreenElementRenderer`)
+     * 2) Live WebView DOM `.ytp-ce-element` + `endscreenRenderer` JSON extracted by [NativeWebVideoPlayer].
+     */
+    fun parseEndScreenItems(rawJson: String, currentVideoId: String = ""): List<NativeVideoItem> {
+        val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return emptyList()
+        val results = LinkedHashMap<String, NativeVideoItem>()
+
+        fun extractVidFromHref(href: String): String {
+            if (href.isBlank()) return ""
+            Regex("[?&]v=([a-zA-Z0-9_-]{6,})").find(href)?.groupValues?.getOrNull(1)?.let { return it }
+            Regex("youtu\\.be/([a-zA-Z0-9_-]{6,})").find(href)?.groupValues?.getOrNull(1)?.let { return it }
+            Regex("/shorts/([a-zA-Z0-9_-]{6,})").find(href)?.groupValues?.getOrNull(1)?.let { return it }
+            return ""
+        }
+
+        // 1. Prefer live resolved DOM endscreen cards (includes personalized BEST_FOR_VIEWER / MOST_RECENT)
+        val domArr = root.optJSONArray("domCards")
+        if (domArr != null) {
+            for (i in 0 until domArr.length()) {
+                val o = domArr.optJSONObject(i) ?: continue
+                val vid = o.optString("videoId").trim().ifBlank { extractVidFromHref(o.optString("href")) }
+                if (vid.isBlank() || vid == currentVideoId) continue
+                val title = o.optString("title").trim().ifBlank { "Рекомендуемое видео" }
+                val dur = o.optString("duration").trim()
+                val meta = o.optString("meta").trim()
+                val thumb = o.optString("thumb").trim().ifBlank { "https://i.ytimg.com/vi/$vid/hqdefault.jpg" }
+                results.putIfAbsent(
+                    vid,
+                    NativeVideoItem(
+                        videoId = vid,
+                        title = title,
+                        channelName = meta,
+                        metaText = "Конечная заставка YouTube",
+                        durationText = dur,
+                        thumbnailUrl = thumb
+                    )
+                )
+            }
+        }
+
+        // 2. Parse structured InnerTube/player endscreenRenderer.elements
+        val elements = root.optJSONObject("endscreen")
+            ?.optJSONObject("endscreenRenderer")
+            ?.optJSONArray("elements")
+            ?: root.optJSONObject("endscreenRenderer")?.optJSONArray("elements")
+            ?: root.optJSONArray("elements")
+        if (elements != null) {
+            for (i in 0 until elements.length()) {
+                val r = elements.optJSONObject(i)?.optJSONObject("endscreenElementRenderer")
+                    ?: elements.optJSONObject(i)
+                    ?: continue
+                val style = r.optString("style").uppercase()
+                if (style == "CHANNEL" || style == "WEBSITE" || style == "MERCHANDISE") continue
+                val ep = r.optJSONObject("endpoint")
+                val watchEp = ep?.optJSONObject("watchEndpoint")
+                val urlMeta = ep?.optJSONObject("commandMetadata")?.optJSONObject("webCommandMetadata")?.optString("url").orEmpty()
+                val vid = watchEp?.optString("videoId").orEmpty().trim()
+                    .ifBlank { extractVidFromHref(urlMeta) }
+                if (vid.isBlank() || vid == currentVideoId) continue
+
+                val title = readText(r.optJSONObject("title")).ifBlank {
+                    r.optJSONObject("title")?.optJSONObject("accessibility")?.optJSONObject("accessibilityData")
+                        ?.optString("label").orEmpty()
+                }.trim()
+                if (title.isBlank()) continue
+
+                val meta = readText(r.optJSONObject("metadata"))
+                    .ifBlank { readText(r.optJSONObject("playlistLength")) }
+                var duration = ""
+                val overlays = r.optJSONArray("thumbnailOverlays")
+                if (overlays != null) {
+                    for (j in 0 until overlays.length()) {
+                        val tsr = overlays.optJSONObject(j)?.optJSONObject("thumbnailOverlayTimeStatusRenderer")
+                        val txt = readText(tsr?.optJSONObject("text"))
+                        if (txt.isNotBlank()) {
+                            duration = txt
+                            break
+                        }
+                    }
+                }
+                val thumb = pickBestThumb(r.optJSONObject("image"))
+                    ?: "https://i.ytimg.com/vi/$vid/hqdefault.jpg"
+                results.putIfAbsent(
+                    vid,
+                    NativeVideoItem(
+                        videoId = vid,
+                        title = title,
+                        channelName = if (style == "PLAYLIST") "Плейлист" else "",
+                        metaText = meta.ifBlank { "Конечная заставка YouTube" },
+                        durationText = duration,
+                        thumbnailUrl = thumb
+                    )
+                )
+            }
+        }
+
+        return results.values.toList()
+    }
+
     private fun walkJson(node: Any?, onObject: (JSONObject) -> Unit) {
         when (node) {
             is JSONObject -> {

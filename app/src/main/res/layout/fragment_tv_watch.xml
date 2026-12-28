@@ -71,18 +71,20 @@
                 android:textStyle="bold"
                 android:visibility="gone" />
 
-            <!-- End-Screen overlay with next video cards when playback finishes -->
+            <!-- End-Screen overlay with official YouTube end-screen cards when playback finishes -->
             <LinearLayout
                 android:id="@+id/tvWatchEndScreen"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:background="#EB070B14"
+                android:background="#F0070B14"
+                android:clickable="true"
+                android:focusable="false"
                 android:gravity="center"
                 android:orientation="vertical"
-                android:paddingStart="20dp"
-                android:paddingTop="10dp"
-                android:paddingEnd="20dp"
-                android:paddingBottom="10dp"
+                android:paddingStart="16dp"
+                android:paddingTop="8dp"
+                android:paddingEnd="16dp"
+                android:paddingBottom="8dp"
                 android:visibility="gone">
 
                 <TextView
@@ -92,18 +94,28 @@
                     android:ellipsize="end"
                     android:gravity="center"
                     android:maxLines="1"
-                    android:text="🏁 Видео завершено • Смотреть далее"
+                    android:text="🏁 Конечная заставка YouTube"
                     android:textColor="@color/tv_focus"
-                    android:textSize="15sp"
+                    android:textSize="14.5sp"
                     android:textStyle="bold" />
 
-                <LinearLayout
-                    android:id="@+id/llEndScreenCards"
-                    android:layout_width="match_parent"
+                <HorizontalScrollView
+                    android:id="@+id/svEndScreenCards"
+                    android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:gravity="center"
-                    android:orientation="horizontal" />
+                    android:layout_marginTop="6dp"
+                    android:clipChildren="false"
+                    android:clipToPadding="false"
+                    android:focusable="false"
+                    android:scrollbars="none">
+
+                    <LinearLayout
+                        android:id="@+id/llEndScreenCards"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:gravity="center"
+                        android:orientation="horizontal" />
+                </HorizontalScrollView>
 
                 <LinearLayout
                     android:layout_width="wrap_content"

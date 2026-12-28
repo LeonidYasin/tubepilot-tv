@@ -121,6 +121,8 @@ class TvWatchFragment : Fragment() {
         private set
     private var activeHeatmapPoints: List<YouTubeFeedParser.HeatmapPoint> = emptyList()
     private var relatedVideosList: List<YouTubeFeedParser.NativeVideoItem> = emptyList()
+    private var endScreenVideosList: List<YouTubeFeedParser.NativeVideoItem> = emptyList()
+    private var endScreenShownVideos: List<YouTubeFeedParser.NativeVideoItem> = emptyList()
     private var commentsContinuation: String? = null
     private var loadedComments = mutableListOf<YouTubeFeedParser.NativeCommentItem>()
     private var metaJob: Job? = null
@@ -220,11 +222,29 @@ class TvWatchFragment : Fragment() {
                     setSleepTimer(0)
                     act.toast("⏱ Автовыключение: конец видео")
                 } else {
-                    showEndScreen(autoPlayEnabled = act.prefs.watchAutoplayNext)
+                    val endedVid = activeVideo?.videoId.orEmpty()
+                    val playerRef = webPlayer
+                    if (playerRef != null && endedVid.isNotBlank()) {
+                        playerRef.extractEndScreenVideos { domCards ->
+                            if (!isAdded || activeVideo?.videoId != endedVid) return@extractEndScreenVideos
+                            if (domCards.isNotEmpty()) {
+                                endScreenVideosList = domCards
+                            }
+                            showEndScreen(autoPlayEnabled = act.prefs.watchAutoplayNext)
+                        }
+                    } else {
+                        showEndScreen(autoPlayEnabled = act.prefs.watchAutoplayNext)
+                    }
                 }
             },
             btnSound = btnSound,
-            btnCaptions = btnCaptions
+            btnCaptions = btnCaptions,
+            isOverlayBlocking = { ::endScreenBox.isInitialized && endScreenBox.visibility == View.VISIBLE },
+            onPlaybackActive = { vid ->
+                if (activeVideo?.videoId == vid && ::endScreenBox.isInitialized && endScreenBox.visibility == View.VISIBLE) {
+                    hideEndScreen(focusPlayPause = false)
+                }
+            }
         )
         webPlayer?.setOnCaptionsChangedListener { enabled, langCode ->
             onCaptionsToggledOrLanguageChanged(enabled, langCode)
@@ -234,13 +254,15 @@ class TvWatchFragment : Fragment() {
         }
         btnEndPlayNext.setOnClickListener {
             endCountdownJob?.cancel()
-            relatedVideosList.firstOrNull()?.let { next -> openVideo(next) } ?: hideEndScreen()
+            val next = endScreenShownVideos.firstOrNull() ?: relatedVideosList.firstOrNull()
+            hideEndScreen(focusPlayPause = next == null)
+            next?.let { openVideo(it) }
         }
         btnEndReplay.setOnClickListener {
-            hideEndScreen()
+            hideEndScreen(focusPlayPause = true)
             webPlayer?.seekToMs(0L)
         }
-        btnEndClose.setOnClickListener { hideEndScreen() }
+        btnEndClose.setOnClickListener { hideEndScreen(focusPlayPause = true) }
 
         val selector = ClassPresenterSelector()
             .addClassPresenter(
@@ -368,6 +390,8 @@ class TvWatchFragment : Fragment() {
         activeChaptersList = emptyList()
         activeHeatmapPoints = emptyList()
         relatedVideosList = emptyList()
+        endScreenVideosList = emptyList()
+        endScreenShownVideos = emptyList()
         commentsContinuation = null
         loadedComments.clear()
         timelineMarkers.setMarkers(emptyList(), emptyList())
@@ -420,6 +444,17 @@ class TvWatchFragment : Fragment() {
                     }
                 }
             }
+            val jEndScreen = launch(Dispatchers.IO) {
+                act.innerTubeClient.fetchEndScreenVideos(item.videoId).onSuccess { esItems ->
+                    if (esItems.isNotEmpty()) {
+                        withContext(Dispatchers.Main) {
+                            if (activeVideo?.videoId == item.videoId && endScreenVideosList.isEmpty()) {
+                                endScreenVideosList = esItems
+                            }
+                        }
+                    }
+                }
+            }
             val j2 = launch(Dispatchers.IO) {
                 val cookies = runCatching { CookieManager.getInstance().getCookie("https://www.youtube.com").orEmpty() }.getOrDefault("")
                 val tr = YouTubeTranscriptClient.fetchTranscript(
@@ -446,6 +481,7 @@ class TvWatchFragment : Fragment() {
                 }
             }
             j1.join()
+            jEndScreen.join()
             j2.join()
         }
     }
@@ -608,16 +644,26 @@ class TvWatchFragment : Fragment() {
         endCountdownJob?.cancel()
         llEndScreenCards.removeAllViews()
 
-        val recs = relatedVideosList.take(3)
+        val officialRecs = endScreenVideosList.take(4)
+        val usingOfficial = officialRecs.isNotEmpty()
+        val recs = if (usingOfficial) officialRecs else relatedVideosList.take(3)
+        endScreenShownVideos = recs
+
         val dm = resources.displayMetrics
-        val cardW = (176 * dm.density).toInt()
-        val thumbH = (92 * dm.density).toInt()
-        val marginPx = (6 * dm.density).toInt()
+        val cardW = if (recs.size >= 4) (144 * dm.density).toInt() else (164 * dm.density).toInt()
+        val thumbH = if (recs.size >= 4) (76 * dm.density).toInt() else (84 * dm.density).toInt()
+        val marginPx = (5 * dm.density).toInt()
         val padPx = (6 * dm.density).toInt()
 
-        var firstCard: View? = null
+        val hasNextBtn = recs.isNotEmpty()
+        btnEndPlayNext.visibility = if (hasNextBtn) View.VISIBLE else View.GONE
+        val actionRowFirstId = if (hasNextBtn) R.id.btnEndPlayNext else R.id.btnEndReplay
+
+        val createdCards = mutableListOf<View>()
         recs.forEach { rec ->
+            val cardId = View.generateViewId()
             val card = LinearLayout(act).apply {
+                id = cardId
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(cardW, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     marginEnd = marginPx
@@ -627,6 +673,7 @@ class TvWatchFragment : Fragment() {
                 setBackgroundResource(R.drawable.tv_button_bg)
                 isFocusable = true
                 isFocusableInTouchMode = false
+                isClickable = true
             }
             val iv = ImageView(act).apply {
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, thumbH)
@@ -636,16 +683,19 @@ class TvWatchFragment : Fragment() {
             act.thumbLoader.load(iv, rec.thumbnailUrl)
             val tvT = TextView(act).apply {
                 text = rec.title
-                textSize = 11.5f
+                textSize = 11f
                 maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
                 setTextColor(ContextCompat.getColor(act, R.color.tv_text_primary))
                 setPadding(0, (4 * dm.density).toInt(), 0, 0)
             }
-            val subTxt = listOf(rec.channelName, rec.durationText).filter { it.isNotBlank() }.joinToString(" • ")
+            val subTxt = listOf(rec.channelName, rec.durationText, rec.metaText)
+                .filter { it.isNotBlank() }
+                .take(2)
+                .joinToString(" • ")
             val tvC = TextView(act).apply {
                 text = subTxt
-                textSize = 10f
+                textSize = 9.5f
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
                 setTextColor(ContextCompat.getColor(act, R.color.tv_text_secondary))
@@ -655,40 +705,76 @@ class TvWatchFragment : Fragment() {
             card.addView(tvC)
             card.setOnClickListener {
                 endCountdownJob?.cancel()
+                hideEndScreen(focusPlayPause = false)
                 openVideo(rec)
             }
             llEndScreenCards.addView(card)
-            if (firstCard == null) firstCard = card
+            createdCards.add(card)
         }
 
-        btnEndPlayNext.visibility = if (recs.isNotEmpty()) View.VISIBLE else View.GONE
+        // Explicit 4-way D-Pad focus wiring inside endScreenBox so DPAD never gets stuck or lost
+        createdCards.forEachIndexed { i, card ->
+            card.nextFocusUpId = card.id
+            card.nextFocusDownId = actionRowFirstId
+            card.nextFocusLeftId = if (i > 0) createdCards[i - 1].id else card.id
+            card.nextFocusRightId = if (i < createdCards.lastIndex) createdCards[i + 1].id else card.id
+        }
+        val firstCard = createdCards.firstOrNull()
+        val actionBtns = listOfNotNull(
+            btnEndPlayNext.takeIf { hasNextBtn },
+            btnEndReplay,
+            btnEndClose
+        )
+        actionBtns.forEachIndexed { idx, btn ->
+            btn.isFocusable = true
+            btn.isFocusableInTouchMode = false
+            btn.nextFocusUpId = firstCard?.id ?: btn.id
+            btn.nextFocusDownId = btn.id
+            btn.nextFocusLeftId = if (idx > 0) actionBtns[idx - 1].id else btn.id
+            btn.nextFocusRightId = if (idx < actionBtns.lastIndex) actionBtns[idx + 1].id else btn.id
+        }
+
         controlsBar.visibility = View.GONE
         endScreenBox.visibility = View.VISIBLE
+        if (webPlayer?.isFullscreen != true) {
+            watchScroll.scrollTo(0, 0)
+        }
 
         if (autoPlayEnabled && recs.isNotEmpty()) {
             val next = recs.first()
-            btnEndPlayNext.requestFocus()
+            endScreenBox.post {
+                if (isAdded && endScreenBox.visibility == View.VISIBLE) {
+                    btnEndPlayNext.requestFocus()
+                }
+            }
             endCountdownJob = viewLifecycleOwner.lifecycleScope.launch {
                 for (sec in 5 downTo 1) {
                     if (!isAdded || endScreenBox.visibility != View.VISIBLE) return@launch
-                    tvEndScreenHeader.text = "⏭ Далее через ${sec}с: ${next.title}"
+                    val prefix = if (usingOfficial) "⏭ Конечная заставка" else "⏭ Далее"
+                    tvEndScreenHeader.text = "$prefix через ${sec}с: ${next.title}"
                     delay(1000L)
                 }
                 if (isAdded && endScreenBox.visibility == View.VISIBLE) {
+                    hideEndScreen(focusPlayPause = false)
                     openVideo(next)
                 }
             }
         } else {
-            tvEndScreenHeader.text = if (recs.isNotEmpty()) {
-                "🏁 Видео завершено • Что посмотреть дальше?"
-            } else {
-                "🏁 Видео завершено"
+            tvEndScreenHeader.text = when {
+                usingOfficial -> "🏁 Конечная заставка YouTube"
+                recs.isNotEmpty() -> "🏁 Конечная заставка не задана • Похожие видео"
+                else -> "🏁 Видео завершено"
             }
-            (firstCard ?: btnEndReplay).post { (firstCard ?: btnEndReplay).requestFocus() }
+            val initialFocus = firstCard ?: btnEndReplay
+            endScreenBox.post {
+                if (isAdded && endScreenBox.visibility == View.VISIBLE) {
+                    initialFocus.requestFocus()
+                }
+            }
         }
     }
 
-    private fun hideEndScreen() {
+    private fun hideEndScreen(focusPlayPause: Boolean = true) {
         endCountdownJob?.cancel()
         if (::endScreenBox.isInitialized) {
             endScreenBox.visibility = View.GONE
@@ -696,7 +782,9 @@ class TvWatchFragment : Fragment() {
         if (::controlsBar.isInitialized) {
             controlsBar.visibility = View.VISIBLE
             webPlayer?.showControlsAndScheduleHide()
-            btnPlayPause.post { btnPlayPause.requestFocus() }
+            if (focusPlayPause) {
+                btnPlayPause.post { btnPlayPause.requestFocus() }
+            }
         }
     }
 
