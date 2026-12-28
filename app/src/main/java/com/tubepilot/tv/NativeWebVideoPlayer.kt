@@ -113,6 +113,7 @@ class NativeWebVideoPlayer(
     private var pendingVolume: Float = 1.0f
     private var userExplicitMute: Boolean = false
     private var lastAutoPlayAttemptMs: Long = 0L
+    private var userPlayKickUntilMs: Long = 0L
     private var endedNotifiedForVideoId: String = ""
 
     private val hideFlashRunnable = Runnable { tvSeekFlash.visibility = View.GONE }
@@ -305,6 +306,7 @@ class NativeWebVideoPlayer(
         tvTime.text = "00:00 / --:--"
         seekBar.progress = 0
         lastAutoPlayAttemptMs = System.currentTimeMillis()
+        userPlayKickUntilMs = 0L
 
         val tParam = if (startSeconds > 0L) "&t=${startSeconds}s" else ""
         webView.onResume()
@@ -325,6 +327,7 @@ class NativeWebVideoPlayer(
         mainHandler.removeCallbacks(hideControlsRunnable)
         activeVideoId = ""
         isPlaying = false
+        userPlayKickUntilMs = 0L
         webView.evaluateJavascript("(function(){var v=document.querySelector('video');if(v){v.pause();v.src='';}})()", null)
         webView.loadUrl("about:blank")
     }
@@ -346,12 +349,42 @@ class NativeWebVideoPlayer(
         }
     }
 
+    private fun playActiveVideoJs(wantMuted: Boolean): String {
+        val mutedFlag = if (wantMuted) "true" else "false"
+        return """
+            var v = document.querySelector('video');
+            var p = document.getElementById('movie_player');
+            if (v) {
+              var lp = document.querySelector('.ytp-large-play-button, button[aria-label*="Воспроизвести" i], button[aria-label*="Play" i]');
+              if (p && p.playVideo) { try { p.playVideo(); } catch(_) {} }
+              if (lp) { try { lp.click(); } catch(_) {} }
+              if (v.paused) {
+                v.play().catch(function(){
+                  if (!$mutedFlag) {
+                    try { v.muted = true; } catch(_) {}
+                    v.play().then(function(){ try { v.muted = false; } catch(_) {} }).catch(function(){});
+                  }
+                });
+              }
+            }
+        """.trimIndent()
+    }
+
     fun notifyContainerResized(resumeIfPaused: Boolean = false) {
+        val wantMuted = userExplicitMute || pendingVolume <= 0.01f
+        if (resumeIfPaused) {
+            userPlayKickUntilMs = System.currentTimeMillis() + 2_500L
+        }
         val resumeFlag = if (resumeIfPaused) "true" else "false"
+        val playJs = playActiveVideoJs(wantMuted)
         webView.evaluateJavascript(
             """
             (function(){
               try {
+                var v0 = document.querySelector('video');
+                var p0 = document.getElementById('movie_player');
+                var st0 = (p0 && p0.getPlayerState) ? p0.getPlayerState() : -1;
+                var shouldPlay = $resumeFlag || !!(v0 && !v0.paused && !v0.ended) || st0 === 1 || st0 === 3;
                 window.dispatchEvent(new Event('resize'));
                 var fitAndPlay = function(){
                   var v = document.querySelector('video');
@@ -361,12 +394,15 @@ class NativeWebVideoPlayer(
                   v.style.width = '100%';
                   v.style.height = '100%';
                   v.style.objectFit = 'contain';
-                  if ($resumeFlag && v.paused && !v.ended) {
-                    try { v.play().catch(function(){}); } catch(_) {}
+                  if (shouldPlay && v.paused && !v.ended) {
+                    $playJs
                   }
                 };
                 fitAndPlay();
-                if ($resumeFlag) setTimeout(fitAndPlay, 160);
+                if (shouldPlay) {
+                  setTimeout(fitAndPlay, 180);
+                  setTimeout(fitAndPlay, 500);
+                }
               } catch(_) {}
             })()
             """.trimIndent(),
@@ -388,15 +424,47 @@ class NativeWebVideoPlayer(
     }
 
     fun togglePlayPause() {
+        val wantPlay = !isPlaying
+        val wantMuted = userExplicitMute || pendingVolume <= 0.01f
+        if (wantPlay) {
+            userPlayKickUntilMs = System.currentTimeMillis() + 3_500L
+        } else {
+            userPlayKickUntilMs = 0L
+        }
+        val playJs = playActiveVideoJs(wantMuted)
         webView.evaluateJavascript(
-            "(function(){var v=document.querySelector('video');if(!v)return;if(v.paused){v.play().catch(function(){});}else{v.pause();}})()",
-            null
-        )
+            """
+            (function(){
+              var v = document.querySelector('video');
+              var p = document.getElementById('movie_player');
+              if (!v) return 'no_video';
+              var st = (p && p.getPlayerState) ? p.getPlayerState() : -99;
+              if (v.paused || v.ended) {
+                if (v.ended) { try { v.currentTime = 0; } catch(_) {} }
+                $playJs
+                return 'play rs=' + v.readyState + ' st=' + st + ' pausedAfter=' + v.paused;
+              } else {
+                if (p && p.pauseVideo) { try { p.pauseVideo(); } catch(_) {} }
+                if (!v.paused) { try { v.pause(); } catch(_) {} }
+                return 'pause rs=' + v.readyState + ' st=' + st;
+              }
+            })()
+            """.trimIndent()
+        ) { raw ->
+            val msg = raw?.trim('"').orEmpty()
+            TelemetryLogBuffer.record("PLAYER", "togglePlayPause -> $msg")
+            if (msg.startsWith("pause")) {
+                userPlayKickUntilMs = 0L
+            } else if (msg.startsWith("play")) {
+                userPlayKickUntilMs = System.currentTimeMillis() + 3_500L
+            }
+        }
     }
 
     fun pause() {
+        userPlayKickUntilMs = 0L
         webView.evaluateJavascript(
-            "(function(){var v=document.querySelector('video');if(v&&!v.paused)v.pause();})()",
+            "(function(){var p=document.getElementById('movie_player');if(p&&p.pauseVideo)try{p.pauseVideo();}catch(_){}var v=document.querySelector('video');if(v&&!v.paused)v.pause();})()",
             null
         )
     }
@@ -785,9 +853,11 @@ class NativeWebVideoPlayer(
         val expectedId = activeVideoId
         if (expectedId.isBlank()) return
         val now = System.currentTimeMillis()
-        val tryKickPlay = (now - lastAutoPlayAttemptMs < 14_000L)
+        val tryInitialKick = (now - lastAutoPlayAttemptMs < 14_000L)
+        val tryUserKick = (now < userPlayKickUntilMs)
         val wantMuted = userExplicitMute || pendingVolume <= 0.01f
         val wantVol = if (wantMuted) 0f else pendingVolume.coerceIn(0f, 1f)
+        val kickPlayJs = playActiveVideoJs(wantMuted)
         webView.evaluateJavascript(
             """
             (function(){
@@ -811,17 +881,9 @@ class NativeWebVideoPlayer(
               } else {
                 if (!v.muted) { try { v.muted = true; } catch(_) {} }
               }
-              if ($tryKickPlay && v.paused && v.readyState >= 1 && (v.currentTime || 0) < 0.8) {
+              if ((($tryInitialKick && v.readyState >= 1 && (v.currentTime || 0) < 0.8) || $tryUserKick) && v.paused && !v.ended) {
                 try {
-                  var lp = document.querySelector('.ytp-large-play-button, button[aria-label*="Воспроизвести" i], button[aria-label*="Play" i]');
-                  if (lp) lp.click();
-                  if (p && p.playVideo) p.playVideo();
-                  v.play().catch(function(){
-                    if (!$wantMuted) {
-                      v.muted = true;
-                      v.play().then(function(){ v.muted = false; }).catch(function(){});
-                    }
-                  });
+                  $kickPlayJs
                 } catch(_) {}
               }
               var q = (p && p.getAvailableQualityLevels) ? p.getAvailableQualityLevels() : [];
