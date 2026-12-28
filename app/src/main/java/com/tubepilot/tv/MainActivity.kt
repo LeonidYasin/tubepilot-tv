@@ -2112,8 +2112,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             if (explicit) {
                 val ok = res.optBoolean("ok", false)
                 val fallback = res.optString("fallback", "")
+                val allRu = hosts.isNotEmpty() && hosts.all { SearchUrlResolver.isRussianDomain(it) }
                 val msg = when {
                     !ok -> "⚠️ TunXBox не ответил (откройте TunXBox / проверьте :8766): ${res.optString("error")}"
+                    fallback == "ru_protection_only" && !allRu ->
+                        "⚠️ TunXBox не поддерживает direct_domains — ${label.ifBlank { "сайт" }} остаётся через VPN"
                     fallback == "ru_protection_only" -> "🛡 TunXBox: Защита РФ активна (.ru мимо VPN)"
                     label.isNotBlank() -> "🌐 $label направлен мимо VPN через TunXBox"
                     else -> "🌐 Прямой доступ мимо VPN включён в TunXBox"
@@ -2164,16 +2167,67 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         return res.fold(
             onSuccess = { obj ->
                 val ruOn = obj.optBoolean("ruProtection", true)
+                val fallbackOnly = obj.optString("fallback") == "ru_protection_only"
                 if (ruOn) confirmedRuProtectionAtMs = System.currentTimeMillis()
-                if (action == "add") confirmedDirectHosts.addAll(normalized)
-                if (action == "remove") confirmedDirectHosts.removeAll(normalized.toSet())
-                val count = obj.optInt("count", obj.optJSONArray("domains")?.length() ?: 0)
-                lastTunXboxSummary = "TunXBox: РФ=${if (ruOn) "прямо" else "выкл"} • Direct правил: $count"
-                TelemetryLogBuffer.record("VPN", "Direct bypass ($action): domains=$normalized ok=true")
+                if (action == "add" || action == "set") {
+                    if (fallbackOnly) {
+                        normalized.forEach { host ->
+                            if (SearchUrlResolver.isRussianDomain(host)) {
+                                confirmedDirectHosts.add(host)
+                            } else {
+                                confirmedDirectHosts.remove(host)
+                            }
+                        }
+                        withContext(Dispatchers.Main) {
+                            if (::browserTabs.isInitialized) {
+                                browserTabs.listTabs().forEach { tab ->
+                                    val th = SearchUrlResolver.registrableDirectHost(tab.url)
+                                    if (th in normalized && !SearchUrlResolver.isRussianDomain(tab.url)) {
+                                        browserTabs.setTabDirectBypass(tab.id, false)
+                                    }
+                                }
+                            }
+                            refreshAddressBarUi()
+                        }
+                    } else {
+                        confirmedDirectHosts.addAll(normalized)
+                        withContext(Dispatchers.Main) { refreshAddressBarUi() }
+                    }
+                }
+                if (action == "remove" || action == "clear") {
+                    if (action == "clear") confirmedDirectHosts.clear() else confirmedDirectHosts.removeAll(normalized.toSet())
+                    withContext(Dispatchers.Main) { refreshAddressBarUi() }
+                }
+                val count = if (fallbackOnly) 0 else obj.optInt("count", obj.optJSONArray("domains")?.length() ?: 0)
+                lastTunXboxSummary = if (fallbackOnly) {
+                    "TunXBox: РФ=${if (ruOn) "прямо" else "выкл"} • нет direct_domains (нужно обновление TunXBox)"
+                } else {
+                    "TunXBox: РФ=${if (ruOn) "прямо" else "выкл"} • Direct правил: $count"
+                }
+                TelemetryLogBuffer.record(
+                    "VPN",
+                    "Direct bypass ($action): domains=$normalized ok=true fallback=$fallbackOnly"
+                )
                 obj
             },
             onFailure = { err ->
                 val msg = err.message ?: "TunXBox error"
+                if (action == "add" || action == "set") {
+                    normalized.forEach { host ->
+                        if (!SearchUrlResolver.isRussianDomain(host)) confirmedDirectHosts.remove(host)
+                    }
+                    withContext(Dispatchers.Main) {
+                        if (::browserTabs.isInitialized) {
+                            browserTabs.listTabs().forEach { tab ->
+                                val th = SearchUrlResolver.registrableDirectHost(tab.url)
+                                if (th in normalized && !SearchUrlResolver.isRussianDomain(tab.url)) {
+                                    browserTabs.setTabDirectBypass(tab.id, false)
+                                }
+                            }
+                        }
+                        refreshAddressBarUi()
+                    }
+                }
                 TelemetryLogBuffer.record("VPN", "Direct bypass ($action) failed: $msg", isError = true)
                 JSONObject().put("ok", false).put("error", msg)
             }
@@ -2595,9 +2649,12 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun isCurrentTabDirectBypass(url: String): Boolean {
-        val tab = if (::browserTabs.isInitialized) browserTabs.getTab(activePaneId) else null
-        if (tab != null) return tab.directBypass
-        return SearchUrlResolver.isRussianDomain(url)
+        val host = SearchUrlResolver.registrableDirectHost(url)
+        if (SearchUrlResolver.isRussianDomain(url)) {
+            val tab = if (::browserTabs.isInitialized) browserTabs.getTab(activePaneId) else null
+            return tab?.directBypass ?: true
+        }
+        return host.isNotBlank() && host in confirmedDirectHosts
     }
 
     private fun refreshAddressBarUi() {
