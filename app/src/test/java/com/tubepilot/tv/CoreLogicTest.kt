@@ -1,5 +1,7 @@
 package com.tubepilot.tv
 
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -835,5 +837,100 @@ class CoreLogicTest {
         assertTrue(follow.contains("уже переданный", ignoreCase = true))
         assertTrue(follow.contains("тезис", ignoreCase = true))
         assertFalse(follow.contains("=== ТРАНСКРИПТ ==="))
+    }
+
+    @Test
+    fun buildTranscriptPromptPlacesTranscriptBeforeTaskForPrefixCache() {
+        val p1 = PromptBuilder.buildTranscriptPrompt("Video", "https://youtu.be/abc", "text body", PromptBuilder.FAST_TLDR_TASK)
+        val p2 = PromptBuilder.buildTranscriptPrompt("Video", "https://youtu.be/abc", "text body", PromptBuilder.DETAILED_SUMMARY_TASK)
+        val idxBody = p1.indexOf("=== ТРАНСКРИПТ ===")
+        val idxTask = p1.indexOf("Задача:")
+        assertTrue(idxBody in 0 until idxTask)
+        val sharedPrefix = p1.substring(0, idxTask)
+        assertTrue(p2.startsWith(sharedPrefix))
+    }
+
+    @Test
+    fun directApiSessionTrackerReusesAndInvalidatesByScope() {
+        val tracker = DirectApiClient.SessionTracker(maxSessions = 2, maxMessagesPerSession = 7)
+        val url = "http://192.168.0.50:8080/v1"
+        val model = "inkling-2-mini-iq3_s"
+
+        assertFalse(tracker.canReuse("vid1", url, model))
+        val first = tracker.buildRequestMessages("vid1", url, model, "transcript + tldr", newChat = false)
+        assertEquals(2, first.size)
+        tracker.commitTurn("vid1", url, model, "transcript + tldr", "short reply", newChat = true)
+        assertTrue(tracker.canReuse("vid1", url, model))
+        assertFalse(tracker.canReuse("vid1", url, "Qwen3.5-9B"))
+        assertFalse(tracker.canReuse("vid1", "http://127.0.0.1:8080/v1", model))
+
+        val follow = tracker.buildRequestMessages("vid1", url, model, "more detail", newChat = false)
+        assertEquals(listOf("system", "user", "assistant", "user"), follow.map { it.role })
+        assertEquals("transcript + tldr", follow[1].content)
+        assertEquals("short reply", follow[2].content)
+        assertEquals("more detail", follow[3].content)
+
+        // Adding follow-ups beyond maxMessagesPerSession preserves [0..2] initial transcript turn
+        for (i in 1..4) {
+            tracker.commitTurn("vid1", url, model, "q$i", "a$i", newChat = false)
+        }
+        val trimmed = tracker.buildRequestMessages("vid1", url, model, "q_next", newChat = false)
+        assertEquals("transcript + tldr", trimmed[1].content)
+        assertEquals("short reply", trimmed[2].content)
+
+        // LRU eviction after 3 distinct videos when maxSessions = 2
+        tracker.commitTurn("vid2", url, model, "v2", "r2", newChat = true)
+        tracker.commitTurn("vid3", url, model, "v3", "r3", newChat = true)
+        assertFalse(tracker.canReuse("vid1", url, model))
+        assertTrue(tracker.canReuse("vid2", url, model))
+        assertTrue(tracker.canReuse("vid3", url, model))
+    }
+
+    @Test
+    fun directApiClientCompleteSessionAppendsTurnsOnWire() {
+        val capturedBodies = mutableListOf<org.json.JSONObject>()
+        val http = okhttp3.OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val buf = okio.Buffer()
+                req.body?.writeTo(buf)
+                capturedBodies.add(org.json.JSONObject(buf.readUtf8()))
+                val reply = "Ответ №${capturedBodies.size}"
+                val payload = org.json.JSONObject().put(
+                    "choices",
+                    org.json.JSONArray().put(
+                        org.json.JSONObject().put(
+                            "message",
+                            org.json.JSONObject().put("content", reply)
+                        )
+                    )
+                ).toString()
+                okhttp3.Response.Builder()
+                    .request(req)
+                    .protocol(okhttp3.Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(payload.toResponseBody("application/json; charset=utf-8".toMediaType()))
+                    .build()
+            }
+            .build()
+        val baseUrl = "http://192.168.0.50:8080/v1"
+        val client = DirectApiClient(http)
+        kotlinx.coroutines.runBlocking {
+            val r1 = client.completeSession("vidA", baseUrl, "", "inkling-2-mini-iq3_s", "PROMPT_WITH_TRANSCRIPT", newChat = true)
+            assertEquals("Ответ №1", r1.getOrThrow())
+            assertTrue(client.canReuseSession("vidA", baseUrl, "inkling-2-mini-iq3_s"))
+
+            val r2 = client.completeSession("vidA", baseUrl, "", "inkling-2-mini-iq3_s", "FOLLOW_UP_ONLY", newChat = false)
+            assertEquals("Ответ №2", r2.getOrThrow())
+        }
+        assertEquals(2, capturedBodies.size)
+        val msgs1 = capturedBodies[0].getJSONArray("messages")
+        val msgs2 = capturedBodies[1].getJSONArray("messages")
+        assertEquals(2, msgs1.length())
+        assertEquals(4, msgs2.length())
+        assertEquals("PROMPT_WITH_TRANSCRIPT", msgs2.getJSONObject(1).getString("content"))
+        assertEquals("Ответ №1", msgs2.getJSONObject(2).getString("content"))
+        assertEquals("FOLLOW_UP_ONLY", msgs2.getJSONObject(3).getString("content"))
     }
 }

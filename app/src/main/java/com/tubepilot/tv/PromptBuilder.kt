@@ -67,14 +67,15 @@ object PromptBuilder {
             cleanText
         }
         return buildString {
+            // Transcript first so KV prefix cache stays valid across follow-up presets/questions
             appendLine("Ниже приведён транскрипт видео с YouTube.")
             if (title.isNotBlank()) appendLine("Название: $title")
             if (url.isNotBlank()) appendLine("Ссылка: $url")
             appendLine()
-            appendLine("Задача: $userQuestion")
-            appendLine()
             appendLine("=== ТРАНСКРИПТ ===")
-            append(clipped)
+            appendLine(clipped)
+            appendLine()
+            append("Задача: $userQuestion")
         }
     }
 

@@ -4804,7 +4804,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             } else {
                 val chunk = PromptBuilder.splitTextIntoChunks(fullText, 32_000).firstOrNull().orEmpty()
                 val prompt = PromptBuilder.buildTranscriptPrompt(title, url, chunk, PromptBuilder.DEFAULT_SUMMARY_TASK)
-                directApiClient.complete(prefs.apiBaseUrl, prefs.apiKey, prefs.apiModel, prompt).fold(
+                directApiClient.completeSession(
+                    threadKey = videoId,
+                    baseUrl = prefs.apiBaseUrl,
+                    apiKey = prefs.apiKey,
+                    model = prefs.apiModel,
+                    prompt = prompt,
+                    newChat = true
+                ).fold(
                     onSuccess = { WebAiPoolManager.QueryResult(ok = true, text = it) },
                     onFailure = { WebAiPoolManager.QueryResult(ok = false, error = it.message ?: "API error") }
                 )
@@ -4825,10 +4832,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         updatedAtMs = System.currentTimeMillis()
                     )
                 )
-                if (!provider.isApi) {
-                    activeAiThreadVideoId = videoId
-                    activeAiThreadProviderId = provider.id
-                }
+                activeAiThreadVideoId = videoId
+                activeAiThreadProviderId = provider.id
                 TelemetryLogBuffer.record("PREFETCH", "Auto-summary ready ($videoId via ${provider.id})")
                 applyBadgeUi()
                 if (readerOverlay.visibility == View.VISIBLE &&
@@ -6713,12 +6718,12 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 return@launch
             }
 
-            // 1. Reuse open chat thread for follow-ups on the same video when file is already uploaded
+            // 1. Reuse open chat thread for follow-ups on the same video when transcript/session is active
             val canReuseThread = !forceRefresh &&
-                !provider.isApi &&
                 videoId != "youtube" &&
                 activeAiThreadVideoId == videoId &&
-                activeAiThreadProviderId == provider.id
+                activeAiThreadProviderId == provider.id &&
+                (!provider.isApi || directApiClient.canReuseSession(videoId, prefs.apiBaseUrl, prefs.apiModel))
 
             var finalResult: WebAiPoolManager.QueryResult? = null
             if (!provider.isApi) {
@@ -6765,16 +6770,20 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             if (finalResult == null) {
                 val chunkLimit = (provider.recommendedMaxChars - 4_000).coerceAtLeast(16_000)
                 val chunks = PromptBuilder.splitTextIntoChunks(fullText, chunkLimit)
-                finalResult = if (chunks.size == 1) {
+                finalResult = if (provider.isApi && canReuseThread) {
+                    val followPrompt = PromptBuilder.buildFollowUpPrompt(userTask)
+                    askSinglePrompt(provider, followPrompt, newChat = false, sessionKey = videoId)
+                } else if (chunks.size == 1) {
                     val prompt = PromptBuilder.buildTranscriptPrompt(title, url, chunks[0], userTask, chunkLimit)
-                    askSinglePrompt(provider, prompt, newChat = true)
+                    askSinglePrompt(provider, prompt, newChat = true, sessionKey = videoId)
                 } else {
                     val partials = mutableListOf<String>()
                     var failed: WebAiPoolManager.QueryResult? = null
+                    val mrSessionKey = "${videoId}_mr"
                     for (i in chunks.indices) {
                         readerStatus.text = "Map-Reduce: часть ${i + 1} из ${chunks.size} (${provider.name})..."
                         val mapPrompt = PromptBuilder.buildMapPrompt(title, url, i, chunks.size, chunks[i])
-                        val partRes = askSinglePrompt(provider, mapPrompt, newChat = (i == 0))
+                        val partRes = askSinglePrompt(provider, mapPrompt, newChat = (i == 0), sessionKey = mrSessionKey)
                         if (!partRes.ok) {
                             failed = partRes
                             break
@@ -6791,7 +6800,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     } else {
                         readerStatus.text = "Map-Reduce: финальный синтез (${provider.name})..."
                         val reducePrompt = PromptBuilder.buildReducePrompt(title, url, partials, userTask)
-                        askSinglePrompt(provider, reducePrompt, newChat = false)
+                        askSinglePrompt(provider, reducePrompt, newChat = false, sessionKey = mrSessionKey)
                     }
                 }
             }
@@ -6799,7 +6808,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             if (finalResult.ok) {
                 val modeTag = if (finalResult.attachedFile) "файл .txt" else if (canReuseThread) "диалог" else "текст"
                 TelemetryLogBuffer.record("WEBAI", "Query ok (${provider.id}, $modeTag, ${finalResult.text.length} chars)")
-                if (!provider.isApi && videoId != "youtube") {
+                if (videoId != "youtube") {
                     activeAiThreadVideoId = videoId
                     activeAiThreadProviderId = provider.id
                 }
@@ -6878,11 +6887,23 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private suspend fun askSinglePrompt(
         provider: WebAiProvider,
         prompt: String,
-        newChat: Boolean
+        newChat: Boolean,
+        sessionKey: String? = null
     ): WebAiPoolManager.QueryResult {
         if (provider.isApi) {
-            readerStatus.text = "Отправка в Direct API (${prefs.apiModel})..."
-            val apiRes = directApiClient.complete(prefs.apiBaseUrl, prefs.apiKey, prefs.apiModel, prompt)
+            readerStatus.text = if (newChat || sessionKey.isNullOrBlank()) {
+                "Отправка в Direct API (${prefs.apiModel})..."
+            } else {
+                "Продолжение диалога Direct API (${prefs.apiModel})..."
+            }
+            val apiRes = directApiClient.completeSession(
+                threadKey = sessionKey,
+                baseUrl = prefs.apiBaseUrl,
+                apiKey = prefs.apiKey,
+                model = prefs.apiModel,
+                prompt = prompt,
+                newChat = newChat
+            )
             return apiRes.fold(
                 onSuccess = { WebAiPoolManager.QueryResult(ok = true, text = it) },
                 onFailure = { WebAiPoolManager.QueryResult(ok = false, error = it.message ?: "Ошибка API") }

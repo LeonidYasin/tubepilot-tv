@@ -701,7 +701,11 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             else -> PromptBuilder.FULL_SUMMARY_TASK
         }
 
-        val reuseSameChat = !provider.isApi && webAiPool.canReuseTranscriptSession(provider.id, item.videoId)
+        val reuseSameChat = if (provider.isApi) {
+            directApiClient.canReuseSession(item.videoId, prefs.apiBaseUrl, prefs.apiModel)
+        } else {
+            webAiPool.canReuseTranscriptSession(provider.id, item.videoId)
+        }
         btnSumSolveCaptcha.visibility = View.GONE
         svSumBody.scrollTo(0, 0)
         setDockStatus(
@@ -778,13 +782,24 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                 }
             }
             val res: WebAiPoolManager.QueryResult = if (provider.isApi) {
-                val fullPrompt = PromptBuilder.buildTranscriptPrompt(
-                    title = transcriptTitle,
-                    url = item.watchUrl,
-                    transcriptText = transcriptText,
-                    userQuestion = taskPrompt
-                )
-                directApiClient.complete(prefs.apiBaseUrl, prefs.apiKey, prefs.apiModel, fullPrompt).fold(
+                val prompt = if (reuseSameChat) {
+                    PromptBuilder.buildFollowUpPrompt(taskPrompt)
+                } else {
+                    PromptBuilder.buildTranscriptPrompt(
+                        title = transcriptTitle,
+                        url = item.watchUrl,
+                        transcriptText = transcriptText,
+                        userQuestion = taskPrompt
+                    )
+                }
+                directApiClient.completeSession(
+                    threadKey = item.videoId,
+                    baseUrl = prefs.apiBaseUrl,
+                    apiKey = prefs.apiKey,
+                    model = prefs.apiModel,
+                    prompt = prompt,
+                    newChat = useNewChat
+                ).fold(
                     onSuccess = { WebAiPoolManager.QueryResult(ok = true, text = it) },
                     onFailure = { WebAiPoolManager.QueryResult(ok = false, error = it.message ?: "API error") }
                 )
