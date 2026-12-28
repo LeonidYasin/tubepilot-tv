@@ -540,11 +540,40 @@ class WebAiPoolManager(
 
         if (newChat) {
             entry.activeTranscriptVideoId = ""
-            evaluateAsync(
+            val ncRaw = evaluateAsync(
                 entry.webView,
                 "window.__tubePilotWebAi && window.__tubePilotWebAi.triggerNewChat(${provider.toJsJson()})"
             )
-            delay(1100L)
+            val ncClicked = parseEvalJson(ncRaw)?.optBoolean("clicked", false) ?: false
+            val curUrlNow = entry.webView.url.orEmpty().lowercase()
+            if (!ncClicked && (curUrlNow.contains("/a/chat/") || curUrlNow.contains("/chat/") || readyObj.optInt("assistantCount", 0) > 0)) {
+                entry.pageFinished = false
+                entry.webView.loadUrl(provider.homeUrl)
+                val navDeadline = System.currentTimeMillis() + 12_000L
+                while (System.currentTimeMillis() < navDeadline) {
+                    delay(450L)
+                    if (entry.pageFinished) {
+                        val bCode = bridgeAssetJsProvider()
+                        val r2 = evaluateAsync(
+                            entry.webView,
+                            "(function(){if(!window.__tubePilotWebAi){$bCode}return window.__tubePilotWebAi?window.__tubePilotWebAi.checkReady(${provider.toJsJson()}):'{}';})()"
+                        )
+                        val p2 = parseEvalJson(r2)
+                        val rsn2 = p2?.optString("reason", "").orEmpty()
+                        if (rsn2 == "challenge" || rsn2 == "login_required") {
+                            TelemetryLogBuffer.record("WEBAI", "${provider.id} blocked after home reload: $rsn2", isError = true)
+                            return@withContext QueryResult(
+                                ok = false,
+                                error = p2?.optString("message").orEmpty().ifBlank { "Требуется проверка или вход в ${provider.name}." },
+                                needsManualTab = true
+                            )
+                        }
+                        if (p2?.optBoolean("ready", false) == true) break
+                    }
+                }
+            } else {
+                delay(1100L)
+            }
         }
 
         onStatus(
@@ -564,20 +593,27 @@ class WebAiPoolManager(
             null
         )
 
-        val injectRes = withTimeoutOrNull(22_000L) { deferred.await() }
+        val waitTimeoutMs = if (attachmentText.isNotBlank()) 38_000L else 24_000L
+        val injectRes = withTimeoutOrNull(waitTimeoutMs) { deferred.await() }
         injectCallbacks.remove(reqId)
         if (injectRes == null || !injectRes.optBoolean("ok", false)) {
+            val isChallenge = injectRes?.optBoolean("challenge", false) == true
+            val errMsg = injectRes?.optString("error")?.ifBlank { null }
+                ?: "Вкладка ${provider.name} перезагрузилась или не ответила вовремя — нажмите «🖱 Открыть ${provider.name.removeSuffix(" Web")}» ниже."
+            TelemetryLogBuffer.record("WEBAI", "${provider.id} inject failed (challenge=$isChallenge, nullRes=${injectRes == null}): $errMsg", isError = true)
             return@withContext QueryResult(
                 ok = false,
-                error = injectRes?.optString("error")?.ifBlank { null }
-                    ?: "Не удалось отправить промпт в ${provider.name}."
+                error = errMsg,
+                needsManualTab = true
             )
         }
         val wasAttached = injectRes.optBoolean("attached", false)
         if (!injectRes.optBoolean("cleared", true)) {
+            TelemetryLogBuffer.record("WEBAI", "${provider.id} inject not cleared (url=${entry.webView.url})", isError = true)
             return@withContext QueryResult(
                 ok = false,
-                error = "Текст остался в поле ввода ${provider.name} (кнопка отправки не сработала или файл ещё грузится). Откройте вкладку «🤖 Чат» и проверьте."
+                error = "Текст остался в поле ввода ${provider.name} (кнопка отправки не сработала или идёт проверка). Нажмите «🖱 Пройти проверку / Чат» ниже.",
+                needsManualTab = true
             )
         }
 
@@ -595,6 +631,17 @@ class WebAiPoolManager(
                 "window.__tubePilotWebAi.readProgress(${provider.toJsJson()}, $preCount, $preLastTextJson)"
             )
             val progress = parseEvalJson(rawProgress) ?: continue
+            if (progress.optBoolean("challenge", false)) {
+                val errMsg = progress.optString("error").ifBlank {
+                    "${provider.name} запросил проверку «Я человек» (hCaptcha). Нажмите «🖱 Пройти проверку» ниже."
+                }
+                TelemetryLogBuffer.record("WEBAI", "${provider.id} challenge mid-stream: $errMsg", isError = true)
+                return@withContext QueryResult(
+                    ok = false,
+                    error = errMsg,
+                    needsManualTab = true
+                )
+            }
             val hasResp = progress.optBoolean("hasResponse", false)
             val isGen = progress.optBoolean("isGenerating", false)
             val text = progress.optString("text", "")

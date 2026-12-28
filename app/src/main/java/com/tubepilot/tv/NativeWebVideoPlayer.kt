@@ -565,11 +565,10 @@ class NativeWebVideoPlayer(
             return ".ytp-caption-window-container, .caption-window, .captions-text { display: none !important; }"
         }
         val scale = captionScalePercent.coerceIn(85, 180)
-        val effScale = if (isFullscreen) scale else (scale * 0.72f).toInt().coerceAtLeast(75)
-        val controlsShowing = !isFullscreen || controlsBar.visibility == View.VISIBLE
+        val effScale = if (isFullscreen) scale else (scale * 0.84f).toInt().coerceAtLeast(78)
         val bottomCss = when {
-            !isFullscreen -> "98px"
-            controlsShowing -> "100px"
+            !isFullscreen -> "12px"
+            controlsBar.visibility == View.VISIBLE -> "108px"
             else -> "5%"
         }
         return ".ytp-caption-window-container, .caption-window, .captions-text { display: block !important; visibility: visible !important; opacity: 1 !important; z-index: 10050 !important; pointer-events: none !important; } .caption-window { bottom: $bottomCss !important; top: auto !important; font-size: ${effScale}% !important; }"

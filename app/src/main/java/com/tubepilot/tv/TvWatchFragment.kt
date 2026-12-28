@@ -7,11 +7,14 @@ import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.webkit.CookieManager
 import android.webkit.WebView
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import androidx.core.content.ContextCompat
@@ -55,6 +58,7 @@ class TvWatchFragment : Fragment() {
         }
     }
 
+    private lateinit var watchScroll: ScrollView
     private lateinit var playerBox: View
     private lateinit var watchWebView: WebView
     private lateinit var seekFlash: TextView
@@ -65,6 +69,8 @@ class TvWatchFragment : Fragment() {
     private lateinit var btnEndPlayNext: Button
     private lateinit var btnEndReplay: Button
     private lateinit var btnEndClose: Button
+    private lateinit var fsControlsSlot: FrameLayout
+    private lateinit var windowedControlsSlot: FrameLayout
     private lateinit var controlsBar: View
     private lateinit var tvChapterBanner: TextView
     private lateinit var timelineMarkers: TimelineMarkersView
@@ -88,7 +94,18 @@ class TvWatchFragment : Fragment() {
     private lateinit var bottomArea: View
     private lateinit var tvTitle: TextView
     private lateinit var tvMeta: TextView
+    private lateinit var btnLike: Button
+    private lateinit var btnSubscribe: Button
+    private lateinit var btnWatchLater: Button
+    private lateinit var btnShareQuick: Button
     private lateinit var relatedRow: HorizontalGridView
+    private lateinit var chaptersSection: View
+    private lateinit var chaptersHolder: LinearLayout
+    private lateinit var tvDescPreview: TextView
+    private lateinit var btnFullDesc: Button
+    private lateinit var btnAllComments: Button
+    private var focusScrollListener: ViewTreeObserver.OnGlobalFocusChangeListener? = null
+    private var isChannelSubscribed = false
 
     var webPlayer: NativeWebVideoPlayer? = null
         private set
@@ -129,6 +146,7 @@ class TvWatchFragment : Fragment() {
         super.onViewCreated(view, savedInstanceState)
         val act = host ?: return
 
+        watchScroll = view.findViewById(R.id.tvWatchScroll)
         playerBox = view.findViewById(R.id.tvWatchPlayerBox)
         watchWebView = view.findViewById(R.id.tvWatchWebView)
         seekFlash = view.findViewById(R.id.tvWatchSeekFlash)
@@ -139,6 +157,8 @@ class TvWatchFragment : Fragment() {
         btnEndPlayNext = view.findViewById(R.id.btnEndPlayNext)
         btnEndReplay = view.findViewById(R.id.btnEndReplay)
         btnEndClose = view.findViewById(R.id.btnEndClose)
+        fsControlsSlot = view.findViewById(R.id.tvWatchFsControlsSlot)
+        windowedControlsSlot = view.findViewById(R.id.tvWatchWindowedControlsSlot)
         controlsBar = view.findViewById(R.id.tvWatchControlsBar)
         tvChapterBanner = view.findViewById(R.id.tvTvChapterBanner)
         timelineMarkers = view.findViewById(R.id.tvTimelineMarkers)
@@ -162,7 +182,16 @@ class TvWatchFragment : Fragment() {
         bottomArea = view.findViewById(R.id.tvWatchBottomArea)
         tvTitle = view.findViewById(R.id.tvWatchTitle)
         tvMeta = view.findViewById(R.id.tvWatchMeta)
+        btnLike = view.findViewById(R.id.btnTvLike)
+        btnSubscribe = view.findViewById(R.id.btnTvSubscribe)
+        btnWatchLater = view.findViewById(R.id.btnTvWatchLater)
+        btnShareQuick = view.findViewById(R.id.btnTvShareQuick)
         relatedRow = view.findViewById(R.id.tvWatchRelatedRow)
+        chaptersSection = view.findViewById(R.id.tvWatchChaptersSection)
+        chaptersHolder = view.findViewById(R.id.tvWatchChaptersHolder)
+        tvDescPreview = view.findViewById(R.id.tvWatchDescPreview)
+        btnFullDesc = view.findViewById(R.id.btnWatchFullDesc)
+        btnAllComments = view.findViewById(R.id.btnWatchAllComments)
 
         webPlayer = NativeWebVideoPlayer(
             webView = watchWebView,
@@ -245,6 +274,65 @@ class TvWatchFragment : Fragment() {
         }
         btnComments.setOnClickListener { showCommentsDialog() }
         btnDesc.setOnClickListener { act.showTextInfoDialog("Описание ролика", descriptionText) }
+        btnFullDesc.setOnClickListener { act.showTextInfoDialog("Описание ролика", descriptionText) }
+        btnAllComments.setOnClickListener { showCommentsDialog() }
+        btnLike.setOnClickListener {
+            val vid = activeVideo?.videoId ?: return@setOnClickListener
+            act.toast("Отправляю лайк...")
+            viewLifecycleOwner.lifecycleScope.launch {
+                val res = withContext(Dispatchers.IO) { act.innerTubeClient.addVideoToPlaylist("LL", vid) }
+                res.onSuccess {
+                    btnLike.text = "👍 Нравится ✓"
+                    act.toast("👍 Добавлено в Понравившиеся")
+                }.onFailure { err ->
+                    act.toast("Не удалось поставить лайк: ${err.message}")
+                }
+            }
+        }
+        btnWatchLater.setOnClickListener {
+            val vid = activeVideo?.videoId ?: return@setOnClickListener
+            viewLifecycleOwner.lifecycleScope.launch {
+                val res = withContext(Dispatchers.IO) { act.innerTubeClient.addVideoToPlaylist("WL", vid) }
+                res.onSuccess {
+                    btnWatchLater.text = "🕒 В очереди ✓"
+                    act.toast("🕒 Сохранено в «Смотреть позже»")
+                }.onFailure { err ->
+                    act.toast("Не удалось добавить: ${err.message}")
+                }
+            }
+        }
+        btnSubscribe.setOnClickListener {
+            val cid = activeChannelId
+            if (cid.isBlank()) {
+                act.toast("ID канала ещё загружается")
+                return@setOnClickListener
+            }
+            val nextSub = !isChannelSubscribed
+            viewLifecycleOwner.lifecycleScope.launch {
+                val res = withContext(Dispatchers.IO) { act.innerTubeClient.subscribeChannel(cid, nextSub) }
+                res.onSuccess {
+                    isChannelSubscribed = nextSub
+                    btnSubscribe.text = if (nextSub) "🔔 Вы подписаны ✓" else "🔔 Подписаться"
+                    act.toast(if (nextSub) "🔔 Вы подписались на канал" else "Подписка отменена")
+                }.onFailure { err ->
+                    act.toast("Ошибка подписки: ${err.message}")
+                }
+            }
+        }
+        btnShareQuick.setOnClickListener { act.switchToPhoneMode() }
+
+        focusScrollListener = ViewTreeObserver.OnGlobalFocusChangeListener { _, newFocus ->
+            if (!isAdded || newFocus == null || webPlayer?.isFullscreen == true) return@OnGlobalFocusChangeListener
+            if (isDescendantOf(newFocus, controlsBar)) {
+                watchScroll.post {
+                    if (isAdded && webPlayer?.isFullscreen != true) {
+                        watchScroll.smoothScrollTo(0, 0)
+                    }
+                }
+            }
+        }.also { listener ->
+            watchScroll.viewTreeObserver.addOnGlobalFocusChangeListener(listener)
+        }
         btnBack.text = "◀ ${act.returnDestinationLabel()}"
         btnBack.setOnClickListener {
             if (webPlayer?.isFullscreen == true) {
@@ -276,18 +364,26 @@ class TvWatchFragment : Fragment() {
         captionOverlayLang = ""
         if (::tvSubtitlesOverlay.isInitialized) tvSubtitlesOverlay.visibility = View.GONE
         activeChannelId = ""
+        isChannelSubscribed = false
         activeChaptersList = emptyList()
         activeHeatmapPoints = emptyList()
         relatedVideosList = emptyList()
-        timelineMarkers.setMarkers(emptyList(), emptyList())
-        tvChapterBanner.visibility = View.GONE
-        descriptionText = "Загрузка описания..."
         commentsContinuation = null
         loadedComments.clear()
+        timelineMarkers.setMarkers(emptyList(), emptyList())
+        tvChapterBanner.visibility = View.GONE
+        chaptersSection.visibility = View.GONE
+        chaptersHolder.removeAllViews()
+        descriptionText = "Загрузка описания..."
+        tvDescPreview.text = descriptionText
+        btnLike.text = "👍 Нравится"
+        btnSubscribe.text = "🔔 Подписаться"
+        btnWatchLater.text = "🕒 Посмотреть позже"
         tvTitle.text = item.title
         tvMeta.text = listOf(item.channelName, item.metaText).filter { it.isNotBlank() }.joinToString(" • ").ifBlank { "Похожие видео" }
         relatedAdapter.setItems(emptyList<Any>(), TvCardDiffCallback)
         applyFullscreenLayout(false)
+        watchScroll.scrollTo(0, 0)
 
         webPlayer?.apply {
             setCaptionScalePercent(act.prefs.captionScalePercent)
@@ -309,11 +405,13 @@ class TvWatchFragment : Fragment() {
                         if (combined.isNotBlank()) tvMeta.text = combined
                         activeChannelId = meta.channelId
                         descriptionText = meta.description.ifBlank { "Описание отсутствует" }
+                        tvDescPreview.text = descriptionText
                         commentsContinuation = meta.commentsContinuation
                         relatedVideosList = meta.relatedVideos
                         activeChaptersList = meta.chapters
                         activeHeatmapPoints = meta.heatmap
                         timelineMarkers.setMarkers(activeChaptersList, activeHeatmapPoints)
+                        populateChapterChips(activeChaptersList)
                         updateTimelineMarkersUi(
                             webPlayer?.currentPositionMs ?: 0L,
                             webPlayer?.currentDurationMs ?: 0L
@@ -428,7 +526,7 @@ class TvWatchFragment : Fragment() {
         val dm = resources.displayMetrics
         val baseSp = 15.5f * (player.captionScalePercent / 100f)
         tvSubtitlesOverlay.textSize = baseSp.coerceIn(13f, 28f)
-        val wantBottomDp = if (controlsBar.visibility == View.VISIBLE) 88 else 18
+        val wantBottomDp = if (player.isFullscreen && controlsBar.visibility == View.VISIBLE) 92 else 14
         val lp = tvSubtitlesOverlay.layoutParams as? android.widget.FrameLayout.LayoutParams
         if (lp != null) {
             val targetPx = (wantBottomDp * dm.density).toInt()
@@ -621,16 +719,97 @@ class TvWatchFragment : Fragment() {
     }
 
     private fun applyFullscreenLayout(full: Boolean) {
+        val dm = resources.displayMetrics
+        val targetSlot = if (full) fsControlsSlot else windowedControlsSlot
+        if (controlsBar.parent !== targetSlot) {
+            (controlsBar.parent as? ViewGroup)?.removeView(controlsBar)
+            targetSlot.addView(
+                controlsBar,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            )
+        }
+        controlsBar.setBackgroundColor(if (full) 0xCC070B14.toInt() else 0xFF0B111E.toInt())
+        fsControlsSlot.visibility = if (full) View.VISIBLE else View.GONE
+        windowedControlsSlot.visibility = if (full) View.GONE else View.VISIBLE
         bottomArea.visibility = if (full) View.GONE else View.VISIBLE
+
         val lp = playerBox.layoutParams as LinearLayout.LayoutParams
         if (full) {
-            lp.height = 0
-            lp.weight = 1f
+            val h = watchScroll.height.takeIf { it > 0 } ?: dm.heightPixels
+            lp.height = h
+            lp.weight = 0f
+            watchScroll.scrollTo(0, 0)
         } else {
-            lp.height = (268 * resources.displayMetrics.density).toInt()
+            lp.height = (352 * dm.density).toInt()
             lp.weight = 0f
         }
         playerBox.layoutParams = lp
+    }
+
+    private fun populateChapterChips(chapters: List<YouTubeFeedParser.VideoChapterMarker>) {
+        if (!::chaptersSection.isInitialized || !::chaptersHolder.isInitialized) return
+        chaptersHolder.removeAllViews()
+        if (chapters.isEmpty()) {
+            chaptersSection.visibility = View.GONE
+            relatedRow.nextFocusDownId = R.id.btnWatchFullDesc
+            return
+        }
+        relatedRow.nextFocusDownId = View.NO_ID
+        chaptersSection.visibility = View.VISIBLE
+        val act = host ?: return
+        val dm = resources.displayMetrics
+        val marginPx = (6 * dm.density).toInt()
+        val padH = (12 * dm.density).toInt()
+        val hPx = (36 * dm.density).toInt()
+        chapters.take(40).forEach { ch ->
+            val btn = androidx.appcompat.widget.AppCompatButton(act).apply {
+                text = "${formatChapterTime(ch.startMs)} ${ch.title}"
+                textSize = 11.5f
+                isAllCaps = false
+                setSingleLine(true)
+                maxLines = 1
+                includeFontPadding = false
+                gravity = android.view.Gravity.CENTER
+                minHeight = hPx
+                minimumHeight = hPx
+                ellipsize = TextUtils.TruncateAt.END
+                maxWidth = (240 * dm.density).toInt()
+                setTextColor(ContextCompat.getColor(act, R.color.tv_text_primary))
+                setBackgroundResource(R.drawable.tv_button_bg)
+                setPadding(padH, 0, padH, 0)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    hPx
+                ).apply { marginEnd = marginPx }
+                isFocusable = true
+                setOnClickListener {
+                    webPlayer?.seekToMs(ch.startMs)
+                    watchScroll.smoothScrollTo(0, 0)
+                    btnPlayPause.post { btnPlayPause.requestFocus() }
+                }
+            }
+            chaptersHolder.addView(btn)
+        }
+    }
+
+    private fun formatChapterTime(ms: Long): String {
+        val totalSec = (ms / 1000L).coerceAtLeast(0L)
+        val h = totalSec / 3600L
+        val m = (totalSec % 3600L) / 60L
+        val s = totalSec % 60L
+        return if (h > 0L) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
+    }
+
+    private fun isDescendantOf(child: View, parent: View): Boolean {
+        var cur: View? = child
+        while (cur != null) {
+            if (cur === parent) return true
+            cur = cur.parent as? View
+        }
+        return false
     }
 
     private fun showCommentsDialog() {
@@ -670,6 +849,12 @@ class TvWatchFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        focusScrollListener?.let { l ->
+            if (::watchScroll.isInitialized) {
+                watchScroll.viewTreeObserver.removeOnGlobalFocusChangeListener(l)
+            }
+        }
+        focusScrollListener = null
         sleepTimerJob?.cancel()
         captionCueJob?.cancel()
         endCountdownJob?.cancel()

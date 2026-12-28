@@ -502,8 +502,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
         syncAllWebViewsNetworkState()
         val fromTvSwitch = intent.getBooleanExtra("force_phone_mode", false)
+        val openProviderId = intent.getStringExtra("open_ai_provider").orEmpty().trim()
         startTelemetryServer()
         when {
+            openProviderId.isNotBlank() -> handleShortcutIntentExtras(intent)
             !fromTvSwitch && prefs.startInNativeYouTube -> {
                 activePaneId = "native_yt"
                 splitPaneOrder.clear()
@@ -522,6 +524,21 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     }
                 }
             }
+        }
+    }
+
+    private fun handleShortcutIntentExtras(srcIntent: Intent?) {
+        val pid = srcIntent?.getStringExtra("open_ai_provider")?.trim().orEmpty()
+        if (pid.isBlank()) return
+        val enableMouse = srcIntent?.getBooleanExtra("enable_mouse_mode", false) == true
+        val prov = WebAiProviderRegistry.getById(pid, prefs.customWebAiUrl)
+        switchToProviderTab(prov)
+        if (enableMouse) {
+            prefs.navMode = NavMode.CURSOR
+            applyToolbarUi()
+            applyNavModeUi()
+            updateMenuLabels()
+            toast("🖱 Режим мыши включён — пройдите проверку и нажмите «📺 LB ТВ» наверху")
         }
     }
 
@@ -9673,6 +9690,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        handleShortcutIntentExtras(intent)
         if (ApkPushInstaller.isAppForeground) {
             ApkPushInstaller.checkPendingUpdateOnResume(this, intent)
         }

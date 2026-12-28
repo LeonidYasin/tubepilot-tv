@@ -122,6 +122,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
     private lateinit var btnSumTimestamps: Button
     private lateinit var btnSumTranscript: Button
     private lateinit var btnSumAsk: Button
+    private lateinit var btnSumSolveCaptcha: Button
 
     private var summaryVideo: YouTubeFeedParser.NativeVideoItem? = null
     private var summaryPreset: String = "tldr"
@@ -495,6 +496,11 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         btnSumTimestamps = findViewById(R.id.btnSumTimestamps)
         btnSumTranscript = findViewById(R.id.btnSumTranscript)
         btnSumAsk = findViewById(R.id.btnSumAsk)
+        btnSumSolveCaptcha = findViewById(R.id.btnSumSolveCaptcha)
+        btnSumSolveCaptcha.setOnClickListener {
+            val prov = WebAiProviderRegistry.getById(prefs.selectedProviderId, prefs.customWebAiUrl)
+            switchToPhoneMode(openAiProviderId = prov.id, enableMouseMode = true)
+        }
 
         btnDockWatch.setOnClickListener { summaryVideo?.let { openWatch(it) } }
         btnDockTldr.setOnClickListener { summaryVideo?.let { summarizeVideo(it, "tldr") } }
@@ -670,6 +676,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
 
         if (customTask.isNullOrBlank()) {
             summaryCache.get(item.videoId, provider.id, preset)?.let { cached ->
+                btnSumSolveCaptcha.visibility = View.GONE
                 summaryRawText = cached.text
                 svSumBody.scrollTo(0, 0)
                 renderSummaryBody(cached.text)
@@ -695,6 +702,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         }
 
         val reuseSameChat = !provider.isApi && webAiPool.canReuseTranscriptSession(provider.id, item.videoId)
+        btnSumSolveCaptcha.visibility = View.GONE
         svSumBody.scrollTo(0, 0)
         setDockStatus(
             if (reuseSameChat) "Продолжаю в текущем чате ${provider.name}..."
@@ -716,12 +724,10 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
 
         summaryJob?.cancel()
         summaryJob = lifecycleScope.launch {
-            val fullPrompt: String
-            val useNewChat: Boolean
-            if (reuseSameChat) {
-                fullPrompt = PromptBuilder.buildFollowUpPrompt(taskPrompt)
-                useNewChat = false
-            } else {
+            var transcriptText = ""
+            var transcriptTitle = item.title
+            val useNewChat = !reuseSameChat
+            if (!reuseSameChat) {
                 val cached = cachedTranscriptResult?.takeIf { it.ok && it.videoId == item.videoId }
                 val tr = cached ?: withContext(Dispatchers.IO) {
                     YouTubeTranscriptClient.fetchTranscript(
@@ -740,13 +746,8 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                     tvSumBody.text = tr.error.ifBlank { "У этого видео нет доступных субтитров для анализа." }
                     return@launch
                 }
-                fullPrompt = PromptBuilder.buildTranscriptPrompt(
-                    title = tr.title.ifBlank { item.title },
-                    url = item.watchUrl,
-                    transcriptText = tr.text,
-                    userQuestion = taskPrompt
-                )
-                useNewChat = true
+                transcriptText = tr.text
+                transcriptTitle = tr.title.ifBlank { item.title }
             }
 
             setDockStatus(
@@ -754,25 +755,65 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                 else "Продолжаю в этом же чате ${provider.name}..."
             )
             val res: WebAiPoolManager.QueryResult = if (provider.isApi) {
+                val fullPrompt = PromptBuilder.buildTranscriptPrompt(
+                    title = transcriptTitle,
+                    url = item.watchUrl,
+                    transcriptText = transcriptText,
+                    userQuestion = taskPrompt
+                )
                 directApiClient.complete(prefs.apiBaseUrl, prefs.apiKey, prefs.apiModel, fullPrompt).fold(
                     onSuccess = { WebAiPoolManager.QueryResult(ok = true, text = it) },
                     onFailure = { WebAiPoolManager.QueryResult(ok = false, error = it.message ?: "API error") }
                 )
-            } else {
+            } else if (reuseSameChat) {
+                val followPrompt = PromptBuilder.buildFollowUpPrompt(taskPrompt)
                 webAiPool.queryProvider(
                     provider = provider,
-                    promptText = fullPrompt,
-                    newChat = useNewChat,
+                    promptText = followPrompt,
+                    newChat = false,
                     onStatus = { msg -> mainHandler.post { setDockStatus(msg) } },
-                    onPartialText = { part ->
-                        mainHandler.post {
-                            if (part.isNotBlank()) renderSummaryBody(part)
-                        }
+                    onPartialText = { part -> mainHandler.post { if (part.isNotBlank()) renderSummaryBody(part) } }
+                )
+            } else {
+                val inlineThreshold = (provider.recommendedMaxChars - 4_000).coerceAtLeast(36_000)
+                var webRes: WebAiPoolManager.QueryResult? = null
+                if (transcriptText.length > inlineThreshold) {
+                    val fileContent = buildString {
+                        appendLine("YouTube: $transcriptTitle")
+                        appendLine("URL: ${item.watchUrl}")
+                        appendLine()
+                        append(transcriptText)
                     }
+                    val filePrompt = "Изучи прикреплённый файл транскрипта видео YouTube («$transcriptTitle», ${item.watchUrl}) целиком.\nЗадача: $taskPrompt"
+                    val attRes = webAiPool.queryProvider(
+                        provider = provider,
+                        promptText = filePrompt,
+                        newChat = true,
+                        attachmentName = "transcript_${item.videoId}.txt",
+                        attachmentText = fileContent,
+                        onStatus = { msg -> mainHandler.post { setDockStatus(msg) } },
+                        onPartialText = { part -> mainHandler.post { if (part.isNotBlank()) renderSummaryBody(part) } }
+                    )
+                    if (attRes.ok || !attRes.noFileInput) {
+                        webRes = attRes
+                    }
+                }
+                webRes ?: webAiPool.queryProvider(
+                    provider = provider,
+                    promptText = PromptBuilder.buildTranscriptPrompt(
+                        title = transcriptTitle,
+                        url = item.watchUrl,
+                        transcriptText = transcriptText,
+                        userQuestion = taskPrompt
+                    ),
+                    newChat = true,
+                    onStatus = { msg -> mainHandler.post { setDockStatus(msg) } },
+                    onPartialText = { part -> mainHandler.post { if (part.isNotBlank()) renderSummaryBody(part) } }
                 )
             }
 
             if (res.ok && res.text.isNotBlank()) {
+                btnSumSolveCaptcha.visibility = View.GONE
                 if (!provider.isApi) {
                     webAiPool.markTranscriptSession(provider.id, item.videoId)
                 }
@@ -799,8 +840,18 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                 if (!provider.isApi) {
                     webAiPool.clearTranscriptSession(provider.id)
                 }
-                setDockStatus("Требуется вход / ошибка ${provider.name}")
+                setDockStatus(
+                    if (res.needsManualTab) "Проверка / вход в ${provider.name}"
+                    else "Ошибка ${provider.name}"
+                )
                 tvSumBody.text = res.error.ifBlank { "Откройте «📱 Режим смартфона» и войдите в ${provider.name}, либо укажите Direct API Key в Настройках." }
+                if (res.needsManualTab) {
+                    btnSumSolveCaptcha.text = "🖱 Открыть ${provider.name.removeSuffix(" Web")} (пройти проверку)"
+                    btnSumSolveCaptcha.visibility = View.VISIBLE
+                    btnSumSolveCaptcha.post { btnSumSolveCaptcha.requestFocus() }
+                } else {
+                    btnSumSolveCaptcha.visibility = View.GONE
+                }
             }
         }
     }
@@ -1585,11 +1636,17 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             .show()
     }
 
-    fun switchToPhoneMode() {
+    fun switchToPhoneMode(openAiProviderId: String? = null, enableMouseMode: Boolean = false) {
         switchingMode = true
         prefs.phoneMode = true
         startActivity(Intent(this, MainActivity::class.java).apply {
             putExtra("force_phone_mode", true)
+            if (!openAiProviderId.isNullOrBlank()) {
+                putExtra("open_ai_provider", openAiProviderId)
+            }
+            if (enableMouseMode) {
+                putExtra("enable_mouse_mode", true)
+            }
         })
         finish()
     }

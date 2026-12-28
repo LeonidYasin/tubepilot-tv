@@ -66,21 +66,32 @@
     return cur || document.body;
   }
 
+  function isStopLikeButton(btn) {
+    if (!btn) return false;
+    if (btn.querySelector(".ds-loading")) return true;
+    const aria = ((btn.getAttribute("aria-label") || "") + " " + (btn.getAttribute("title") || "")).toLowerCase();
+    return /\bstop\b|стоп|прерв|останов/.test(aria);
+  }
+
   function findSendButton(provider, inputEl, includeDisabled = false) {
-    for (const sel of provider?.sendSelectors || []) {
-      try {
-        for (const btn of document.querySelectorAll(sel)) {
-          if (!isVisible(btn)) continue;
-          if (!includeDisabled && isButtonDisabled(btn)) continue;
-          return btn;
-        }
-      } catch (_) {}
+    const composer = findComposerContainer(inputEl);
+    for (const scope of [composer, document]) {
+      for (const sel of provider?.sendSelectors || []) {
+        try {
+          for (const btn of scope.querySelectorAll(sel)) {
+            if (!isVisible(btn)) continue;
+            if (isStopLikeButton(btn)) continue;
+            if (!includeDisabled && isButtonDisabled(btn)) continue;
+            return btn;
+          }
+        } catch (_) {}
+      }
     }
-    const container = findComposerContainer(inputEl);
-    const candidates = Array.from(container.querySelectorAll('button, div[role="button"]'));
+    const candidates = Array.from(composer.querySelectorAll('button, div[role="button"]'));
     const valid = [];
     for (const btn of candidates) {
       if (!isVisible(btn)) continue;
+      if (isStopLikeButton(btn)) continue;
       if (!includeDisabled && isButtonDisabled(btn)) continue;
       const rect = btn.getBoundingClientRect();
       if (rect.width < 16 || rect.width > 140 || rect.height < 16 || rect.height > 140) continue;
@@ -283,23 +294,49 @@
       .trim();
   }
 
+  function detectChallengeMessage(provider) {
+    const titleLower = (document.title || "").toLowerCase();
+    const bodyText = document.body?.innerText || "";
+    const bodyHead = bodyText.slice(0, 1200).toLowerCase();
+    const bodyTail = bodyText.slice(-900).toLowerCase();
+    const frames = document.querySelectorAll("iframe");
+    for (let i = 0; i < frames.length; i++) {
+      const f = frames[i];
+      const src = (f.getAttribute("src") || f.src || "").toLowerCase();
+      if (!/hcaptcha\.com|challenges\.cloudflare\.com|recaptcha|arkoselabs|geetest/.test(src)) continue;
+      const r = f.getBoundingClientRect();
+      const st = window.getComputedStyle(f);
+      if (st.display === "none" || st.visibility === "hidden" || parseFloat(st.opacity || "1") < 0.05) continue;
+      if (src.includes("frame=challenge") || (r.width > 120 && r.height > 120)) {
+        return `${provider?.name || "Веб-ИИ"} запросил проверку «Я человек» (капча hCaptcha / Turnstile). Нажмите «🖱 Пройти проверку» и пройдите её мышью.`;
+      }
+    }
+    if (
+      titleLower.includes("just a moment") ||
+      /verify you(?:'re| are) human|please verify you're human|подтвердите,?\s*что вы человек|закономерность ряда/.test(bodyHead) ||
+      /verify you(?:'re| are) human|please verify you're human|подтвердите,?\s*что вы человек/.test(bodyTail)
+    ) {
+      return `${provider?.name || "Веб-ИИ"} запросил проверку «Я человек» (капча). Нажмите «🖱 Пройти проверку» и подтвердите вход.`;
+    }
+    return "";
+  }
+
   function checkReady(provider) {
     const input = findInput(provider);
-    const titleLower = (document.title || "").toLowerCase();
-    const bodySnippet = (document.body?.innerText || "").slice(0, 1200).toLowerCase();
-
-    if (!input && (titleLower.includes("just a moment") || bodySnippet.includes("verify you are human") || bodySnippet.includes("закономерность ряда"))) {
+    const challengeMsg = detectChallengeMessage(provider);
+    if (challengeMsg) {
       return {
         ready: false,
         reason: "challenge",
-        message: "Во вкладке ИИ открыта проверка безопасности (капча). Откройте вкладку ИИ из меню и пройдите её вручную."
+        message: challengeMsg
       };
     }
+    const bodySnippet = (document.body?.innerText || "").slice(0, 1200).toLowerCase();
     if (!input && (window.location.pathname.includes("login") || window.location.pathname.includes("auth") || /sign in|log in|войти/.test(bodySnippet))) {
       return {
         ready: false,
         reason: "login_required",
-        message: `Требуется вход в ${provider?.name || "веб-ИИ"}. Откройте вкладку ИИ из меню и авторизуйтесь.`
+        message: `Требуется вход в ${provider?.name || "веб-ИИ"}. Откройте вкладку ИИ и авторизуйтесь.`
       };
     }
     if (!input) {
@@ -334,6 +371,10 @@
   }
 
   async function injectAndSubmit(provider, promptText, attachmentName = "", attachmentText = "") {
+    const preChallenge = detectChallengeMessage(provider);
+    if (preChallenge) {
+      return { ok: false, challenge: true, error: preChallenge };
+    }
     const input = findInput(provider);
     if (!input) {
       return { ok: false, error: "Поле ввода во вкладке веб-ИИ не найдено." };
@@ -373,6 +414,10 @@
 
     for (let w = 0; w < 22; w++) {
       await sleep(300);
+      const midChallenge = detectChallengeMessage(provider);
+      if (midChallenge) {
+        return { ok: false, challenge: true, error: midChallenge };
+      }
       if (getInputLength(input) === 0 || window.location.href !== startUrl || collectAssistantNodes(provider).length > preCount) {
         break;
       }
@@ -386,6 +431,11 @@
       }
     }
 
+    const postChallenge = detectChallengeMessage(provider);
+    if (postChallenge) {
+      return { ok: false, challenge: true, error: postChallenge };
+    }
+
     const cleared =
       getInputLength(input) === 0 ||
       window.location.href !== startUrl ||
@@ -394,6 +444,16 @@
   }
 
   function readProgress(provider, preCount, preLastText) {
+    const challengeMsg = detectChallengeMessage(provider);
+    if (challengeMsg) {
+      return {
+        hasResponse: false,
+        isGenerating: false,
+        challenge: true,
+        error: challengeMsg,
+        count: 0
+      };
+    }
     const nodes = collectAssistantNodes(provider);
     const hasNewNode = nodes.length > preCount;
     const latestNode = nodes.length > 0 ? nodes[nodes.length - 1] : null;
