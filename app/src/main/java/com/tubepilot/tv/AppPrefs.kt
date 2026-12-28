@@ -274,6 +274,65 @@ class AppPrefs(context: Context) {
         get() = prefs.getBoolean("watch_autoplay_next", false)
         set(value) = prefs.edit().putBoolean("watch_autoplay_next", value).apply()
 
+    var youtubeHl: String
+        get() = prefs.getString("yt_hl", "ru")?.trim()?.lowercase()?.takeIf { it.isNotBlank() } ?: "ru"
+        set(value) = prefs.edit().putString("yt_hl", value.trim().lowercase().ifBlank { "ru" }).apply()
+
+    var youtubeGl: String
+        get() = prefs.getString("yt_gl", "RU")?.trim()?.uppercase()?.takeIf { it.isNotBlank() } ?: "RU"
+        set(value) = prefs.edit().putString("yt_gl", value.trim().uppercase().ifBlank { "RU" }).apply()
+
+    fun getHiddenVideoIds(): Set<String> = readStringSet("hidden_video_ids")
+
+    fun hideVideo(videoId: String) {
+        val clean = videoId.trim()
+        if (clean.isBlank()) return
+        val next = LinkedHashSet(readStringSet("hidden_video_ids"))
+        next.add(clean)
+        writeStringSet("hidden_video_ids", next, limit = 300)
+    }
+
+    fun getHiddenChannels(): Set<String> = readStringSet("hidden_channels")
+
+    fun hideChannel(channelName: String) {
+        val clean = channelName.trim().lowercase()
+        if (clean.isBlank()) return
+        val next = LinkedHashSet(readStringSet("hidden_channels"))
+        next.add(clean)
+        writeStringSet("hidden_channels", next, limit = 200)
+    }
+
+    fun clearHiddenFilters() {
+        prefs.edit().remove("hidden_video_ids").remove("hidden_channels").apply()
+    }
+
+    fun isVideoHidden(item: YouTubeFeedParser.NativeVideoItem): Boolean {
+        if (item.videoId in getHiddenVideoIds()) return true
+        val ch = item.channelName.trim().lowercase()
+        return ch.isNotBlank() && ch in getHiddenChannels()
+    }
+
+    private fun readStringSet(key: String): Set<String> {
+        val raw = prefs.getString(key, "").orEmpty()
+        if (raw.isBlank()) return emptySet()
+        return runCatching {
+            val arr = org.json.JSONArray(raw)
+            val set = LinkedHashSet<String>(arr.length())
+            for (i in 0 until arr.length()) {
+                val s = arr.optString(i).trim()
+                if (s.isNotEmpty()) set.add(s)
+            }
+            set
+        }.getOrDefault(emptySet())
+    }
+
+    private fun writeStringSet(key: String, values: Set<String>, limit: Int) {
+        val list = values.toList().let { if (it.size > limit) it.takeLast(limit) else it }
+        val arr = org.json.JSONArray()
+        list.forEach { arr.put(it) }
+        prefs.edit().putString(key, arr.toString()).apply()
+    }
+
     var debugToken: String
         get() = ensureDebugToken()
         set(value) = prefs.edit().putString("debug_token", normalizeBearerToken(value)).apply()

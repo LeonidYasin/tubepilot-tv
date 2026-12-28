@@ -14,7 +14,9 @@ import java.security.MessageDigest
  */
 class YouTubeInnerTubeClient(
     private val httpClient: OkHttpClient,
-    private val cookieProvider: () -> String
+    private val cookieProvider: () -> String,
+    private val hlProvider: () -> String = { "ru" },
+    private val glProvider: () -> String = { "RU" }
 ) {
     data class SessionConfig(
         val apiKey: String = "",
@@ -394,13 +396,15 @@ class YouTubeInnerTubeClient(
 
     private fun buildWebContext(): JSONObject {
         val cfg = sessionConfig
+        val hl = hlProvider().trim().lowercase().ifBlank { "ru" }
+        val gl = glProvider().trim().uppercase().ifBlank { "RU" }
         return JSONObject().put(
             "client",
             JSONObject().apply {
                 put("clientName", "WEB")
                 put("clientVersion", cfg.clientVersion.ifBlank { DEFAULT_WEB_VERSION })
-                put("hl", "ru")
-                put("gl", "RU")
+                put("hl", hl)
+                put("gl", gl)
                 if (cfg.visitorData.isNotBlank()) put("visitorData", cfg.visitorData)
             }
         )

@@ -58,6 +58,8 @@ class TvBrowseFragment : BrowseSupportFragment() {
     private lateinit var systemAdapter: ArrayObjectAdapter
 
     private var loadJob: Job? = null
+    private var rawHomeVideos: List<YouTubeFeedParser.NativeVideoItem> = emptyList()
+    private var rawSubsVideos: List<YouTubeFeedParser.NativeVideoItem> = emptyList()
     var selectedVideoItem: YouTubeFeedParser.NativeVideoItem? = null
         private set
     var focusedLabelText: String = ""
@@ -250,6 +252,12 @@ class TvBrowseFragment : BrowseSupportFragment() {
         updateHeaderTitle()
     }
 
+    fun applyHiddenFilters() {
+        val act = host ?: return
+        homeAdapter.setItems(rawHomeVideos.filterNot { act.prefs.isVideoHidden(it) }, TvCardDiffCallback)
+        subsAdapter.setItems(rawSubsVideos.filterNot { act.prefs.isVideoHidden(it) }, TvCardDiffCallback)
+    }
+
     fun loadAllFeeds() {
         val act = host ?: return
         loadJob?.cancel()
@@ -258,7 +266,8 @@ class TvBrowseFragment : BrowseSupportFragment() {
             val homeRes = withContext(Dispatchers.IO) { client.fetchHomeFeed(forceRefresh = true) }
             homeRes.onSuccess { page ->
                 loggedInAccount = page.loggedIn
-                homeAdapter.setItems(page.videos, TvCardDiffCallback)
+                rawHomeVideos = page.videos
+                homeAdapter.setItems(rawHomeVideos.filterNot { act.prefs.isVideoHidden(it) }, TvCardDiffCallback)
                 TelemetryLogBuffer.record("TV_LB", "Loaded HOME count=${page.videos.size} loggedIn=${page.loggedIn}")
                 updateHeaderTitle()
             }.onFailure { err ->
@@ -267,7 +276,8 @@ class TvBrowseFragment : BrowseSupportFragment() {
 
             val subsRes = withContext(Dispatchers.IO) { client.fetchSubscriptionsFeed() }
             subsRes.onSuccess { page ->
-                subsAdapter.setItems(page.videos, TvCardDiffCallback)
+                rawSubsVideos = page.videos
+                subsAdapter.setItems(rawSubsVideos.filterNot { act.prefs.isVideoHidden(it) }, TvCardDiffCallback)
             }
 
             val histRes = withContext(Dispatchers.IO) { client.fetchHistoryFeed() }

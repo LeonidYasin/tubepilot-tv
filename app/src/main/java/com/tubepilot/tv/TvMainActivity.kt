@@ -84,7 +84,9 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             httpClient = streamHttpClient,
             cookieProvider = {
                 runCatching { CookieManager.getInstance().getCookie("https://www.youtube.com").orEmpty() }.getOrDefault("")
-            }
+            },
+            hlProvider = { prefs.youtubeHl },
+            glProvider = { prefs.youtubeGl }
         )
     }
     private val directApiClient = DirectApiClient()
@@ -108,6 +110,8 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
     private lateinit var btnDockTranscript: Button
     private lateinit var btnDockPlaylist: Button
     private lateinit var btnDockFavorite: Button
+    private lateinit var btnDockNotInterested: Button
+    private lateinit var btnDockHideChannel: Button
     private lateinit var btnDockCloseMenu: Button
 
     private lateinit var svSumBody: ScrollView
@@ -475,6 +479,8 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         btnDockTranscript = findViewById(R.id.btnDockTranscript)
         btnDockPlaylist = findViewById(R.id.btnDockPlaylist)
         btnDockFavorite = findViewById(R.id.btnDockFavorite)
+        btnDockNotInterested = findViewById(R.id.btnDockNotInterested)
+        btnDockHideChannel = findViewById(R.id.btnDockHideChannel)
         btnDockCloseMenu = findViewById(R.id.btnDockCloseMenu)
 
         svSumBody = findViewById(R.id.svSumBody)
@@ -513,6 +519,29 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                 prefs.addBookmark(it.title, it.watchUrl)
                 browseFragment()?.refreshStaticRows()
                 toast("Сохранено в Избранное")
+            }
+            closeRightDock()
+        }
+        btnDockNotInterested.setOnClickListener {
+            summaryVideo?.let {
+                prefs.hideVideo(it.videoId)
+                browseFragment()?.applyHiddenFilters()
+                toast("🚫 Скрыто из ленты")
+            }
+            closeRightDock()
+        }
+        btnDockHideChannel.setOnClickListener {
+            summaryVideo?.let {
+                val ch = it.channelName.trim()
+                if (ch.isNotBlank()) {
+                    prefs.hideChannel(ch)
+                    browseFragment()?.applyHiddenFilters()
+                    toast("🔇 Канал скрыт: $ch")
+                } else {
+                    prefs.hideVideo(it.videoId)
+                    browseFragment()?.applyHiddenFilters()
+                    toast("🚫 Видео скрыто из ленты")
+                }
             }
             closeRightDock()
         }
@@ -1625,6 +1654,8 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         val etApiUrl = EditText(this).apply { hint = "API Base URL"; setText(prefs.apiBaseUrl) }
         val etApiKey = EditText(this).apply { hint = "Direct API Key"; setText(prefs.apiKey) }
         val etApiModel = EditText(this).apply { hint = "API Model"; setText(prefs.apiModel) }
+        val etYtHl = EditText(this).apply { hint = "YouTube язык hl (ru, en, uk...)"; setText(prefs.youtubeHl) }
+        val etYtGl = EditText(this).apply { hint = "YouTube регион gl (RU, US, DE, TR...)"; setText(prefs.youtubeGl) }
         val cbAutoTts = CheckBox(this).apply { text = "Автоозвучка ответов ИИ"; isChecked = prefs.autoReadTts }
         val cbDuck = CheckBox(this).apply { text = "Приглушать видео при TTS-дубляже"; isChecked = prefs.liveTtsDuckVideo }
         val cbClock = CheckBox(this).apply { text = "🕒 Показывать часы в верхнем правом углу"; isChecked = prefs.showTvClock }
@@ -1641,6 +1672,8 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             etApiUrl,
             etApiKey,
             etApiModel,
+            etYtHl,
+            etYtGl,
             cbAutoTts,
             cbDuck,
             cbClock,
@@ -1659,6 +1692,11 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                 prefs.apiBaseUrl = etApiUrl.text.toString()
                 prefs.apiKey = etApiKey.text.toString()
                 prefs.apiModel = etApiModel.text.toString()
+                val oldHl = prefs.youtubeHl
+                val oldGl = prefs.youtubeGl
+                prefs.youtubeHl = etYtHl.text.toString()
+                prefs.youtubeGl = etYtGl.text.toString()
+                val localeChanged = (oldHl != prefs.youtubeHl || oldGl != prefs.youtubeGl)
                 prefs.autoReadTts = cbAutoTts.isChecked
                 prefs.liveTtsOrigVolumePercent = if (cbDuck.isChecked) 10 else 100
                 prefs.showTvClock = cbClock.isChecked
@@ -1667,7 +1705,13 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                 val lanChanged = prefs.debugAllowLan != cbLan.isChecked
                 prefs.debugAllowLan = cbLan.isChecked
                 if (lanChanged) TelemetryKeepAliveService.restartServer(this, prefs)
-                toast("Настройки сохранены")
+                if (localeChanged) {
+                    innerTubeClient.invalidateSession()
+                    browseFragment()?.loadAllFeeds()
+                    toast("Сохранено • Обновляю ленту (${prefs.youtubeHl}/${prefs.youtubeGl})")
+                } else {
+                    toast("Настройки сохранены")
+                }
             }
             .setNeutralButton("Провайдер ИИ") { _, _ -> showProviderPickerDialog() }
             .setNegativeButton("Закрыть", null)

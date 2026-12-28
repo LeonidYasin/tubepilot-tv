@@ -56,9 +56,14 @@ class NativeYouTubeController(
     enum class FeedTab { HOME, SUBSCRIPTIONS, HISTORY, PLAYLISTS, SEARCH, FAVORITES }
     enum class WatchBottomTab { RELATED, COMMENTS, DESCRIPTION }
 
-    val innerTubeClient = YouTubeInnerTubeClient(httpClient) {
-        runCatching { CookieManager.getInstance().getCookie("https://www.youtube.com").orEmpty() }.getOrDefault("")
-    }
+    val innerTubeClient = YouTubeInnerTubeClient(
+        httpClient = httpClient,
+        cookieProvider = {
+            runCatching { CookieManager.getInstance().getCookie("https://www.youtube.com").orEmpty() }.getOrDefault("")
+        },
+        hlProvider = { prefs.youtubeHl },
+        glProvider = { prefs.youtubeGl }
+    )
     private val thumbLoader = ThumbnailLoader(httpClient)
 
     // Views - Feed
