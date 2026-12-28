@@ -1572,6 +1572,41 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             orientation = LinearLayout.VERTICAL
             setPadding(28, 16, 28, 16)
         }
+        val tvTunLabel = TextView(this).apply {
+            text = "TunXBox (:8766)"
+            textSize = 13f
+            setTextColor(ContextCompat.getColor(this@TvMainActivity, R.color.tv_text_secondary))
+        }
+        val etTunUrl = EditText(this).apply {
+            hint = "TunXBox URL (http://127.0.0.1:8766)"
+            setText(prefs.tunXboxBaseUrl)
+            isFocusable = true
+            isFocusableInTouchMode = true
+        }
+        val etTunToken = EditText(this).apply {
+            hint = "TunXBox Bearer токен (из Remote Diagnostics)"
+            setText(prefs.tunXboxToken)
+            isFocusable = true
+            isFocusableInTouchMode = true
+        }
+        val btnPasteTunToken = android.widget.Button(this).apply {
+            text = "📋 Вставить TunXBox токен из буфера"
+            isFocusable = true
+            setOnClickListener {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                val raw = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString().orEmpty()
+                val parsed = AppPrefs.normalizeBearerToken(raw)
+                if (parsed.isBlank()) {
+                    toast("Буфер обмена пуст или не содержит токен TunXBox")
+                } else {
+                    etTunToken.setText(parsed)
+                    if (etTunUrl.text.toString().isBlank()) {
+                        etTunUrl.setText("http://127.0.0.1:8766")
+                    }
+                    toast("✅ Токен TunXBox вставлен (${parsed.take(6)}…)")
+                }
+            }
+        }
         val etApiUrl = EditText(this).apply { hint = "API Base URL"; setText(prefs.apiBaseUrl) }
         val etApiKey = EditText(this).apply { hint = "Direct API Key"; setText(prefs.apiKey) }
         val etApiModel = EditText(this).apply { hint = "API Model"; setText(prefs.apiModel) }
@@ -1583,13 +1618,29 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         val tok = prefs.ensureDebugToken()
         val tvTok = TextView(this).apply { text = "OTA токен (:8778): ${tok.take(12)}..."; textSize = 12f }
 
-        listOf(etApiUrl, etApiKey, etApiModel, cbAutoTts, cbDuck, cbClock, cbAutoNext, cbLan, tvTok).forEach { wrap.addView(it) }
+        listOf(
+            tvTunLabel,
+            etTunUrl,
+            etTunToken,
+            btnPasteTunToken,
+            etApiUrl,
+            etApiKey,
+            etApiModel,
+            cbAutoTts,
+            cbDuck,
+            cbClock,
+            cbAutoNext,
+            cbLan,
+            tvTok
+        ).forEach { wrap.addView(it) }
 
         val scroll = ScrollView(this).apply { addView(wrap) }
         AlertDialog.Builder(this)
             .setTitle("Настройки TubePilot TV")
             .setView(scroll)
             .setPositiveButton("Сохранить") { _, _ ->
+                prefs.tunXboxBaseUrl = etTunUrl.text.toString().ifBlank { "http://127.0.0.1:8766" }
+                prefs.tunXboxToken = etTunToken.text.toString()
                 prefs.apiBaseUrl = etApiUrl.text.toString()
                 prefs.apiKey = etApiKey.text.toString()
                 prefs.apiModel = etApiModel.text.toString()

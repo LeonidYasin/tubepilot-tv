@@ -76,6 +76,9 @@ class CoreLogicTest {
         assertEquals("abc123", AppPrefs.normalizeBearerToken("  Bearer abc123  "))
         assertEquals("abc123", AppPrefs.normalizeBearerToken("Authorization: bearer \"abc123\""))
         assertEquals("abc123", AppPrefs.normalizeBearerToken("abc123"))
+        val hex64 = "a1b2c3d4".repeat(8)
+        val jsonSnippet = """{"mcpServers":{"tunxbox":{"url":"http://192.168.0.101:8766/mcp","headers":{"Authorization":"Bearer ${hex64.uppercase()}"}}}}"""
+        assertEquals(hex64, AppPrefs.normalizeBearerToken(jsonSnippet))
     }
 
     @Test

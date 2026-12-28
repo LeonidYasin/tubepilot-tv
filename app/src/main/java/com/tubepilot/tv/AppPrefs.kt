@@ -196,8 +196,14 @@ class AppPrefs(context: Context) {
         set(value) = prefs.edit().putString("tunxbox_token", normalizeBearerToken(value)).apply()
 
     companion object {
+        private val HEX_64_TOKEN_RE = Regex("\\b([0-9a-fA-F]{64})\\b")
+
         fun normalizeBearerToken(raw: String): String {
-            return raw.trim()
+            val trimmed = raw.trim()
+            HEX_64_TOKEN_RE.find(trimmed)?.groupValues?.getOrNull(1)?.let { hex ->
+                return hex.lowercase()
+            }
+            return trimmed
                 .removePrefix("Authorization:")
                 .trim()
                 .replace(Regex("^Bearer\\s+", RegexOption.IGNORE_CASE), "")

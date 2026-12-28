@@ -7494,6 +7494,29 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         val etTunUrl = labeledInput("TunXBox HTTP адрес:", prefs.tunXboxBaseUrl, "http://127.0.0.1:8766")
         val etTunToken = labeledInput("TunXBox Bearer токен:", prefs.tunXboxToken, "Токен из Remote Diagnostics")
+        val btnPasteTunToken = createModalButton("📋 Вставить TunXBox токен из буфера") {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            val clipText = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString().orEmpty()
+            val parsed = AppPrefs.normalizeBearerToken(clipText)
+            if (parsed.isBlank()) {
+                toast("Буфер обмена пуст или не содержит токен TunXBox")
+            } else {
+                etTunToken.setText(parsed)
+                if (etTunUrl.text.toString().isBlank()) {
+                    etTunUrl.setText("http://127.0.0.1:8766")
+                }
+                toast("✅ Токен TunXBox вставлен (${parsed.take(6)}…)")
+            }
+        }.apply {
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (10 * dp).toInt() }
+        }.also {
+            bodyViews += it
+            focusables += it
+        }
         val etPoolLimit = labeledInput("Макс. живых фоновых вкладок ИИ (1–4):", prefs.maxAliveWebAiTabs.toString())
         val etCustomWebUrl = labeledInput("URL для «Другой веб-чат»:", prefs.customWebAiUrl)
         val etApiBase = labeledInput("Direct API Base URL:", prefs.apiBaseUrl)
@@ -8829,6 +8852,16 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     "open_tv_mode" -> openTvMode()
                     "unload_ai" -> webAiPool.unloadInactiveTabs()
                     "open_settings" -> showSettingsDialog()
+                    "set_tunxbox_credentials" -> {
+                        req.optString("base_url", "").trim().takeIf { it.isNotBlank() }?.let { prefs.tunXboxBaseUrl = it }
+                        if (req.has("token")) {
+                            prefs.tunXboxToken = req.optString("token", "")
+                        }
+                        confirmedRuProtectionAtMs = 0L
+                        confirmedDirectHosts.clear()
+                        lastTunXboxSummary = "TunXBox: токен сохранён"
+                        toast("Токен TunXBox сохранён")
+                    }
                     "open_signin" -> showYouTubeSignInDialog()
                     "open_qr_login" -> showQrCookieLoginModal()
                     "play_native" -> {
