@@ -50,6 +50,7 @@ class NativeWebVideoPlayer(
     private val btnSound: Button? = null,
     private val btnCaptions: Button? = null,
     private val isOverlayBlocking: () -> Boolean = { false },
+    private val isFullscreenUiActive: () -> Boolean = { true },
     private val onPlaybackActive: (videoId: String) -> Unit = {}
 ) {
     data class CaptionTrack(
@@ -116,7 +117,7 @@ class NativeWebVideoPlayer(
 
     private val hideFlashRunnable = Runnable { tvSeekFlash.visibility = View.GONE }
     private val hideControlsRunnable = Runnable {
-        if (isFullscreen && isPlaying) {
+        if (isFullscreen && isFullscreenUiActive() && isPlaying) {
             controlsBar.visibility = View.GONE
             if (captionsEnabled) updateCaptionStyleCssOnly()
         }
@@ -288,6 +289,10 @@ class NativeWebVideoPlayer(
         availableAudioTracks = emptyList()
         activeAudioTrackName = ""
         isLooping = false
+        isFullscreen = false
+        mainHandler.removeCallbacks(hideControlsRunnable)
+        controlsBar.visibility = View.VISIBLE
+        btnFullscreen.text = "⛶ Экран"
         endedNotifiedForVideoId = ""
         currentPositionMs = startSeconds * 1000L
         currentDurationMs = 0L
@@ -713,8 +718,8 @@ class NativeWebVideoPlayer(
     }
 
     fun handleKeyWhenPlayerBarFocused(event: KeyEvent): Boolean {
-        if (isOverlayBlocking()) return false
-        if (!isFullscreen || event.action != KeyEvent.ACTION_DOWN) return false
+        if (isOverlayBlocking() || !isFullscreen || !isFullscreenUiActive()) return false
+        if (event.action != KeyEvent.ACTION_DOWN) return false
         if (controlsBar.visibility == View.VISIBLE) {
             showControlsAndScheduleHide()
             return false
@@ -734,7 +739,7 @@ class NativeWebVideoPlayer(
             }
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
                 showControlsAndScheduleHide()
-                btnPlayPause.requestFocus()
+                btnPlayPause.post { btnPlayPause.requestFocus() }
                 true
             }
             else -> false

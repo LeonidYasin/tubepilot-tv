@@ -240,6 +240,7 @@ class TvWatchFragment : Fragment() {
             btnSound = btnSound,
             btnCaptions = btnCaptions,
             isOverlayBlocking = { ::endScreenBox.isInitialized && endScreenBox.visibility == View.VISIBLE },
+            isFullscreenUiActive = { ::bottomArea.isInitialized && bottomArea.visibility != View.VISIBLE },
             onPlaybackActive = { vid ->
                 if (activeVideo?.videoId == vid && ::endScreenBox.isInitialized && endScreenBox.visibility == View.VISIBLE) {
                     hideEndScreen(focusPlayPause = false)
@@ -406,7 +407,7 @@ class TvWatchFragment : Fragment() {
         tvTitle.text = item.title
         tvMeta.text = listOf(item.channelName, item.metaText).filter { it.isNotBlank() }.joinToString(" • ").ifBlank { "Похожие видео" }
         relatedAdapter.setItems(emptyList<Any>(), TvCardDiffCallback)
-        applyFullscreenLayout(false)
+        webPlayer?.setFullscreen(false) ?: applyFullscreenLayout(false)
         watchScroll.scrollTo(0, 0)
 
         webPlayer?.apply {
