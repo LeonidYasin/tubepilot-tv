@@ -12,6 +12,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.fragment.app.Fragment
 import androidx.leanback.widget.ArrayObjectAdapter
@@ -62,6 +63,8 @@ class TvCollectionFragment : Fragment() {
     private lateinit var btnGo: Button
     private lateinit var btnClear: Button
     private lateinit var btnVoice: Button
+    private lateinit var btnKeyboard: Button
+    private lateinit var keyboardHolder: LinearLayout
     private lateinit var tvStatus: TextView
     private lateinit var gridView: VerticalGridView
     private lateinit var tvEmpty: TextView
@@ -98,9 +101,12 @@ class TvCollectionFragment : Fragment() {
         btnGo = view.findViewById(R.id.btnColGo)
         btnClear = view.findViewById(R.id.btnColClear)
         btnVoice = view.findViewById(R.id.btnColVoice)
+        btnKeyboard = view.findViewById(R.id.btnColKeyboard)
+        keyboardHolder = view.findViewById(R.id.colKeyboardHolder)
         tvStatus = view.findViewById(R.id.tvColStatus)
         gridView = view.findViewById(R.id.colGrid)
         tvEmpty = view.findViewById(R.id.tvColEmpty)
+        syncClockSpacing(view)
 
         val cols = if (resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT) 1 else 3
         gridView.setNumColumns(cols)
@@ -112,7 +118,8 @@ class TvCollectionFragment : Fragment() {
                     thumbLoader = act.thumbLoader,
                     onCardClicked = { video -> act.showVideoSideDock(video) },
                     onEssenceClicked = { video -> act.summarizeVideo(video, preset = "tldr") },
-                    onCardLongClicked = { video -> act.summarizeVideo(video, preset = "tldr") }
+                    onCardLongClicked = { video -> act.summarizeVideo(video, preset = "tldr") },
+                    progressProvider = { id -> act.prefs.getVideoProgressPercent(id) }
                 )
             )
             .addClassPresenter(YouTubeFeedParser.NativePlaylistItem::class.java, TvPlaylistCardPresenter(act.thumbLoader))
@@ -151,6 +158,7 @@ class TvCollectionFragment : Fragment() {
 
         btnBack.setOnClickListener { parentFragmentManager.popBackStack() }
         btnGo.setOnClickListener { executeQuery() }
+        syncClockSpacing(view)
         btnClear.setOnClickListener {
             etQuery.setText("")
             filterQuery = ""
@@ -159,10 +167,22 @@ class TvCollectionFragment : Fragment() {
             }
         }
         btnVoice.setOnClickListener {
-            act.launchVoiceSearch { spoken ->
+            act.launchVoiceSearch(statusView = btnVoice) { spoken ->
                 etQuery.setText(spoken)
                 etQuery.setSelection(spoken.length)
                 executeQuery()
+            }
+        }
+        keyboardHolder.addView(TvOnScreenKeyboard.build(act, etQuery) {
+            keyboardHolder.visibility = View.GONE
+            executeQuery()
+        })
+        btnKeyboard.setOnClickListener {
+            val show = keyboardHolder.visibility != View.VISIBLE
+            keyboardHolder.visibility = if (show) View.VISIBLE else View.GONE
+            if (show) {
+                hideKeyboard()
+                keyboardHolder.post { (keyboardHolder.getChildAt(0) as? ViewGroup)?.getChildAt(0)?.requestFocus() }
             }
         }
 
@@ -338,6 +358,33 @@ class TvCollectionFragment : Fragment() {
                 applyLocalFilter()
             }
         }
+    }
+
+    fun shortBackLabel(): String = when (mode) {
+        Mode.SEARCH -> "К поиску"
+        Mode.HISTORY -> "К истории"
+        Mode.PLAYLISTS -> "К плейлистам"
+        Mode.PLAYLIST_ITEMS -> "К плейлисту"
+    }
+
+    override fun onHiddenChanged(hidden: Boolean) {
+        super.onHiddenChanged(hidden)
+        if (!hidden && isAdded) {
+            view?.let { syncClockSpacing(it) }
+            if (::listAdapter.isInitialized && listAdapter.size() > 0) {
+                listAdapter.notifyArrayItemRangeChanged(0, listAdapter.size())
+            }
+            if (::gridView.isInitialized && listAdapter.size() > 0) {
+                gridView.post { gridView.requestFocus() }
+            }
+        }
+    }
+
+    private fun syncClockSpacing(root: View) {
+        val act = host ?: return
+        val bar = root.findViewById<View>(R.id.colHeaderBar) ?: return
+        val endPad = if (act.prefs.showTvClock) (86 * resources.displayMetrics.density).toInt() else 0
+        bar.setPadding(bar.paddingLeft, bar.paddingTop, endPad, bar.paddingBottom)
     }
 
     private fun hideKeyboard() {

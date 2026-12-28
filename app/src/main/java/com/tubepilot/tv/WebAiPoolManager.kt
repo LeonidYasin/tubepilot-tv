@@ -36,12 +36,14 @@ class WebAiPoolManager(
     private val prefs: AppPrefs,
     private val desktopUserAgent: String,
     private val bridgeAssetJsProvider: () -> String,
-    private val navAssetJsProvider: () -> String
+    private val navAssetJsProvider: () -> String,
+    private val keepPoolWebViewsVisible: Boolean = false
 ) {
     data class PoolEntry(
         val providerId: String,
         val webView: WebView,
-        var pageFinished: Boolean = false
+        var pageFinished: Boolean = false,
+        var activeTranscriptVideoId: String = ""
     )
 
     data class QueryResult(
@@ -82,6 +84,22 @@ class WebAiPoolManager(
     }
 
     fun loadedProviderIds(): Set<String> = pool.keys.toSet()
+
+    fun canReuseTranscriptSession(providerId: String, videoId: String): Boolean {
+        if (videoId.isBlank()) return false
+        val entry = pool[providerId] ?: return false
+        if (!entry.pageFinished || entry.activeTranscriptVideoId != videoId) return false
+        val curUrl = entry.webView.url.orEmpty().lowercase()
+        return curUrl.isNotBlank() && !curUrl.contains("login") && !curUrl.contains("auth")
+    }
+
+    fun markTranscriptSession(providerId: String, videoId: String) {
+        pool[providerId]?.activeTranscriptVideoId = videoId
+    }
+
+    fun clearTranscriptSession(providerId: String) {
+        pool[providerId]?.activeTranscriptVideoId = ""
+    }
 
     fun getWebView(providerId: String): WebView? = pool[providerId]?.webView
 
@@ -224,7 +242,7 @@ class WebAiPoolManager(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
-            visibility = View.INVISIBLE
+            visibility = if (keepPoolWebViewsVisible) View.VISIBLE else View.INVISIBLE
             isFocusable = false
         }
         configureWebView(wv)
@@ -238,6 +256,7 @@ class WebAiPoolManager(
             }
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                entry.pageFinished = false
                 WebViewNetworkHelper.syncWebViewNetwork(view)
                 TelemetryLogBuffer.record("WEBAI", "Start ${provider.id}: ${url.orEmpty()}")
                 onUiStateChanged?.invoke()
@@ -440,39 +459,73 @@ class WebAiPoolManager(
         onPartialText: (String) -> Unit
     ): QueryResult = withContext(Dispatchers.Main) {
         val entry = getOrCreateEntry(provider)
+        if (keepPoolWebViewsVisible) {
+            entry.webView.visibility = View.VISIBLE
+            entry.webView.isFocusable = false
+        }
         entry.webView.onResume()
-        onStatus("Подготовка вкладки ${provider.name}...")
+        onStatus("Загрузка ${provider.name}...")
 
-        val deadlineMs = System.currentTimeMillis() + 25_000L
+        val deadlineMs = System.currentTimeMillis() + 55_000L
         var readyObj: JSONObject? = null
+        var lastReason = ""
+        var lastDiag = ""
+        var loggedMid = false
         while (System.currentTimeMillis() < deadlineMs) {
             if (entry.pageFinished) {
-                evaluateAsync(entry.webView, bridgeAssetJsProvider())
+                val bridgeCode = bridgeAssetJsProvider()
                 val raw = evaluateAsync(
                     entry.webView,
-                    "window.__tubePilotWebAi ? window.__tubePilotWebAi.checkReady(${provider.toJsJson()}) : JSON.stringify({ready:false,reason:'loading'})"
+                    """
+                    (function(){
+                      if (!window.__tubePilotWebAi) {
+                        $bridgeCode
+                      }
+                      if (window.__tubePilotWebAi) {
+                        return window.__tubePilotWebAi.checkReady(${provider.toJsJson()});
+                      }
+                      return JSON.stringify({
+                        ready: false,
+                        reason: 'bridge_missing',
+                        title: document.title || '',
+                        url: location.href || '',
+                        bodyLen: (document.body && document.body.innerText) ? document.body.innerText.length : 0
+                      });
+                    })()
+                    """.trimIndent()
                 )
                 val parsed = parseEvalJson(raw)
                 if (parsed?.optBoolean("ready", false) == true) {
                     readyObj = parsed
                     break
                 }
-                val reason = parsed?.optString("reason", "")
+                val reason = parsed?.optString("reason", "").orEmpty()
+                if (reason.isNotBlank()) lastReason = reason
+                val diagTitle = parsed?.optString("title", "").orEmpty()
+                val diagUrl = parsed?.optString("url", "").orEmpty()
+                val bodyLen = parsed?.optInt("bodyLen", -1) ?: -1
+                lastDiag = "title='$diagTitle' url='$diagUrl' rawLen=${raw.length} body=$bodyLen"
+                if (!loggedMid && System.currentTimeMillis() > deadlineMs - 38_000L) {
+                    loggedMid = true
+                    TelemetryLogBuffer.record("WEBAI", "${provider.id} still waiting: reason=$lastReason $lastDiag")
+                }
                 if (reason == "login_required" || reason == "challenge") {
+                    TelemetryLogBuffer.record("WEBAI", "${provider.id} blocked in checkReady: reason=$reason $lastDiag", isError = true)
                     return@withContext QueryResult(
                         ok = false,
-                        error = parsed.optString("message", "Требуется вход во вкладке ${provider.name}."),
+                        error = parsed?.optString("message", "Требуется вход во вкладке ${provider.name}.").orEmpty(),
                         needsManualTab = true
                     )
                 }
             }
-            delay(650L)
+            delay(750L)
         }
 
         if (readyObj == null) {
+            TelemetryLogBuffer.record("WEBAI", "${provider.id} readiness timeout (pageFinished=${entry.pageFinished}, lastReason=$lastReason, $lastDiag)", isError = true)
             return@withContext QueryResult(
                 ok = false,
-                error = "Вкладка ${provider.name} не успела загрузить поле ввода. Откройте её вручную из меню, чтобы проверить вход.",
+                error = "Вкладка ${provider.name} не успела открыть чат ($lastReason). Нажмите «📱 Режим смартфона» и проверьте вкладку ${provider.name}.",
                 needsManualTab = true
             )
         }
@@ -486,6 +539,7 @@ class WebAiPoolManager(
         }
 
         if (newChat) {
+            entry.activeTranscriptVideoId = ""
             evaluateAsync(
                 entry.webView,
                 "window.__tubePilotWebAi && window.__tubePilotWebAi.triggerNewChat(${provider.toJsJson()})"
@@ -573,7 +627,7 @@ class WebAiPoolManager(
                 deferred.complete(value ?: "")
             }
         }
-        return withTimeoutOrNull(4_000L) { deferred.await() } ?: ""
+        return withTimeoutOrNull(8_000L) { deferred.await() } ?: ""
     }
 
     private fun parseEvalJson(rawEvalResult: String): JSONObject? {

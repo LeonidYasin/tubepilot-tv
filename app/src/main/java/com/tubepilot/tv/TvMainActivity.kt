@@ -1,17 +1,21 @@
 package com.tubepilot.tv
 
+import android.Manifest
 import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
@@ -90,17 +94,19 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
 
     private lateinit var tvContainer: FrameLayout
     private lateinit var tvPoolContainer: FrameLayout
+    private lateinit var tvClockOverlay: View
     private lateinit var rightDockOverlay: FrameLayout
     private lateinit var rightDockPanel: LinearLayout
     private lateinit var tvDockTitle: TextView
     private lateinit var tvDockSub: TextView
-    private lateinit var dockActionsPane: LinearLayout
+    private lateinit var dockActionsPane: View
     private lateinit var dockReaderPane: LinearLayout
     private lateinit var btnDockWatch: Button
     private lateinit var btnDockTldr: Button
     private lateinit var btnDockDetailed: Button
     private lateinit var btnDockFull: Button
     private lateinit var btnDockTranscript: Button
+    private lateinit var btnDockPlaylist: Button
     private lateinit var btnDockFavorite: Button
     private lateinit var btnDockCloseMenu: Button
 
@@ -123,6 +129,8 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
     private var summaryExpanded: Boolean = false
     private var dockReturnFocusView: View? = null
     private var summaryJob: Job? = null
+    private var cachedTranscriptResult: YouTubeTranscriptClient.TranscriptResult? = null
+    private var lastDockBaseStatus: String = ""
 
     private var tts: TextToSpeech? = null
     private var ttsReady = false
@@ -135,13 +143,29 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
     private var liveSubLoadingVideoId = ""
     private val pendingTtsIds = ConcurrentHashMap.newKeySet<String>()
 
+    private var activeDialogEditText: java.lang.ref.WeakReference<EditText>? = null
+    private var speechRecognizer: SpeechRecognizer? = null
     private var voiceCallback: ((String) -> Unit)? = null
+    private var voicePermCallback: (() -> Unit)? = null
+    private val voicePermLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        TelemetryLogBuffer.record("VOICE", "RECORD_AUDIO granted=$granted")
+        val cb = voicePermCallback
+        voicePermCallback = null
+        cb?.invoke()
+    }
     private val voiceLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
-        val spoken = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim().orEmpty()
-        if (spoken.isNotBlank()) {
-            voiceCallback?.invoke(spoken)
-        }
+        val data = res.data
+        val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
+            ?: data?.getStringArrayListExtra(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
+            ?: ""
+        TelemetryLogBuffer.record("VOICE", "ActivityResult code=${res.resultCode} spokenLen=${spoken.length}")
+        val cb = voiceCallback
         voiceCallback = null
+        if (spoken.isNotBlank()) {
+            cb?.invoke(spoken)
+        } else {
+            toast("Речь не распознана (code=${res.resultCode}). Попробуйте встроенную клавиатуру или микрофон.")
+        }
     }
 
     private var switchingMode = false
@@ -182,13 +206,16 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         thumbLoader = ThumbnailLoader(streamHttpClient)
         tvContainer = findViewById(R.id.tvContainer)
         tvPoolContainer = findViewById(R.id.tvWebAiPoolContainer)
+        tvClockOverlay = findViewById(R.id.tvClockOverlay)
+        syncClockVisibility()
         webAiPool = WebAiPoolManager(
             context = this,
             poolContainer = tvPoolContainer,
             prefs = prefs,
             desktopUserAgent = DESKTOP_UA,
             bridgeAssetJsProvider = { jsOverrides.loadModule("webai_bridge.js") },
-            navAssetJsProvider = { jsOverrides.loadModule("tv_nav.js") }
+            navAssetJsProvider = { jsOverrides.loadModule("tv_nav.js") },
+            keepPoolWebViewsVisible = true
         )
         tts = TextToSpeech(this, this)
 
@@ -218,6 +245,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         TelemetryKeepAliveService.attachBackend(this, prefs, telemetryBackend)
         ApkPushInstaller.checkPendingUpdateOnResume(this, intent)
         browseFragment()?.refreshStaticRows()
+        syncClockVisibility()
         if (prefs.liveSubtitleTtsEnabled) startLiveSubtitleLoop()
     }
 
@@ -240,6 +268,8 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         if (!switchingMode && isFinishing) {
             TelemetryKeepAliveService.stop(this)
         }
+        runCatching { speechRecognizer?.destroy() }
+        speechRecognizer = null
         tts?.stop()
         tts?.shutdown()
         if (::webAiPool.isInitialized) webAiPool.destroyAll()
@@ -278,7 +308,10 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         }
 
         if (rightDockOverlay.visibility == View.VISIBLE) {
-            return super.dispatchKeyEvent(event)
+            if (handleSumDockKey(event)) return true
+            if (super.dispatchKeyEvent(event)) return true
+            if (inSyntheticKeyDispatch && event.action == KeyEvent.ACTION_DOWN && tryMoveTvFocus(code)) return true
+            return false
         }
 
         val wf = watchFragment()
@@ -339,7 +372,11 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             return true
         }
         val wf = watchFragment()
-        if (wf != null && wf.handleBack()) return true
+        if (wf != null) {
+            if (wf.handleBack()) return true
+            exitWatchToPrevious()
+            return true
+        }
         if (supportFragmentManager.backStackEntryCount > 0) {
             supportFragmentManager.popBackStack()
             return true
@@ -347,13 +384,38 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         return false
     }
 
-    private fun currentFragment(): Fragment? = supportFragmentManager.findFragmentById(R.id.tvContainer)
-    private fun browseFragment(): TvBrowseFragment? = currentFragment() as? TvBrowseFragment
+    private fun currentFragment(): Fragment? =
+        supportFragmentManager.fragments.lastOrNull { it.id == R.id.tvContainer && it.isVisible }
+            ?: supportFragmentManager.findFragmentById(R.id.tvContainer)
+
+    private fun browseFragment(): TvBrowseFragment? =
+        supportFragmentManager.findFragmentByTag("browse") as? TvBrowseFragment
+
     private fun watchFragment(): TvWatchFragment? = currentFragment() as? TvWatchFragment
 
+    fun returnDestinationLabel(): String {
+        val list = supportFragmentManager.fragments.filter { it.id == R.id.tvContainer }
+        val target = if (list.size >= 2) list[list.size - 2] else list.firstOrNull()
+        return when (target) {
+            is TvCollectionFragment -> target.shortBackLabel()
+            is TvBrowseFragment -> "К главной"
+            else -> "К списку"
+        }
+    }
+
+    fun exitWatchToPrevious() {
+        val dest = returnDestinationLabel()
+        if (supportFragmentManager.backStackEntryCount > 0) {
+            supportFragmentManager.popBackStack()
+        }
+        toast("◀ Возврат: $dest")
+    }
+
     fun openCollection(mode: TvCollectionFragment.Mode, playlistId: String = "", playlistTitle: String = "") {
-        supportFragmentManager.beginTransaction()
-            .replace(R.id.tvContainer, TvCollectionFragment.newInstance(mode, playlistId, playlistTitle))
+        closeRightDock()
+        val tx = supportFragmentManager.beginTransaction()
+        currentFragment()?.let { tx.hide(it) }
+        tx.add(R.id.tvContainer, TvCollectionFragment.newInstance(mode, playlistId, playlistTitle), "col_${mode.name}")
             .addToBackStack("col_${mode.name}")
             .commit()
     }
@@ -369,8 +431,9 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             existing.openVideo(item, startSec)
             return
         }
-        supportFragmentManager.beginTransaction()
-            .replace(R.id.tvContainer, TvWatchFragment.newInstance(item, startSec), "watch")
+        val tx = supportFragmentManager.beginTransaction()
+        currentFragment()?.let { tx.hide(it) }
+        tx.add(R.id.tvContainer, TvWatchFragment.newInstance(item, startSec), "watch")
             .addToBackStack("watch")
             .commit()
     }
@@ -409,12 +472,19 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         btnDockDetailed = findViewById(R.id.btnDockDetailed)
         btnDockFull = findViewById(R.id.btnDockFull)
         btnDockTranscript = findViewById(R.id.btnDockTranscript)
+        btnDockPlaylist = findViewById(R.id.btnDockPlaylist)
         btnDockFavorite = findViewById(R.id.btnDockFavorite)
         btnDockCloseMenu = findViewById(R.id.btnDockCloseMenu)
 
         svSumBody = findViewById(R.id.svSumBody)
         tvSumBody = findViewById(R.id.tvSumBody)
-        tvSumBody.movementMethod = LinkMovementMethod.getInstance()
+        svSumBody.descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        svSumBody.setOnFocusChangeListener { _, _ -> updateSumScrollStatus() }
+        svSumBody.viewTreeObserver.addOnScrollChangedListener {
+            if (::svSumBody.isInitialized && svSumBody.hasFocus()) {
+                updateSumScrollStatus()
+            }
+        }
         btnSumWatch = findViewById(R.id.btnSumWatch)
         btnSumTts = findViewById(R.id.btnSumTts)
         btnSumExpand = findViewById(R.id.btnSumExpand)
@@ -431,6 +501,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         btnDockDetailed.setOnClickListener { summaryVideo?.let { summarizeVideo(it, "detailed") } }
         btnDockFull.setOnClickListener { summaryVideo?.let { summarizeVideo(it, "full") } }
         btnDockTranscript.setOnClickListener { summaryVideo?.let { readTranscriptOnly(it) } }
+        btnDockPlaylist.setOnClickListener { summaryVideo?.let { showAddToPlaylistDialog(it) } }
         btnDockFavorite.setOnClickListener {
             summaryVideo?.let {
                 prefs.addBookmark(it.title, it.watchUrl)
@@ -469,6 +540,76 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         btnSumAsk.setOnClickListener { summaryVideo?.let { showAskDialog(it) } }
     }
 
+    private fun setDockStatus(base: String) {
+        lastDockBaseStatus = base
+        updateSumScrollStatus()
+    }
+
+    private fun updateSumScrollStatus() {
+        if (!::svSumBody.isInitialized || !::tvDockSub.isInitialized) return
+        if (dockReaderPane.visibility != View.VISIBLE) return
+        val childH = svSumBody.getChildAt(0)?.height ?: 0
+        val maxScroll = maxOf(0, childH - svSumBody.height + svSumBody.paddingTop + svSumBody.paddingBottom)
+        if (svSumBody.hasFocus()) {
+            tvDockSub.text = if (maxScroll > 16) {
+                val pct = ((svSumBody.scrollY.coerceIn(0, maxScroll).toFloat() / maxScroll.toFloat()) * 100f).toInt()
+                "↕ Текст в фокусе ($pct%) • ↑/↓ прокрутка • OK — к кнопкам"
+            } else {
+                "↕ Текст в фокусе • ↓/OK — к кнопкам"
+            }
+        } else {
+            val base = lastDockBaseStatus.ifBlank { "BACK — назад" }
+            tvDockSub.text = if (maxScroll > 16 && !base.contains("↑ к тексту")) {
+                "$base • ↑ к тексту"
+            } else {
+                base
+            }
+        }
+    }
+
+    private fun handleSumDockKey(event: KeyEvent): Boolean {
+        if (dockReaderPane.visibility != View.VISIBLE) return false
+        if (event.action != KeyEvent.ACTION_DOWN) return false
+        val code = event.keyCode
+        val focused = window?.decorView?.findFocus() ?: currentFocus
+        if (focused === svSumBody || (::svSumBody.isInitialized && svSumBody.hasFocus())) {
+            val step = maxOf((svSumBody.height * 0.55f).toInt(), 160)
+            return when (code) {
+                KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_PAGE_DOWN -> {
+                    if (svSumBody.canScrollVertically(1)) {
+                        val childH = svSumBody.getChildAt(0)?.height ?: 0
+                        val maxScroll = maxOf(0, childH - svSumBody.height + svSumBody.paddingTop + svSumBody.paddingBottom)
+                        svSumBody.smoothScrollTo(0, (svSumBody.scrollY + step).coerceAtMost(maxScroll))
+                        updateSumScrollStatus()
+                    } else {
+                        btnSumTldr.requestFocus()
+                    }
+                    true
+                }
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_PAGE_UP -> {
+                    if (svSumBody.canScrollVertically(-1) && svSumBody.scrollY > 4) {
+                        svSumBody.smoothScrollTo(0, (svSumBody.scrollY - step).coerceAtLeast(0))
+                        updateSumScrollStatus()
+                    }
+                    true
+                }
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                    btnSumTldr.requestFocus()
+                    true
+                }
+                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> true
+                else -> false
+            }
+        }
+        if (code == KeyEvent.KEYCODE_DPAD_UP &&
+            (focused === btnSumTldr || focused === btnSumDetailed || focused === btnSumFull)
+        ) {
+            svSumBody.requestFocus()
+            return true
+        }
+        return false
+    }
+
     private fun applyRightDockSize() {
         val lp = rightDockPanel.layoutParams as FrameLayout.LayoutParams
         val dockWidthPx = if (summaryExpanded) {
@@ -489,6 +630,14 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             }
             wf.setRightDockInset(inset)
         }
+        syncClockVisibility()
+    }
+
+    fun syncClockVisibility() {
+        if (!::tvClockOverlay.isInitialized) return
+        val dockVisible = ::rightDockOverlay.isInitialized && rightDockOverlay.visibility == View.VISIBLE
+        tvClockOverlay.visibility = if (prefs.showTvClock && !dockVisible) View.VISIBLE else View.GONE
+        browseFragment()?.syncTitleClockSpacing()
     }
 
     private fun closeRightDock() {
@@ -496,6 +645,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         rightDockOverlay.visibility = View.GONE
         tvContainer.descendantFocusability = android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS
         watchFragment()?.setRightDockInset(0)
+        syncClockVisibility()
         stopTtsReading()
         dockReturnFocusView?.takeIf { it.isAttachedToWindow && it.isFocusable }?.let { prev ->
             prev.post { prev.requestFocus() }
@@ -521,9 +671,17 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         if (customTask.isNullOrBlank()) {
             summaryCache.get(item.videoId, provider.id, preset)?.let { cached ->
                 summaryRawText = cached.text
-                tvDockSub.text = "${cached.providerName} (кэш) • BACK — назад"
+                svSumBody.scrollTo(0, 0)
                 renderSummaryBody(cached.text)
-                btnSumDetailed.post { btnSumDetailed.requestFocus() }
+                setDockStatus("${cached.providerName} (кэш) • BACK — назад")
+                val focusBtn = when (preset) {
+                    "tldr" -> btnSumTldr
+                    "detailed" -> btnSumDetailed
+                    "full" -> btnSumFull
+                    "chapters" -> btnSumTimestamps
+                    else -> btnSumDetailed
+                }
+                focusBtn.post { focusBtn.requestFocus() }
                 return
             }
         }
@@ -536,38 +694,65 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             else -> PromptBuilder.FULL_SUMMARY_TASK
         }
 
-        tvDockSub.text = "Загружаю транскрипт YouTube..."
-        tvSumBody.text = "Извлечение субтитров ролика..."
-        btnSumClose.post { btnSumClose.requestFocus() }
+        val reuseSameChat = !provider.isApi && webAiPool.canReuseTranscriptSession(provider.id, item.videoId)
+        svSumBody.scrollTo(0, 0)
+        setDockStatus(
+            if (reuseSameChat) "Продолжаю в текущем чате ${provider.name}..."
+            else "Загружаю транскрипт YouTube..."
+        )
+        tvSumBody.text = if (reuseSameChat) {
+            "Отправляю уточняющий запрос в существующий чат ${provider.name} (транскрипт уже в контексте)..."
+        } else {
+            "Извлечение субтитров ролика..."
+        }
+        val focusBtn = when (preset) {
+            "tldr" -> btnSumTldr
+            "detailed" -> btnSumDetailed
+            "full" -> btnSumFull
+            "chapters" -> btnSumTimestamps
+            else -> btnSumClose
+        }
+        focusBtn.post { focusBtn.requestFocus() }
 
         summaryJob?.cancel()
         summaryJob = lifecycleScope.launch {
-            val tr = withContext(Dispatchers.IO) {
-                YouTubeTranscriptClient.fetchTranscript(
-                    httpClient = streamHttpClient,
-                    innerTubeClient = innerTubeClient,
-                    cookieProvider = { runCatching { CookieManager.getInstance().getCookie("https://www.youtube.com").orEmpty() }.getOrDefault("") },
-                    videoId = item.videoId,
-                    fallbackTitle = item.title,
-                    preferredLang = "ru",
-                    includeTimestamps = prefs.includeTimestamps || preset == "chapters",
-                    translateToTarget = true
+            val fullPrompt: String
+            val useNewChat: Boolean
+            if (reuseSameChat) {
+                fullPrompt = PromptBuilder.buildFollowUpPrompt(taskPrompt)
+                useNewChat = false
+            } else {
+                val cached = cachedTranscriptResult?.takeIf { it.ok && it.videoId == item.videoId }
+                val tr = cached ?: withContext(Dispatchers.IO) {
+                    YouTubeTranscriptClient.fetchTranscript(
+                        httpClient = streamHttpClient,
+                        innerTubeClient = innerTubeClient,
+                        cookieProvider = { runCatching { CookieManager.getInstance().getCookie("https://www.youtube.com").orEmpty() }.getOrDefault("") },
+                        videoId = item.videoId,
+                        fallbackTitle = item.title,
+                        preferredLang = "ru",
+                        includeTimestamps = prefs.includeTimestamps || preset == "chapters",
+                        translateToTarget = true
+                    )
+                }.also { if (it.ok) cachedTranscriptResult = it }
+                if (!tr.ok || tr.text.isBlank()) {
+                    setDockStatus("Субтитры недоступны")
+                    tvSumBody.text = tr.error.ifBlank { "У этого видео нет доступных субтитров для анализа." }
+                    return@launch
+                }
+                fullPrompt = PromptBuilder.buildTranscriptPrompt(
+                    title = tr.title.ifBlank { item.title },
+                    url = item.watchUrl,
+                    transcriptText = tr.text,
+                    userQuestion = taskPrompt
                 )
-            }
-            if (!tr.ok || tr.text.isBlank()) {
-                tvDockSub.text = "Субтитры недоступны"
-                tvSumBody.text = tr.error.ifBlank { "У этого видео нет доступных субтитров для анализа." }
-                return@launch
+                useNewChat = true
             }
 
-            val fullPrompt = PromptBuilder.buildTranscriptPrompt(
-                title = tr.title.ifBlank { item.title },
-                url = item.watchUrl,
-                transcriptText = tr.text,
-                userQuestion = taskPrompt
+            setDockStatus(
+                if (useNewChat) "Отправляю в ${provider.name}..."
+                else "Продолжаю в этом же чате ${provider.name}..."
             )
-
-            tvDockSub.text = "Отправляю в ${provider.name}..."
             val res: WebAiPoolManager.QueryResult = if (provider.isApi) {
                 directApiClient.complete(prefs.apiBaseUrl, prefs.apiKey, prefs.apiModel, fullPrompt).fold(
                     onSuccess = { WebAiPoolManager.QueryResult(ok = true, text = it) },
@@ -577,8 +762,8 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                 webAiPool.queryProvider(
                     provider = provider,
                     promptText = fullPrompt,
-                    newChat = true,
-                    onStatus = { msg -> mainHandler.post { tvDockSub.text = msg } },
+                    newChat = useNewChat,
+                    onStatus = { msg -> mainHandler.post { setDockStatus(msg) } },
                     onPartialText = { part ->
                         mainHandler.post {
                             if (part.isNotBlank()) renderSummaryBody(part)
@@ -588,6 +773,9 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             }
 
             if (res.ok && res.text.isNotBlank()) {
+                if (!provider.isApi) {
+                    webAiPool.markTranscriptSession(provider.id, item.videoId)
+                }
                 summaryRawText = res.text
                 if (customTask.isNullOrBlank()) {
                     summaryCache.put(
@@ -604,11 +792,14 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                         )
                     )
                 }
-                tvDockSub.text = "${provider.name} • BACK — назад"
                 renderSummaryBody(res.text)
+                setDockStatus("${provider.name} • BACK — назад")
                 if (prefs.autoReadTts) speakSummaryText(res.text)
             } else {
-                tvDockSub.text = "Требуется вход / ошибка ${provider.name}"
+                if (!provider.isApi) {
+                    webAiPool.clearTranscriptSession(provider.id)
+                }
+                setDockStatus("Требуется вход / ошибка ${provider.name}")
                 tvSumBody.text = res.error.ifBlank { "Откройте «📱 Режим смартфона» и войдите в ${provider.name}, либо укажите Direct API Key в Настройках." }
             }
         }
@@ -620,18 +811,21 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         }
         summaryVideo = item
         summaryPreset = "transcript"
+        updatePresetChips("transcript")
         dockActionsPane.visibility = View.GONE
         dockReaderPane.visibility = View.VISIBLE
         rightDockOverlay.visibility = View.VISIBLE
         tvContainer.descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
         applyRightDockSize()
         tvDockTitle.text = "📄 Транскрипт: ${item.title}"
-        tvDockSub.text = "Загрузка текста субтитров..."
+        svSumBody.scrollTo(0, 0)
+        setDockStatus("Загрузка текста субтитров...")
         tvSumBody.text = "Загрузка..."
-        btnSumClose.post { btnSumClose.requestFocus() }
+        btnSumTranscript.post { btnSumTranscript.requestFocus() }
         summaryJob?.cancel()
         summaryJob = lifecycleScope.launch {
-            val tr = withContext(Dispatchers.IO) {
+            val cached = cachedTranscriptResult?.takeIf { it.ok && it.videoId == item.videoId }
+            val tr = cached ?: withContext(Dispatchers.IO) {
                 YouTubeTranscriptClient.fetchTranscript(
                     httpClient = streamHttpClient,
                     innerTubeClient = innerTubeClient,
@@ -642,13 +836,13 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                     includeTimestamps = prefs.includeTimestamps,
                     translateToTarget = true
                 )
-            }
+            }.also { if (it.ok) cachedTranscriptResult = it }
             if (tr.ok) {
                 summaryRawText = tr.text
-                tvDockSub.text = "${tr.language} (${tr.source})"
                 renderSummaryBody(tr.text)
+                setDockStatus("${tr.language} (${tr.source})")
             } else {
-                tvDockSub.text = "Ошибка"
+                setDockStatus("Ошибка")
                 tvSumBody.text = tr.error
             }
         }
@@ -668,6 +862,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             },
             onUrlClick = { _ -> }
         )
+        svSumBody.post { updateSumScrollStatus() }
     }
 
     private fun updatePresetChips(preset: String) {
@@ -688,18 +883,156 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun showAskDialog(item: YouTubeFeedParser.NativeVideoItem) {
+        val dm = resources.displayMetrics
+        val pad = (12 * dm.density).toInt()
+        val gap = (6 * dm.density).toInt()
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, pad)
+            setBackgroundColor(0xFF0B1120.toInt())
+        }
         val et = EditText(this).apply {
-            hint = "Ваш вопрос по этому видео..."
-            setPadding(24, 18, 24, 18)
+            hint = "Вопрос по ролику (голосом 🎤, с кнопок ниже или с телефона QR)..."
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEND
+            maxLines = 3
+            setBackgroundResource(R.drawable.tv_input_bg)
+            setTextColor(ContextCompat.getColor(this@TvMainActivity, R.color.tv_text_primary))
+            setHintTextColor(ContextCompat.getColor(this@TvMainActivity, R.color.tv_text_secondary))
+            setPadding(pad, (8 * dm.density).toInt(), pad, (8 * dm.density).toInt())
+        }
+        activeDialogEditText = java.lang.ref.WeakReference(et)
+
+        lateinit var dlg: AlertDialog
+        val submitAsk = {
+            val q = et.text?.toString()?.trim().orEmpty()
+            if (q.isNotBlank()) {
+                dlg.dismiss()
+                summarizeVideo(item, "ask", customTask = q)
+            } else {
+                toast("Сначала введите или надиктуйте вопрос")
+            }
+        }
+
+        val toolsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, gap, 0, gap)
+        }
+        fun makeToolBtn(label: String, colorRes: Int = R.color.tv_text_primary): Button =
+            Button(this).apply {
+                text = label
+                isAllCaps = false
+                textSize = 12f
+                minWidth = 0
+                minHeight = 0
+                setPadding((10 * dm.density).toInt(), (6 * dm.density).toInt(), (10 * dm.density).toInt(), (6 * dm.density).toInt())
+                setBackgroundResource(R.drawable.tv_button_bg)
+                setTextColor(ContextCompat.getColor(this@TvMainActivity, colorRes))
+                layoutParams = LinearLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                    (36 * dm.density).toInt()
+                ).apply { marginEnd = gap }
+            }
+
+        val btnSend = makeToolBtn("✅ Спросить", R.color.tv_success)
+        val btnVoiceAsk = makeToolBtn("🎤 Голосом (RU)", R.color.tv_focus)
+        val btnToggleKbd = makeToolBtn("⌨ Скрыть клав.", R.color.tv_focus)
+        val btnQr = makeToolBtn("📱 QR с телефона")
+        val btnPresets = makeToolBtn("💡 Готовые")
+
+        val keyboardView = TvOnScreenKeyboard.build(this, et) { submitAsk() }
+
+        btnSend.setOnClickListener { submitAsk() }
+        btnVoiceAsk.setOnClickListener {
+            val before = et.text?.toString()?.trim().orEmpty()
+            launchVoiceSearch(
+                statusView = btnVoiceAsk,
+                onPartial = { partial ->
+                    if (partial.isNotBlank()) {
+                        val txt = if (before.isBlank()) partial else "$before $partial"
+                        et.setText(txt)
+                        et.setSelection(txt.length)
+                    }
+                },
+                onResult = { spoken ->
+                    val txt = if (before.isBlank()) spoken else "$before $spoken"
+                    et.setText(txt)
+                    et.setSelection(txt.length)
+                }
+            )
+        }
+        btnToggleKbd.setOnClickListener {
+            val show = keyboardView.visibility != View.VISIBLE
+            keyboardView.visibility = if (show) View.VISIBLE else View.GONE
+            btnToggleKbd.text = if (show) "⌨ Скрыть клав." else "⌨ Рус. кнопки"
+        }
+        btnQr.setOnClickListener { showRemoteInputQrDialog() }
+        btnPresets.setOnClickListener {
+            val presets = arrayOf(
+                "🎯 Какие главные выводы, цифры и факты в ролике?",
+                "⚖ Какие аргументы ЗА и ПРОТИВ приводит автор?",
+                "💡 Что автор советует делать на практике?",
+                "❓ Что осталось недосказанным или спорным в этой теме?"
+            )
+            AlertDialog.Builder(this)
+                .setTitle("Выберите готовый вопрос")
+                .setItems(presets) { _, i ->
+                    dlg.dismiss()
+                    summarizeVideo(item, "ask", customTask = presets[i].substringAfter(" "))
+                }
+                .show()
+        }
+
+        toolsRow.addView(btnSend)
+        toolsRow.addView(btnVoiceAsk)
+        toolsRow.addView(btnToggleKbd)
+        toolsRow.addView(btnQr)
+        toolsRow.addView(btnPresets)
+
+        et.setOnEditorActionListener { _, actionId, ev ->
+            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEND ||
+                actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE ||
+                ev?.keyCode == KeyEvent.KEYCODE_ENTER
+            ) {
+                submitAsk()
+                true
+            } else false
+        }
+
+        box.addView(et)
+        box.addView(toolsRow)
+        box.addView(keyboardView)
+
+        dlg = AlertDialog.Builder(this)
+            .setTitle("💬 Спросить ИИ о видео")
+            .setView(box)
+            .create()
+        dlg.setOnDismissListener {
+            runCatching { speechRecognizer?.cancel() }
+            if (activeDialogEditText?.get() === et) activeDialogEditText = null
+        }
+        dlg.show()
+        btnVoiceAsk.post { btnVoiceAsk.requestFocus() }
+    }
+
+    private fun showRemoteInputQrDialog() {
+        if (!prefs.debugAllowLan) {
+            prefs.debugAllowLan = true
+            TelemetryKeepAliveService.restartServer(this, prefs)
+        }
+        val lanIp = LanDiscoveryBeacon.findPhysicalLanIps().firstOrNull() ?: "127.0.0.1"
+        val remoteUrl = QrCodeHelper.buildRemoteCompanionUrl(lanIp, prefs.debugServerPort, prefs.ensureDebugToken())
+        val bmp = QrCodeHelper.renderQrBitmap(remoteUrl, 340)
+        val iv = android.widget.ImageView(this).apply {
+            setImageBitmap(bmp)
+            setPadding(24, 20, 24, 12)
         }
         AlertDialog.Builder(this)
-            .setTitle("Спросить ИИ о видео")
-            .setView(et)
-            .setPositiveButton("Спросить") { _, _ ->
-                val q = et.text?.toString()?.trim().orEmpty()
-                if (q.isNotBlank()) summarizeVideo(item, "ask", customTask = q)
-            }
-            .setNegativeButton("Отмена", null)
+            .setTitle("📱 Ввести / надиктовать с телефона")
+            .setMessage("Отсканируйте QR телефоном — текст с клавиатуры или микрофона смартфона сразу вставится в поле вопроса.\n$remoteUrl")
+            .setView(iv)
+            .setPositiveButton("Закрыть", null)
             .show()
     }
 
@@ -712,15 +1045,447 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             .show()
     }
 
+    fun showAddToPlaylistDialog(item: YouTubeFeedParser.NativeVideoItem) {
+        toast("Загружаю ваши плейлисты YouTube...")
+        lifecycleScope.launch {
+            val res = withContext(Dispatchers.IO) { innerTubeClient.fetchPlaylists() }
+            val lists = res.getOrNull()?.playlists.orEmpty().ifEmpty {
+                YouTubeInnerTubeClient.defaultSystemPlaylists()
+            }
+            val labels = lists.map { pl ->
+                val badge = if (pl.playlistId == "WL") "🕒 " else if (pl.playlistId == "LL") "👍 " else "📂 "
+                val cnt = pl.countText.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+                "$badge${pl.title}$cnt"
+            } + "➕ Создать новый плейлист..."
+            AlertDialog.Builder(this@TvMainActivity)
+                .setTitle("Сохранить в плейлист YouTube")
+                .setItems(labels.toTypedArray()) { _, idx ->
+                    if (idx == lists.size) {
+                        val et = EditText(this@TvMainActivity).apply {
+                            hint = "Название нового плейлиста"
+                            setPadding(24, 18, 24, 18)
+                        }
+                        AlertDialog.Builder(this@TvMainActivity)
+                            .setTitle("Новый плейлист YouTube")
+                            .setView(et)
+                            .setPositiveButton("Создать и сохранить") { _, _ ->
+                                val name = et.text?.toString()?.trim().orEmpty()
+                                if (name.isNotBlank()) {
+                                    lifecycleScope.launch {
+                                        val cr = withContext(Dispatchers.IO) {
+                                            innerTubeClient.createPlaylistWithVideo(name, item.videoId)
+                                        }
+                                        cr.onSuccess {
+                                            toast("Создан плейлист «$name» и видео добавлено")
+                                            browseFragment()?.loadAllFeeds()
+                                        }.onFailure { err ->
+                                            toast("Ошибка: ${err.message}")
+                                        }
+                                    }
+                                }
+                            }
+                            .setNegativeButton("Отмена", null)
+                            .show()
+                    } else {
+                        val picked = lists[idx]
+                        lifecycleScope.launch {
+                            val addRes = withContext(Dispatchers.IO) {
+                                innerTubeClient.addVideoToPlaylist(picked.playlistId, item.videoId)
+                            }
+                            addRes.onSuccess {
+                                toast("Добавлено в «${picked.title}»")
+                            }.onFailure { err ->
+                                toast("Ошибка добавления: ${err.message}")
+                            }
+                        }
+                    }
+                }
+                .setNegativeButton("Отмена", null)
+                .show()
+        }
+    }
+
+    fun showWatchVideoSettingsDialog(wf: TvWatchFragment) {
+        val player = wf.webPlayer ?: return
+        val ccState = if (player.captionsEnabled) "Вкл (${player.activeCaptionLang.ifBlank { "авто" }})" else "Выкл"
+        val ttsState = if (prefs.liveSubtitleTtsEnabled) "Вкл (${prefs.liveTtsTargetLang.uppercase()})" else "Выкл"
+        val audioName = player.activeAudioTrackName.ifBlank {
+            if (player.availableAudioTracks.size > 1) "${player.availableAudioTracks.size} дорожек" else "Оригинал"
+        }
+        val vbTxt = when {
+            player.voiceBoostEnabled -> if (player.voiceBoostState == 0) "Вкл" else "Вкл (если доступно)"
+            else -> "Выкл"
+        }
+        val drcTxt = when {
+            player.stableVolumeEnabled -> if (player.hasDrcTrack || player.drcState == 0) "Вкл" else "Вкл (если доступно)"
+            else -> "Выкл"
+        }
+        val sleepTxt = wf.sleepTimerSummary()
+        val loopTxt = if (player.isLooping) "Вкл" else "Выкл"
+        val autoNextTxt = if (prefs.watchAutoplayNext) "Вкл" else "Выкл"
+        val clockTxt = if (prefs.showTvClock) "Вкл" else "Выкл"
+
+        val items = arrayOf(
+            "📢 Усиление голоса: $vbTxt",
+            "🔉 Постоянный уровень громкости: $drcTxt",
+            "🗣 Звуковая дорожка: $audioName",
+            "💬 Субтитры: $ccState",
+            "🌐 Язык субтитров (${player.availableCaptionTracks.size} дост.)",
+            "📝 Параметры субтитров (размер: ${player.captionScalePercent}%)",
+            "⏱ Автовыключение: $sleepTxt",
+            "⚡ Скорость воспроизведения: ${String.format(Locale.US, "%.2gx", player.currentRate).replace(".00x", "x")}",
+            "📺 Качество: ${NativeWebVideoPlayer.formatQualityLabel(player.currentQuality)}",
+            "🔁 Повтор видео: $loopTxt",
+            "⏭ Автовоспроизведение: $autoNextTxt",
+            "📑 Главы ролика",
+            "👍 Лайк / 🔔 Подписка / 📂 В плейлист",
+            "🗣 Живая TTS-озвучка субтитров: $ttsState (${prefs.liveTtsOrigVolumePercent}% ориг.)",
+            "🌐 Язык и голос TTS (${prefs.liveTtsTargetLang.uppercase()})",
+            "📱 Поделиться ссылкой (QR-код)",
+            "🕒 Часы в правом углу: $clockTxt",
+            if (player.isFullscreen) "◫ Выйти из полного экрана" else "⛶ На весь экран (панель скроется через 4с)"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("⚙ Настройки видео (YouTube ПК)")
+            .setItems(items) { _, idx ->
+                when (idx) {
+                    0 -> {
+                        val next = !prefs.voiceBoostEnabled
+                        prefs.voiceBoostEnabled = next
+                        player.setVoiceBoost(next)
+                        toast(if (next) "📢 Усиление голоса включено" else "📢 Усиление голоса выключено")
+                    }
+                    1 -> {
+                        val next = !prefs.stableVolumeEnabled
+                        prefs.stableVolumeEnabled = next
+                        player.setStableVolume(next)
+                        toast(if (next) "🔉 Постоянный уровень громкости включён" else "🔉 Постоянный уровень громкости выключен")
+                    }
+                    2 -> showAudioTrackPicker(player)
+                    3 -> {
+                        val on = player.toggleCaptions()
+                        toast(if (on) "💬 Субтитры включены" else "💬 Субтитры выключены")
+                    }
+                    4 -> showCaptionTrackPicker(player)
+                    5 -> showCaptionScalePicker(player)
+                    6 -> showSleepTimerDialog(wf)
+                    7 -> showPlaybackSpeedPicker(player)
+                    8 -> wf.openQualityPickerFromSettings()
+                    9 -> {
+                        val on = player.toggleLoop()
+                        toast(if (on) "🔁 Повтор видео включён" else "🔁 Повтор выключен")
+                    }
+                    10 -> {
+                        val next = !prefs.watchAutoplayNext
+                        prefs.watchAutoplayNext = next
+                        player.setAutonavEnabled(next)
+                        toast(if (next) "⏭ Автовоспроизведение включено" else "⏭ Автовоспроизведение выключено")
+                    }
+                    11 -> showChaptersPicker(wf, player)
+                    12 -> showLikeSubscribeMenu(wf)
+                    13 -> {
+                        toggleOrConfigureLiveTts(wf.activeVideo, wf.activeCues)
+                        wf.syncTtsButtonUi()
+                    }
+                    14 -> showTtsHubMenu(wf)
+                    15 -> wf.activeVideo?.let { showShareQrDialog(it) }
+                    16 -> {
+                        prefs.showTvClock = !prefs.showTvClock
+                        syncClockVisibility()
+                        toast(if (prefs.showTvClock) "🕒 Часы в углу включены" else "🕒 Часы скрыты")
+                    }
+                    17 -> player.setFullscreen(!player.isFullscreen)
+                }
+            }
+            .setNegativeButton("Закрыть", null)
+            .show()
+    }
+
+    private fun showAudioTrackPicker(player: NativeWebVideoPlayer) {
+        val tracks = player.availableAudioTracks
+        if (tracks.size <= 1) {
+            toast("YouTube отдал 1 дорожку для этого видео (для перевода используйте 🗣 Живую TTS-озвучку)")
+            return
+        }
+        val labels = tracks.map { t ->
+            t.displayName + if (t.isActive) " ✓" else ""
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("🗣 Звуковая дорожка")
+            .setItems(labels) { _, idx ->
+                player.setAudioTrack(idx)
+                toast("🗣 Дорожка: ${tracks[idx].displayName}")
+            }
+            .show()
+    }
+
+    private fun showSleepTimerDialog(wf: TvWatchFragment) {
+        val options = listOf(
+            0 to "Выкл",
+            10 to "10 минут",
+            15 to "15 минут",
+            20 to "20 минут",
+            30 to "30 минут",
+            45 to "45 минут",
+            60 to "1 час",
+            -1 to "По окончании видео"
+        )
+        val cur = when {
+            wf.sleepTimerEndOfVideo -> -1
+            wf.sleepTimerRemainingMin > 0 -> wf.sleepTimerRemainingMin
+            else -> 0
+        }
+        val labels = options.map { (min, label) ->
+            val checked = (min == 0 && cur == 0) || (min < 0 && cur < 0) || (min > 0 && cur > 0 && kotlin.math.abs(cur - min) <= 2)
+            label + if (checked) " ✓" else ""
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("⏱ Автовыключение (Таймер сна)")
+            .setItems(labels) { _, idx ->
+                val (min, label) = options[idx]
+                wf.setSleepTimer(min)
+                toast("⏱ Автовыключение: $label")
+            }
+            .show()
+    }
+
+    private fun showPlaybackSpeedPicker(player: NativeWebVideoPlayer) {
+        val rates = listOf(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
+        val labels = rates.map { r ->
+            val lbl = if (r == 1.0f) "Обычная (1x)" else "${String.format(Locale.US, "%.2gx", r).replace(".00x", "x")}"
+            lbl + if (kotlin.math.abs(r - player.currentRate) < 0.04f) " ✓" else ""
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("⚡ Скорость воспроизведения")
+            .setItems(labels) { _, idx ->
+                val chosen = rates[idx]
+                player.setSpeed(chosen)
+                toast("⚡ Скорость: ${labels[idx].removeSuffix(" ✓")}")
+            }
+            .show()
+    }
+
+    private fun showCaptionScalePicker(player: NativeWebVideoPlayer) {
+        val scales = listOf(85, 100, 115, 140, 165)
+        val labels = scales.map { s ->
+            when (s) {
+                85 -> "Мелкий (85%)"
+                100 -> "Обычный (100%)"
+                115 -> "Крупный ТВ (115%)"
+                140 -> "Очень крупный (140%)"
+                else -> "Максимальный (165%)"
+            } + if (s == player.captionScalePercent) " ✓" else ""
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("📝 Размер субтитров")
+            .setItems(labels) { _, idx ->
+                val sc = scales[idx]
+                prefs.captionScalePercent = sc
+                player.setCaptionScalePercent(sc)
+                toast("📝 Размер субтитров: $sc%")
+            }
+            .show()
+    }
+
+    private fun showChaptersPicker(wf: TvWatchFragment, player: NativeWebVideoPlayer) {
+        val official = wf.activeChaptersList
+        val fallback = if (official.isEmpty()) {
+            MarkdownFormatter.extractChapters(wf.descriptionText).map {
+                YouTubeFeedParser.VideoChapterMarker(it.label, it.seconds * 1000L)
+            }
+        } else official
+        if (fallback.isEmpty()) {
+            toast("В этом видео и описании не найдены главы")
+            return
+        }
+        val labels = fallback.map { ch ->
+            "[${NativeWebVideoPlayer.formatMs(ch.startMs)}] ${ch.title}"
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("📑 Главы ролика (${fallback.size})")
+            .setItems(labels) { _, idx ->
+                val ch = fallback[idx]
+                player.seekToMs(ch.startMs)
+                toast("⏩ ${NativeWebVideoPlayer.formatMs(ch.startMs)} • ${ch.title}")
+            }
+            .show()
+    }
+
+    private fun showLikeSubscribeMenu(wf: TvWatchFragment) {
+        val vid = wf.activeVideo ?: return
+        val cid = wf.activeChannelId
+        val items = mutableListOf(
+            "👍 Нравится (добавить в «Понравившиеся»)",
+            "📂 Сохранить в плейлист YouTube...",
+            "⭐ Сохранить в локальное Избранное"
+        )
+        if (cid.isNotBlank()) {
+            items += "🔔 Подписаться на канал (${vid.channelName.ifBlank { cid }})"
+            items += "🔕 Отписаться от канала"
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Взаимодействие с видео")
+            .setItems(items.toTypedArray()) { _, idx ->
+                when (idx) {
+                    0 -> lifecycleScope.launch {
+                        val r = withContext(Dispatchers.IO) { innerTubeClient.addVideoToPlaylist("LL", vid.videoId) }
+                        r.onSuccess { toast("👍 Добавлено в Понравившиеся") }
+                            .onFailure { toast("Ошибка: ${it.message}") }
+                    }
+                    1 -> showAddToPlaylistDialog(vid)
+                    2 -> {
+                        prefs.addBookmark(vid.title, vid.watchUrl)
+                        browseFragment()?.refreshStaticRows()
+                        toast("⭐ Сохранено в Избранное")
+                    }
+                    3 -> if (cid.isNotBlank()) lifecycleScope.launch {
+                        val r = withContext(Dispatchers.IO) { innerTubeClient.subscribeChannel(cid, true) }
+                        r.onSuccess { toast("🔔 Подписка оформлена") }
+                            .onFailure { toast("Ошибка подписки: ${it.message}") }
+                    }
+                    4 -> if (cid.isNotBlank()) lifecycleScope.launch {
+                        val r = withContext(Dispatchers.IO) { innerTubeClient.subscribeChannel(cid, false) }
+                        r.onSuccess { toast("🔕 Вы отписались") }
+                            .onFailure { toast("Ошибка: ${it.message}") }
+                    }
+                }
+            }
+            .show()
+    }
+
+    private fun showTtsHubMenu(wf: TvWatchFragment) {
+        val opts = arrayOf(
+            "🌐 Язык озвучки TTS (${prefs.liveTtsTargetLang.uppercase()})",
+            "👨/👩 Голос озвучки TTS",
+            "🎚 Громкость оригинала при TTS (${prefs.liveTtsOrigVolumePercent}%)"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Настройки TTS-озвучки")
+            .setItems(opts) { _, idx ->
+                when (idx) {
+                    0 -> showTtsLanguagePicker(wf)
+                    1 -> showTvVoiceSettingsDialog()
+                    2 -> showTtsMixSettingsDialog()
+                }
+            }
+            .show()
+    }
+
+    private fun showShareQrDialog(item: YouTubeFeedParser.NativeVideoItem) {
+        val bmp = QrCodeHelper.renderQrBitmap(item.watchUrl, 360)
+        val iv = android.widget.ImageView(this).apply {
+            setImageBitmap(bmp)
+            setPadding(24, 24, 24, 12)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("QR-код ссылки на видео")
+            .setMessage(item.watchUrl)
+            .setView(iv)
+            .setPositiveButton("Закрыть", null)
+            .show()
+    }
+
+    private fun showCaptionTrackPicker(player: NativeWebVideoPlayer) {
+        val tracks = player.availableCaptionTracks
+        if (tracks.isEmpty()) {
+            toast("Встроенные дорожки ещё загружаются или отсутствуют; пробуем переключить RU/EN")
+            val fallbacks = listOf("ru", "en", "uk", "de", "es")
+            AlertDialog.Builder(this)
+                .setTitle("Язык субтитров плеера")
+                .setItems(fallbacks.map { it.uppercase() }.toTypedArray()) { _, i ->
+                    player.setCaptionsEnabled(true, fallbacks[i])
+                    toast("💬 Субтитры: ${fallbacks[i].uppercase()}")
+                }
+                .setNegativeButton("Выключить") { _, _ -> player.setCaptionsEnabled(false) }
+                .show()
+            return
+        }
+        val labels = listOf("✕ Выключить субтитры") + tracks.map {
+            "${it.languageName} (${it.languageCode})" + if (player.captionsEnabled && it.languageCode == player.activeCaptionLang) " ✓" else ""
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Язык субтитров плеера")
+            .setItems(labels.toTypedArray()) { _, idx ->
+                if (idx == 0) {
+                    player.setCaptionsEnabled(false)
+                    toast("💬 Субтитры выключены")
+                } else {
+                    val tr = tracks[idx - 1]
+                    player.setCaptionsEnabled(true, tr.languageCode)
+                    toast("💬 Субтитры: ${tr.languageName}")
+                }
+            }
+            .show()
+    }
+
+    private fun showTtsLanguagePicker(wf: TvWatchFragment) {
+        val langs = listOf("ru" to "Русский (RU)", "en" to "English (EN)", "uk" to "Українська (UK)", "de" to "Deutsch (DE)", "es" to "Español (ES)", "fr" to "Français (FR)")
+        val cur = prefs.liveTtsTargetLang.lowercase()
+        val labels = langs.map { (code, name) -> name + if (code == cur) " ✓" else "" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Язык озвучки субтитров (TTS)")
+            .setItems(labels) { _, idx ->
+                val picked = langs[idx].first
+                prefs.liveTtsTargetLang = picked
+                tts?.language = Locale(picked)
+                liveSubVideoId = ""
+                wf.syncTtsButtonUi()
+                toast("🗣 Язык озвучки: ${langs[idx].second}")
+            }
+            .show()
+    }
+
+    private fun showTtsMixSettingsDialog() {
+        val origVols = listOf(0, 10, 25, 50, 100)
+        val labels = origVols.map { v ->
+            val desc = if (v == 0) "0% (оригинал выключен)" else "$v% громкости оригинала"
+            desc + if (v == prefs.liveTtsOrigVolumePercent) " ✓" else ""
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Громкость оригинала при TTS-озвучке")
+            .setItems(labels) { _, idx ->
+                prefs.liveTtsOrigVolumePercent = origVols[idx]
+                toast("🎚 Громкость оригинала при озвучке: ${origVols[idx]}%")
+            }
+            .show()
+    }
+
     fun showTextInfoDialog(title: String, bodyText: String) {
-        val sv = ScrollView(this).apply { setPadding(24, 16, 24, 16) }
+        val sv = ScrollView(this).apply {
+            setPadding(24, 16, 24, 16)
+            setBackgroundResource(R.drawable.tv_scroll_bg)
+            descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            isFocusable = true
+            isFocusableInTouchMode = true
+            isVerticalScrollBarEnabled = true
+        }
         val tv = TextView(this).apply {
             text = bodyText
             textSize = 14f
+            isFocusable = false
             setTextColor(ContextCompat.getColor(this@TvMainActivity, R.color.tv_text_primary))
             setLineSpacing(4f, 1.15f)
         }
         sv.addView(tv)
+        sv.setOnKeyListener { _, keyCode, ev ->
+            if (ev.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
+            val step = maxOf((sv.height * 0.55f).toInt(), 160)
+            when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_PAGE_DOWN -> {
+                    if (sv.canScrollVertically(1)) {
+                        sv.smoothScrollBy(0, step)
+                        true
+                    } else false
+                }
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_PAGE_UP -> {
+                    if (sv.canScrollVertically(-1)) {
+                        sv.smoothScrollBy(0, -step)
+                        true
+                    } else false
+                }
+                else -> false
+            }
+        }
         AlertDialog.Builder(this)
             .setTitle(title)
             .setView(sv)
@@ -738,11 +1503,13 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         val etApiModel = EditText(this).apply { hint = "API Model"; setText(prefs.apiModel) }
         val cbAutoTts = CheckBox(this).apply { text = "Автоозвучка ответов ИИ"; isChecked = prefs.autoReadTts }
         val cbDuck = CheckBox(this).apply { text = "Приглушать видео при TTS-дубляже"; isChecked = prefs.liveTtsDuckVideo }
+        val cbClock = CheckBox(this).apply { text = "🕒 Показывать часы в верхнем правом углу"; isChecked = prefs.showTvClock }
+        val cbAutoNext = CheckBox(this).apply { text = "⏭ Автопереход к следующему видео"; isChecked = prefs.watchAutoplayNext }
         val cbLan = CheckBox(this).apply { text = "Разрешить LAN/OTA (:8778)"; isChecked = prefs.debugAllowLan }
         val tok = prefs.ensureDebugToken()
         val tvTok = TextView(this).apply { text = "OTA токен (:8778): ${tok.take(12)}..."; textSize = 12f }
 
-        listOf(etApiUrl, etApiKey, etApiModel, cbAutoTts, cbDuck, cbLan, tvTok).forEach { wrap.addView(it) }
+        listOf(etApiUrl, etApiKey, etApiModel, cbAutoTts, cbDuck, cbClock, cbAutoNext, cbLan, tvTok).forEach { wrap.addView(it) }
 
         val scroll = ScrollView(this).apply { addView(wrap) }
         AlertDialog.Builder(this)
@@ -754,6 +1521,9 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                 prefs.apiModel = etApiModel.text.toString()
                 prefs.autoReadTts = cbAutoTts.isChecked
                 prefs.liveTtsOrigVolumePercent = if (cbDuck.isChecked) 10 else 100
+                prefs.showTvClock = cbClock.isChecked
+                prefs.watchAutoplayNext = cbAutoNext.isChecked
+                syncClockVisibility()
                 val lanChanged = prefs.debugAllowLan != cbLan.isChecked
                 prefs.debugAllowLan = cbLan.isChecked
                 if (lanChanged) TelemetryKeepAliveService.restartServer(this, prefs)
@@ -824,16 +1594,111 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         finish()
     }
 
-    fun launchVoiceSearch(onResult: (String) -> Unit) {
-        voiceCallback = onResult
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+    fun launchVoiceSearch(
+        statusView: Button? = null,
+        onPartial: ((String) -> Unit)? = null,
+        onResult: (String) -> Unit
+    ) {
+        val originalLabel = statusView?.text?.toString() ?: ""
+        val fallbackIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "Произнесите запрос...")
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ru-RU")
+            putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, true)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Говорите по-русски...")
         }
-        runCatching { voiceLauncher.launch(intent) }.onFailure {
-            voiceCallback = null
-            toast("Голосовой поиск недоступен на этом устройстве")
+
+        fun launchSystemActivity() {
+            voiceCallback = onResult
+            TelemetryLogBuffer.record("VOICE", "Launching ACTION_RECOGNIZE_SPEECH activity (ru-RU)")
+            runCatching { voiceLauncher.launch(fallbackIntent) }.onFailure { err ->
+                voiceCallback = null
+                TelemetryLogBuffer.record("VOICE", "voiceLauncher error: ${err.message}", isError = true)
+                toast("Голосовой поиск недоступен на этом устройстве")
+            }
+        }
+
+        fun startInProcessSpeech() {
+            if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+                TelemetryLogBuffer.record("VOICE", "In-process SpeechRecognizer unavailable, using Intent")
+                launchSystemActivity()
+                return
+            }
+            runCatching { speechRecognizer?.destroy() }
+            val sr = SpeechRecognizer.createSpeechRecognizer(this)
+            speechRecognizer = sr
+            sr.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {
+                    TelemetryLogBuffer.record("VOICE", "SpeechRecognizer ready (ru-RU)")
+                    statusView?.text = "🔴 Слушаю..."
+                    toast("🎤 Говорите по-русски...")
+                }
+
+                override fun onBeginningOfSpeech() = Unit
+                override fun onRmsChanged(rmsdB: Float) = Unit
+                override fun onBufferReceived(buffer: ByteArray?) = Unit
+                override fun onEndOfSpeech() {
+                    if (statusView != null && originalLabel.isNotBlank()) statusView.text = originalLabel
+                }
+
+                override fun onError(error: Int) {
+                    if (statusView != null && originalLabel.isNotBlank()) statusView.text = originalLabel
+                    TelemetryLogBuffer.record("VOICE", "SpeechRecognizer onError=$error", isError = true)
+                    if (error == SpeechRecognizer.ERROR_CLIENT ||
+                        error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ||
+                        error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
+                    ) {
+                        launchSystemActivity()
+                    } else if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                        toast("Речь не услышана. Нажмите ещё раз или наберите на клавиатуре ниже.")
+                    } else {
+                        launchSystemActivity()
+                    }
+                }
+
+                override fun onResults(results: Bundle?) {
+                    if (statusView != null && originalLabel.isNotBlank()) statusView.text = originalLabel
+                    val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull()?.trim().orEmpty()
+                    TelemetryLogBuffer.record("VOICE", "SpeechRecognizer onResults len=${spoken.length}")
+                    if (spoken.isNotBlank()) {
+                        onResult(spoken)
+                    } else {
+                        toast("Не удалось распознать речь — попробуйте снова")
+                    }
+                }
+
+                override fun onPartialResults(partialResults: Bundle?) {
+                    val part = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull()?.trim().orEmpty()
+                    if (part.isNotBlank()) onPartial?.invoke(part)
+                }
+
+                override fun onEvent(eventType: Int, params: Bundle?) = Unit
+            })
+            val srIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ru-RU")
+                putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, true)
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
+            }
+            sr.startListening(srIntent)
+        }
+
+        val hasAudioPerm = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (hasAudioPerm) {
+            startInProcessSpeech()
+        } else {
+            TelemetryLogBuffer.record("VOICE", "Requesting RECORD_AUDIO runtime permission")
+            voicePermCallback = {
+                val nowGranted = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+                    PackageManager.PERMISSION_GRANTED
+                if (nowGranted) startInProcessSpeech() else launchSystemActivity()
+            }
+            voicePermLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
 
@@ -997,8 +1862,8 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
     }
 
-    private fun loadAsset(name: String): String =
-        runCatching { assets.open("js/$name").bufferedReader().use { it.readText() } }.getOrDefault("")
+    private fun loadAsset(path: String): String =
+        runCatching { assets.open(path).bufferedReader().use { it.readText() } }.getOrDefault("")
 
     private fun <T> runOnMainBlocking(block: () -> T): T {
         if (Looper.myLooper() == Looper.getMainLooper()) return block()
@@ -1064,7 +1929,8 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         override fun typeTextInActive(text: String, submit: Boolean): JSONObject {
             val res = CompletableDeferred<JSONObject>()
             mainHandler.post {
-                val et = window?.decorView?.findFocus() as? EditText
+                val et = (window?.decorView?.findFocus() as? EditText)
+                    ?: activeDialogEditText?.get()?.takeIf { it.isAttachedToWindow }
                 if (et != null) {
                     et.setText(text)
                     et.setSelection(text.length)

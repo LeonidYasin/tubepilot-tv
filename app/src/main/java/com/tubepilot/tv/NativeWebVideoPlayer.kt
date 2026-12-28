@@ -47,10 +47,22 @@ class NativeWebVideoPlayer(
     private val onFullscreenToggleRequested: (Boolean) -> Unit,
     private val onRequestQualityPicker: (List<String>, String, (String) -> Unit) -> Unit,
     private val onPlaybackEnded: () -> Unit,
-    private val btnSound: Button? = null
+    private val btnSound: Button? = null,
+    private val btnCaptions: Button? = null
 ) {
+    data class CaptionTrack(
+        val languageCode: String,
+        val languageName: String
+    )
+
+    data class AudioTrackOption(
+        val index: Int,
+        val displayName: String,
+        val isActive: Boolean
+    )
+
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val speeds = floatArrayOf(0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
+    private val speeds = floatArrayOf(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
 
     var activeVideoId: String = ""
         private set
@@ -66,13 +78,47 @@ class NativeWebVideoPlayer(
         private set
     var currentQuality: String = "auto"
         private set
+    var captionsEnabled: Boolean = false
+        private set
+    var domCaptionsVisible: Boolean = false
+        private set
+    var activeCaptionLang: String = ""
+        private set
+    var captionScalePercent: Int = 115
+        private set
+    var availableCaptionTracks: List<CaptionTrack> = emptyList()
+        private set
+    var availableAudioTracks: List<AudioTrackOption> = emptyList()
+        private set
+    var activeAudioTrackName: String = ""
+        private set
+    var voiceBoostEnabled: Boolean = false
+        private set
+    var voiceBoostState: Int = 1
+        private set
+    var stableVolumeEnabled: Boolean = true
+        private set
+    var drcState: Int = 1
+        private set
+    var hasDrcTrack: Boolean = false
+        private set
+    var isLooping: Boolean = false
+        private set
+    private var onCaptionsChangedListener: ((enabled: Boolean, langCode: String) -> Unit)? = null
     private var availableQualities: List<String> = emptyList()
     private var userScrubbing = false
     private var pendingVolume: Float = 1.0f
     private var userExplicitMute: Boolean = false
     private var lastAutoPlayAttemptMs: Long = 0L
+    private var endedNotifiedForVideoId: String = ""
 
     private val hideFlashRunnable = Runnable { tvSeekFlash.visibility = View.GONE }
+    private val hideControlsRunnable = Runnable {
+        if (isFullscreen && isPlaying) {
+            controlsBar.visibility = View.GONE
+            if (captionsEnabled) updateCaptionStyleCssOnly()
+        }
+    }
 
     private val pollRunnable = object : Runnable {
         override fun run() {
@@ -131,12 +177,19 @@ class NativeWebVideoPlayer(
                 if (AdTrackBlocker.shouldBlockUrl(u)) {
                     AdTrackBlocker.incrementBlocked()
                     val mime = if (AdTrackBlocker.isJavaScriptUrl(u)) "application/javascript" else "text/plain"
+                    val origin = request?.requestHeaders?.get("Origin")
+                        ?.takeIf { it.isNotBlank() }
+                        ?: "https://m.youtube.com"
                     return WebResourceResponse(
                         mime,
                         "utf-8",
                         204,
                         "No Content",
-                        mapOf("Access-Control-Allow-Origin" to "*"),
+                        mapOf(
+                            "Access-Control-Allow-Origin" to origin,
+                            "Access-Control-Allow-Credentials" to "true",
+                            "Vary" to "Origin"
+                        ),
                         ByteArrayInputStream(ByteArray(0))
                     )
                 }
@@ -150,6 +203,8 @@ class NativeWebVideoPlayer(
             override fun onPageFinished(view: WebView?, url: String?) {
                 injectVideoOnlyIsolationJs()
                 applyVolumeImmediate(pendingVolume)
+                applyAudioPreferencesToPlayer()
+                applyCaptionsCssAndTrack()
             }
 
             override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
@@ -160,12 +215,14 @@ class NativeWebVideoPlayer(
     }
 
     private fun bindControls() {
-        btnPlayPause.setOnClickListener { togglePlayPause() }
-        btnRewind.setOnClickListener { seekByMs(-10_000L) }
-        btnForward.setOnClickListener { seekByMs(10_000L) }
-        btnSound?.setOnClickListener { toggleMute() }
-        btnSpeed.setOnClickListener { cycleSpeed() }
+        btnPlayPause.setOnClickListener { showControlsAndScheduleHide(); togglePlayPause() }
+        btnRewind.setOnClickListener { showControlsAndScheduleHide(); seekByMs(-10_000L) }
+        btnForward.setOnClickListener { showControlsAndScheduleHide(); seekByMs(10_000L) }
+        btnSound?.setOnClickListener { showControlsAndScheduleHide(); toggleMute() }
+        btnCaptions?.setOnClickListener { showControlsAndScheduleHide(); toggleCaptions() }
+        btnSpeed.setOnClickListener { showControlsAndScheduleHide(); cycleSpeed() }
         btnQuality.setOnClickListener {
+            showControlsAndScheduleHide()
             onRequestQualityPicker(availableQualities, currentQuality) { picked ->
                 setQuality(picked)
             }
@@ -222,11 +279,20 @@ class NativeWebVideoPlayer(
         activeVideoId = clean
         isPlaying = false
         userExplicitMute = false
+        captionsEnabled = false
+        domCaptionsVisible = false
+        activeCaptionLang = ""
+        availableCaptionTracks = emptyList()
+        availableAudioTracks = emptyList()
+        activeAudioTrackName = ""
+        isLooping = false
+        endedNotifiedForVideoId = ""
         currentPositionMs = startSeconds * 1000L
         currentDurationMs = 0L
         availableQualities = emptyList()
         currentQuality = "auto"
         btnQuality.text = "📺 Авто"
+        btnCaptions?.text = "💬 Субт"
         btnPlayPause.text = "⏸ Пауза"
         updateSoundButtonUi(muted = false)
         tvTime.text = "00:00 / --:--"
@@ -243,16 +309,41 @@ class NativeWebVideoPlayer(
     fun pauseAndStop() {
         mainHandler.removeCallbacks(pollRunnable)
         mainHandler.removeCallbacks(hideFlashRunnable)
+        mainHandler.removeCallbacks(hideControlsRunnable)
         activeVideoId = ""
         isPlaying = false
         webView.evaluateJavascript("(function(){var v=document.querySelector('video');if(v){v.pause();v.src='';}})()", null)
         webView.loadUrl("about:blank")
     }
 
+    fun showControlsAndScheduleHide() {
+        controlsBar.visibility = View.VISIBLE
+        if (captionsEnabled) updateCaptionStyleCssOnly()
+        mainHandler.removeCallbacks(hideControlsRunnable)
+        if (isFullscreen && isPlaying) {
+            mainHandler.postDelayed(hideControlsRunnable, 3_800L)
+        }
+    }
+
+    fun hideControlsInFullscreen() {
+        if (isFullscreen) {
+            mainHandler.removeCallbacks(hideControlsRunnable)
+            controlsBar.visibility = View.GONE
+            if (captionsEnabled) updateCaptionStyleCssOnly()
+        }
+    }
+
     fun setFullscreen(full: Boolean) {
         isFullscreen = full
         btnFullscreen.text = if (full) "◫ Выйти" else "⛶ Экран"
         onFullscreenToggleRequested(full)
+        if (full) {
+            showControlsAndScheduleHide()
+        } else {
+            mainHandler.removeCallbacks(hideControlsRunnable)
+            controlsBar.visibility = View.VISIBLE
+            if (captionsEnabled) updateCaptionStyleCssOnly()
+        }
     }
 
     fun togglePlayPause() {
@@ -270,6 +361,7 @@ class NativeWebVideoPlayer(
     }
 
     fun seekByMs(deltaMs: Long) {
+        endedNotifiedForVideoId = ""
         val deltaSec = deltaMs / 1000.0
         showSeekFlash(if (deltaMs >= 0) "+${deltaMs / 1000}с" else "${deltaMs / 1000}с")
         webView.evaluateJavascript(
@@ -279,6 +371,7 @@ class NativeWebVideoPlayer(
     }
 
     fun seekToMs(targetMs: Long) {
+        endedNotifiedForVideoId = ""
         val sec = (targetMs.coerceAtLeast(0L)) / 1000.0
         webView.evaluateJavascript(
             "(function(){var v=document.querySelector('video');if(v){v.currentTime=$sec;if(v.paused)v.play().catch(function(){});}})()",
@@ -314,7 +407,254 @@ class NativeWebVideoPlayer(
 
     fun setVolume(volume: Float) {
         pendingVolume = volume.coerceIn(0f, 1f)
+        userExplicitMute = pendingVolume <= 0.01f
         applyVolumeImmediate(pendingVolume)
+        updateSoundButtonUi(userExplicitMute)
+    }
+
+    fun getVolumePercent(): Int = if (userExplicitMute) 0 else (pendingVolume * 100f).toInt().coerceIn(0, 100)
+
+    fun setVolumePercent(pct: Int) {
+        val clamped = pct.coerceIn(0, 100)
+        pendingVolume = clamped / 100f
+        userExplicitMute = (clamped <= 0)
+        applyVolumeImmediate(pendingVolume)
+        updateSoundButtonUi(userExplicitMute)
+    }
+
+    fun toggleCaptions(): Boolean {
+        val next = !captionsEnabled
+        val lang = activeCaptionLang.ifBlank {
+            availableCaptionTracks.firstOrNull { it.languageCode.startsWith("ru", ignoreCase = true) }?.languageCode
+                ?: availableCaptionTracks.firstOrNull()?.languageCode
+                ?: "ru"
+        }
+        setCaptionsEnabled(next, lang)
+        return next
+    }
+
+    fun setOnCaptionsChangedListener(listener: ((enabled: Boolean, langCode: String) -> Unit)?) {
+        onCaptionsChangedListener = listener
+    }
+
+    fun setCaptionsEnabled(enabled: Boolean, langCode: String? = null) {
+        captionsEnabled = enabled
+        if (!langCode.isNullOrBlank()) {
+            activeCaptionLang = langCode.trim()
+        }
+        btnCaptions?.text = if (captionsEnabled) {
+            if (activeCaptionLang.isNotBlank()) "💬 ${activeCaptionLang.uppercase()}✓" else "💬 Субт✓"
+        } else {
+            "💬 Субт"
+        }
+        applyCaptionsCssAndTrack()
+        onCaptionsChangedListener?.invoke(captionsEnabled, activeCaptionLang)
+    }
+
+    fun setCaptionScalePercent(pct: Int) {
+        captionScalePercent = pct.coerceIn(85, 180)
+        applyCaptionsCssAndTrack()
+    }
+
+    fun setAudioTrack(index: Int) {
+        val chosen = availableAudioTracks.getOrNull(index) ?: return
+        activeAudioTrackName = chosen.displayName
+        availableAudioTracks = availableAudioTracks.mapIndexed { idx, opt -> opt.copy(isActive = idx == index) }
+        webView.evaluateJavascript(
+            """
+            (function(){
+              try {
+                var p = document.getElementById('movie_player');
+                if (p && p.getAvailableAudioTracks && p.setAudioTrack) {
+                  var list = p.getAvailableAudioTracks() || [];
+                  if (list[$index]) p.setAudioTrack(list[$index]);
+                }
+              } catch(_) {}
+            })()
+            """.trimIndent(),
+            null
+        )
+    }
+
+    fun setVoiceBoost(enabled: Boolean): Boolean {
+        voiceBoostEnabled = enabled
+        val pref = if (enabled) 2 else 1
+        webView.evaluateJavascript(
+            """
+            (function(){
+              try {
+                var p = document.getElementById('movie_player');
+                if (p && p.setVoiceBoostUserPreference) {
+                  p.setVoiceBoostUserPreference($pref);
+                }
+              } catch(_) {}
+            })()
+            """.trimIndent(),
+            null
+        )
+        return voiceBoostEnabled
+    }
+
+    fun setStableVolume(enabled: Boolean): Boolean {
+        stableVolumeEnabled = enabled
+        val pref = if (enabled) 1 else 0
+        webView.evaluateJavascript(
+            """
+            (function(){
+              try {
+                var p = document.getElementById('movie_player');
+                if (p && p.setDrcUserPreference) {
+                  p.setDrcUserPreference($pref);
+                }
+              } catch(_) {}
+            })()
+            """.trimIndent(),
+            null
+        )
+        return stableVolumeEnabled
+    }
+
+    fun setAutonavEnabled(enabled: Boolean) {
+        val st = if (enabled) 2 else 1
+        webView.evaluateJavascript(
+            """
+            (function(){
+              try {
+                var p = document.getElementById('movie_player');
+                if (p) {
+                  if (p.setAutonav) p.setAutonav($enabled);
+                  if (p.setAutonavState) p.setAutonavState($st);
+                }
+              } catch(_) {}
+            })()
+            """.trimIndent(),
+            null
+        )
+    }
+
+    fun toggleLoop(): Boolean {
+        isLooping = !isLooping
+        val want = isLooping
+        webView.evaluateJavascript(
+            "(function(){var v=document.querySelector('video');if(v)v.loop=$want;})()",
+            null
+        )
+        return isLooping
+    }
+
+    private fun applyAudioPreferencesToPlayer() {
+        val vbPref = if (voiceBoostEnabled) 2 else 1
+        val drcPref = if (stableVolumeEnabled) 1 else 0
+        webView.evaluateJavascript(
+            """
+            (function(){
+              try {
+                var p = document.getElementById('movie_player');
+                if (!p) return;
+                if (p.setDrcUserPreference) p.setDrcUserPreference($drcPref);
+                if (p.setVoiceBoostUserPreference) p.setVoiceBoostUserPreference($vbPref);
+              } catch(_) {}
+            })()
+            """.trimIndent(),
+            null
+        )
+    }
+
+    private fun captionCssText(wantOn: Boolean): String {
+        if (!wantOn) {
+            return ".ytp-caption-window-container, .caption-window, .captions-text { display: none !important; }"
+        }
+        val scale = captionScalePercent.coerceIn(85, 180)
+        val effScale = if (isFullscreen) scale else (scale * 0.72f).toInt().coerceAtLeast(75)
+        val controlsShowing = !isFullscreen || controlsBar.visibility == View.VISIBLE
+        val bottomCss = when {
+            !isFullscreen -> "98px"
+            controlsShowing -> "100px"
+            else -> "5%"
+        }
+        return ".ytp-caption-window-container, .caption-window, .captions-text { display: block !important; visibility: visible !important; opacity: 1 !important; z-index: 10050 !important; pointer-events: none !important; } .caption-window { bottom: $bottomCss !important; top: auto !important; font-size: ${effScale}% !important; }"
+    }
+
+    private fun updateCaptionStyleCssOnly() {
+        val cssQuoted = JSONObject.quote(captionCssText(captionsEnabled))
+        webView.evaluateJavascript(
+            "(function(){try{var h=document.head||document.documentElement;if(!h)return;var s=document.getElementById('__tp_captions_css');if(!s){s=document.createElement('style');s.id='__tp_captions_css';h.appendChild(s);}s.textContent=$cssQuoted;}catch(_){}})()",
+            null
+        )
+    }
+
+    private fun applyCaptionsCssAndTrack() {
+        val wantOn = captionsEnabled
+        val scale = captionScalePercent.coerceIn(85, 180)
+        val fontInc = when {
+            scale <= 90 -> -1
+            scale <= 105 -> 0
+            scale <= 125 -> 1
+            scale <= 150 -> 2
+            else -> 3
+        }
+        val langQuoted = JSONObject.quote(activeCaptionLang.ifBlank { "ru" })
+        val cssQuoted = JSONObject.quote(captionCssText(wantOn))
+        webView.evaluateJavascript(
+            """
+            (function(){
+              try {
+                window.__tpWantCap = $wantOn;
+                window.__tpCapLang = $langQuoted;
+                var host = document.head || document.documentElement;
+                if (host) {
+                  var st = document.getElementById('__tp_captions_css');
+                  if (!st) {
+                    st = document.createElement('style');
+                    st.id = '__tp_captions_css';
+                    host.appendChild(st);
+                  }
+                  st.textContent = $cssQuoted;
+                }
+                var applyNow = function(attempt){
+                  if (window.__tpWantCap !== $wantOn) return;
+                  var p = document.getElementById('movie_player');
+                  if (!p) return;
+                  try {
+                    if ($wantOn) {
+                      if (p.loadModule) p.loadModule('captions');
+                      if (p.updateSubtitlesUserSettings) {
+                        p.updateSubtitlesUserSettings({ fontSizeIncrement: $fontInc });
+                      }
+                      var tl = (p.getOption && p.getOption('captions', 'tracklist')) || [];
+                      if ((!tl || tl.length === 0) && attempt < 5) {
+                        setTimeout(function(){ applyNow(attempt + 1); }, 350);
+                      }
+                      var picked = null;
+                      for (var i = 0; i < tl.length; i++) {
+                        if (tl[i] && tl[i].languageCode === window.__tpCapLang) { picked = tl[i]; break; }
+                      }
+                      if (!picked && tl.length > 0) {
+                        for (var j = 0; j < tl.length; j++) {
+                          if (tl[j] && tl[j].languageCode && tl[j].languageCode.indexOf(window.__tpCapLang) === 0) { picked = tl[j]; break; }
+                        }
+                      }
+                      if (!picked && tl.length > 0) picked = tl[0];
+                      if (p.setOption) {
+                        p.setOption('captions', 'track', picked || { languageCode: window.__tpCapLang });
+                      }
+                      if (p.isSubtitlesOn && !p.isSubtitlesOn() && p.toggleSubtitlesOn) {
+                        p.toggleSubtitlesOn(true);
+                      }
+                    } else {
+                      if (p.setOption) p.setOption('captions', 'track', {});
+                      if (p.isSubtitlesOn && p.isSubtitlesOn() && p.toggleSubtitlesOn) {
+                        p.toggleSubtitlesOn(false);
+                      }
+                    }
+                  } catch(_) {}
+                };
+                applyNow(0);
+              } catch(_) {}
+            })()
+            """.trimIndent(),
+            null
+        )
     }
 
     fun toggleMute() {
@@ -367,31 +707,27 @@ class NativeWebVideoPlayer(
 
     fun handleKeyWhenPlayerBarFocused(event: KeyEvent): Boolean {
         if (!isFullscreen || event.action != KeyEvent.ACTION_DOWN) return false
+        if (controlsBar.visibility == View.VISIBLE) {
+            showControlsAndScheduleHide()
+            return false
+        }
         return when (event.keyCode) {
             KeyEvent.KEYCODE_DPAD_LEFT -> {
-                if (controlsBar.visibility != View.VISIBLE) {
-                    seekByMs(-10_000L)
-                    true
-                } else false
+                seekByMs(-10_000L)
+                true
             }
             KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                if (controlsBar.visibility != View.VISIBLE) {
-                    seekByMs(10_000L)
-                    true
-                } else false
+                seekByMs(10_000L)
+                true
             }
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
-                if (controlsBar.visibility != View.VISIBLE) {
-                    togglePlayPause()
-                    true
-                } else false
+                togglePlayPause()
+                true
             }
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
-                if (controlsBar.visibility != View.VISIBLE) {
-                    controlsBar.visibility = View.VISIBLE
-                    btnPlayPause.requestFocus()
-                    true
-                } else false
+                showControlsAndScheduleHide()
+                btnPlayPause.requestFocus()
+                true
             }
             else -> false
         }
@@ -439,6 +775,51 @@ class NativeWebVideoPlayer(
               }
               var q = (p && p.getAvailableQualityLevels) ? p.getAvailableQualityLevels() : [];
               var curQ = (p && p.getPlaybackQuality) ? p.getPlaybackQuality() : 'auto';
+              var capList = [];
+              var curCap = '';
+              var audioList = [];
+              var curAudio = '';
+              try {
+                if (p && p.getOption) {
+                  var tl = p.getOption('captions', 'tracklist') || [];
+                  for (var ti = 0; ti < tl.length; ti++) {
+                    if (tl[ti] && tl[ti].languageCode) {
+                      capList.push({ c: tl[ti].languageCode, n: tl[ti].languageName || tl[ti].displayName || tl[ti].languageCode });
+                    }
+                  }
+                  var actT = p.getOption('captions', 'track');
+                  if (actT && actT.languageCode) curCap = actT.languageCode;
+                }
+                if (p && p.getAvailableAudioTracks) {
+                  var atl = p.getAvailableAudioTracks() || [];
+                  var actAt = p.getAudioTrack ? p.getAudioTrack() : null;
+                  var pickName = function(t){
+                    if (!t) return '';
+                    if (t.displayName) return String(t.displayName);
+                    if (t.name) return String(t.name);
+                    if (t.languageName) return String(t.languageName);
+                    var ks = Object.keys(t);
+                    for (var k = 0; k < ks.length; k++) {
+                      var val = t[ks[k]];
+                      if (val && typeof val === 'object' && val.name) return String(val.name);
+                    }
+                    return '';
+                  };
+                  curAudio = pickName(actAt);
+                  for (var ai = 0; ai < atl.length; ai++) {
+                    var nm = pickName(atl[ai]) || ('Дорожка ' + (ai + 1));
+                    var isAct = !!(actAt && (atl[ai] === actAt || (curAudio && nm === curAudio)));
+                    audioList.push({ i: ai, n: nm, a: isAct });
+                  }
+                }
+              } catch(_) {}
+              var capEl = document.querySelector('.ytp-caption-segment, .caption-visual-line, .captions-text, .caption-window span');
+              var domCapVis = !!(capEl && capEl.innerText && capEl.innerText.trim().length > 0);
+              var vbState = (p && p.getVoiceBoostState) ? p.getVoiceBoostState() : 1;
+              var vbPref = (p && p.getVoiceBoostUserPreference) ? p.getVoiceBoostUserPreference() : 0;
+              var drcState = (p && p.getDrcState) ? p.getDrcState() : 1;
+              var drcPref = (p && p.getDrcUserPreference) ? p.getDrcUserPreference() : 1;
+              var hasDrc = (p && p.hasDrcAudioTrack) ? !!p.hasDrcAudioTrack() : false;
               return JSON.stringify({
                 posMs: Math.round((v.currentTime || 0) * 1000),
                 durMs: isFinite(v.duration) ? Math.round(v.duration * 1000) : 0,
@@ -447,7 +828,17 @@ class NativeWebVideoPlayer(
                 muted: !!v.muted,
                 rate: v.playbackRate || 1,
                 curQ: curQ,
-                quals: q
+                quals: q,
+                capTracks: capList,
+                curCap: curCap,
+                domCapVis: domCapVis,
+                audioTracks: audioList,
+                curAudio: curAudio,
+                vbState: vbState,
+                vbPref: vbPref,
+                drcState: drcState,
+                drcPref: drcPref,
+                hasDrc: hasDrc
               });
             })()
             """.trimIndent()
@@ -466,14 +857,54 @@ class NativeWebVideoPlayer(
             val curQ = json.optString("curQ", "auto").ifBlank { "auto" }
             val qArr = json.optJSONArray("quals") ?: JSONArray()
             val quals = (0 until qArr.length()).mapNotNull { qArr.optString(it).takeIf { s -> s.isNotBlank() && s != "auto" } }
+            val capArr = json.optJSONArray("capTracks")
+            if (capArr != null && capArr.length() > 0) {
+                val parsedCaps = mutableListOf<CaptionTrack>()
+                for (i in 0 until capArr.length()) {
+                    val o = capArr.optJSONObject(i) ?: continue
+                    val code = o.optString("c").trim()
+                    val name = o.optString("n").trim().ifBlank { code }
+                    if (code.isNotBlank()) parsedCaps += CaptionTrack(code, name)
+                }
+                if (parsedCaps.isNotEmpty()) availableCaptionTracks = parsedCaps
+            }
+            val curCap = json.optString("curCap", "").trim()
+            if (curCap.isNotBlank() && activeCaptionLang.isBlank()) {
+                activeCaptionLang = curCap
+            }
+            val audArr = json.optJSONArray("audioTracks")
+            if (audArr != null && audArr.length() > 0) {
+                val parsedAud = mutableListOf<AudioTrackOption>()
+                for (i in 0 until audArr.length()) {
+                    val o = audArr.optJSONObject(i) ?: continue
+                    val idx = o.optInt("i", i)
+                    val nm = o.optString("n").trim().ifBlank { "Дорожка ${idx + 1}" }
+                    val isAct = o.optBoolean("a", false)
+                    parsedAud += AudioTrackOption(idx, nm, isAct)
+                }
+                if (parsedAud.isNotEmpty()) availableAudioTracks = parsedAud
+            }
+            val curAudio = json.optString("curAudio", "").trim()
+            if (curAudio.isNotBlank()) activeAudioTrackName = curAudio
+            domCaptionsVisible = json.optBoolean("domCapVis", false)
+            voiceBoostState = json.optInt("vbState", 1)
+            drcState = json.optInt("drcState", 1)
+            hasDrcTrack = json.optBoolean("hasDrc", false)
 
-            val wasEnded = ended && !isPlaying && durMs > 0L && posMs >= durMs - 800L
+            val wasEnded = ended && !isLooping && !isPlaying && durMs > 0L && posMs >= durMs - 800L
+            if (playing && endedNotifiedForVideoId == activeVideoId) {
+                endedNotifiedForVideoId = ""
+            }
             currentPositionMs = posMs
             currentDurationMs = durMs
             isPlaying = playing
             currentRate = rate
             if (quals.isNotEmpty()) availableQualities = quals
             if (curQ.isNotBlank()) currentQuality = curQ
+            if (!playing && isFullscreen && controlsBar.visibility != View.VISIBLE) {
+                mainHandler.removeCallbacks(hideControlsRunnable)
+                controlsBar.visibility = View.VISIBLE
+            }
 
             btnPlayPause.text = if (playing) "⏸ Пауза" else "▶ Пуск"
             updateSoundButtonUi(userExplicitMute || muted)
@@ -483,7 +914,8 @@ class NativeWebVideoPlayer(
             }
             btnQuality.text = "📺 ${formatQualityLabel(currentQuality)}"
             onStateTelemetry(activeVideoId, posMs, durMs, playing, rate)
-            if (wasEnded) {
+            if (wasEnded && endedNotifiedForVideoId != activeVideoId) {
+                endedNotifiedForVideoId = activeVideoId
                 onPlaybackEnded()
             }
         }
@@ -525,8 +957,9 @@ class NativeWebVideoPlayer(
                     'html, body { background: #000 !important; overflow: hidden !important; margin: 0 !important; padding: 0 !important; }' +
                     'ytm-mobile-topbar-renderer, ytm-watch-next-secondary-results-renderer, ytm-item-section-renderer, .related-chips-slot-wrapper, ytm-slim-video-metadata-section-renderer, ytm-engagement-panel-section-list-renderer, #player-control-overlay, .player-controls-content, ytm-pivot-bar-renderer, bottom-sheet-container, .ytp-chrome-top, .ytp-chrome-bottom, .ytp-gradient-top, .ytp-gradient-bottom, .ytp-watermark { display: none !important; }' +
                     '.ytp-unmute { opacity: 0 !important; pointer-events: none !important; }' +
-                    '#player-container-id, #player, #movie_player, .html5-video-player, video.html5-main-video { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; max-height: 100vh !important; z-index: 9999 !important; background: #000 !important; }' +
-                    'video.html5-main-video { object-fit: contain !important; }';
+                    '#player-container-id, #player, #movie_player, .html5-video-player { position: fixed !important; inset: 0 !important; top: 0 !important; left: 0 !important; width: 100vw !important; height: 100vh !important; max-height: 100vh !important; z-index: 9990 !important; background: #000 !important; }' +
+                    '.html5-video-container { position: fixed !important; inset: 0 !important; top: 0 !important; left: 0 !important; width: 100% !important; height: 100% !important; transform: none !important; z-index: 9992 !important; }' +
+                    'video.html5-main-video { position: fixed !important; inset: 0 !important; top: 0 !important; left: 0 !important; right: 0 !important; bottom: 0 !important; width: 100% !important; height: 100% !important; max-width: 100% !important; max-height: 100% !important; margin: 0 !important; transform: none !important; z-index: 9995 !important; object-fit: contain !important; background: transparent !important; }';
                   host.appendChild(st);
                 };
                 ensure();
@@ -546,12 +979,21 @@ class NativeWebVideoPlayer(
         @JavascriptInterface
         fun onEvent(type: String) {
             mainHandler.post {
-                if (type == "ended") onPlaybackEnded()
+                if (type == "ended" && !isLooping && activeVideoId.isNotBlank() && endedNotifiedForVideoId != activeVideoId) {
+                    endedNotifiedForVideoId = activeVideoId
+                    onPlaybackEnded()
+                }
             }
         }
     }
 
     companion object {
+        fun computeWatchProgressPercent(posMs: Long, durMs: Long): Int {
+            if (durMs < 10_000L || posMs < 2_000L) return 0
+            val pct = ((posMs * 100L) / durMs).toInt().coerceIn(0, 100)
+            return if (pct >= 96) 100 else pct
+        }
+
         fun formatQualityLabel(q: String): String = when (q.lowercase()) {
             "hd2160" -> "4K"
             "hd1440" -> "1440p"

@@ -5,19 +5,44 @@
     android:layout_height="match_parent"
     android:background="#060A12">
 
-    <!-- 1px off-screen pool container for WebAI background tabs -->
+    <!-- Full-size hidden background pool behind opaque tvContainer so WebAI responsive layouts render properly -->
     <FrameLayout
         android:id="@+id/tvWebAiPoolContainer"
-        android:layout_width="1dp"
-        android:layout_height="1dp"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clickable="false"
+        android:descendantFocusability="blocksDescendants"
         android:focusable="false"
-        android:visibility="invisible" />
+        android:visibility="visible" />
 
     <!-- Main Pure Leanback Fragment Container -->
     <FrameLayout
         android:id="@+id/tvContainer"
         android:layout_width="match_parent"
-        android:layout_height="match_parent" />
+        android:layout_height="match_parent"
+        android:background="#060A12" />
+
+    <!-- Optional Top-Right TV Clock (toggleable in Settings, matches Smart TV mode) -->
+    <TextClock
+        android:id="@+id/tvClockOverlay"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="12dp"
+        android:layout_marginEnd="18dp"
+        android:background="#B30B1120"
+        android:clickable="false"
+        android:focusable="false"
+        android:format12Hour="HH:mm"
+        android:format24Hour="HH:mm"
+        android:paddingStart="10dp"
+        android:paddingTop="4dp"
+        android:paddingEnd="10dp"
+        android:paddingBottom="4dp"
+        android:textColor="@color/tv_text_primary"
+        android:textSize="16sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
 
     <!-- Right-side Dock Overlay (leaves left ~58% showing video card / feed / preview) -->
     <FrameLayout
@@ -62,12 +87,19 @@
                 android:textSize="12sp" />
 
             <!-- Mode A: Action Menu for chosen video (right side while card stays visible left) -->
-            <LinearLayout
+            <ScrollView
                 android:id="@+id/tvDockActionsPane"
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
                 android:layout_weight="1"
-                android:orientation="vertical">
+                android:descendantFocusability="afterDescendants"
+                android:focusable="false"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
 
                 <androidx.appcompat.widget.AppCompatButton
                     android:id="@+id/btnDockWatch"
@@ -147,10 +179,25 @@
                     android:textSize="13.5sp" />
 
                 <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnDockPlaylist"
+                    android:layout_width="match_parent"
+                    android:layout_height="40dp"
+                    android:layout_marginBottom="6dp"
+                    android:background="@drawable/tv_button_bg"
+                    android:focusable="true"
+                    android:gravity="start|center_vertical"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:text="📂 В плейлист YouTube"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="13.5sp" />
+
+                <androidx.appcompat.widget.AppCompatButton
                     android:id="@+id/btnDockFavorite"
                     android:layout_width="match_parent"
-                    android:layout_height="42dp"
-                    android:layout_marginBottom="8dp"
+                    android:layout_height="40dp"
+                    android:layout_marginBottom="6dp"
                     android:background="@drawable/tv_button_bg"
                     android:focusable="true"
                     android:gravity="start|center_vertical"
@@ -174,7 +221,8 @@
                     android:textAllCaps="false"
                     android:textColor="@color/tv_text_secondary"
                     android:textSize="13sp" />
-            </LinearLayout>
+                </LinearLayout>
+            </ScrollView>
 
             <!-- Mode B: Summary & Transcript Reader in Right Dock (keeps image/video on left) -->
             <LinearLayout
@@ -191,13 +239,24 @@
                     android:layout_height="0dp"
                     android:layout_weight="1"
                     android:background="@drawable/tv_scroll_bg"
+                    android:descendantFocusability="blocksDescendants"
+                    android:fadeScrollbars="false"
                     android:focusable="true"
-                    android:padding="12dp">
+                    android:focusableInTouchMode="true"
+                    android:nextFocusDown="@+id/btnSumTldr"
+                    android:nextFocusLeft="@+id/svSumBody"
+                    android:nextFocusRight="@+id/svSumBody"
+                    android:nextFocusUp="@+id/svSumBody"
+                    android:padding="12dp"
+                    android:scrollbars="vertical">
 
                     <TextView
                         android:id="@+id/tvSumBody"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:clickable="false"
+                        android:focusable="false"
+                        android:focusableInTouchMode="false"
                         android:lineSpacingMultiplier="1.2"
                         android:textColor="@color/tv_text_primary"
                         android:textSize="14.5sp" />
@@ -220,6 +279,8 @@
                         android:gravity="center"
                         android:minWidth="0dp"
                         android:minHeight="0dp"
+                        android:nextFocusDown="@+id/btnSumTimestamps"
+                        android:nextFocusUp="@+id/svSumBody"
                         android:padding="0dp"
                         android:text="✨ Кратко"
                         android:textAllCaps="false"
@@ -237,6 +298,8 @@
                         android:gravity="center"
                         android:minWidth="0dp"
                         android:minHeight="0dp"
+                        android:nextFocusDown="@+id/btnSumTranscript"
+                        android:nextFocusUp="@+id/svSumBody"
                         android:padding="0dp"
                         android:text="📖 Подробно"
                         android:textAllCaps="false"
@@ -253,6 +316,8 @@
                         android:gravity="center"
                         android:minWidth="0dp"
                         android:minHeight="0dp"
+                        android:nextFocusDown="@+id/btnSumAsk"
+                        android:nextFocusUp="@+id/svSumBody"
                         android:padding="0dp"
                         android:text="📚 Полностью"
                         android:textAllCaps="false"
@@ -277,6 +342,8 @@
                         android:gravity="center"
                         android:minWidth="0dp"
                         android:minHeight="0dp"
+                        android:nextFocusDown="@+id/btnSumWatch"
+                        android:nextFocusUp="@+id/btnSumTldr"
                         android:padding="0dp"
                         android:text="⏱ Коды"
                         android:textAllCaps="false"
@@ -294,6 +361,8 @@
                         android:gravity="center"
                         android:minWidth="0dp"
                         android:minHeight="0dp"
+                        android:nextFocusDown="@+id/btnSumTts"
+                        android:nextFocusUp="@+id/btnSumDetailed"
                         android:padding="0dp"
                         android:text="📄 Текст"
                         android:textAllCaps="false"
@@ -310,6 +379,8 @@
                         android:gravity="center"
                         android:minWidth="0dp"
                         android:minHeight="0dp"
+                        android:nextFocusDown="@+id/btnSumClose"
+                        android:nextFocusUp="@+id/btnSumFull"
                         android:padding="0dp"
                         android:text="💬 Вопрос"
                         android:textAllCaps="false"
@@ -334,6 +405,7 @@
                         android:gravity="center"
                         android:minWidth="0dp"
                         android:minHeight="0dp"
+                        android:nextFocusUp="@+id/btnSumTimestamps"
                         android:padding="0dp"
                         android:text="▶ Смотреть"
                         android:textAllCaps="false"
@@ -352,6 +424,7 @@
                         android:gravity="center"
                         android:minWidth="0dp"
                         android:minHeight="0dp"
+                        android:nextFocusUp="@+id/btnSumTranscript"
                         android:padding="0dp"
                         android:text="🔊 Вслух"
                         android:textAllCaps="false"
@@ -369,6 +442,7 @@
                         android:gravity="center"
                         android:minWidth="0dp"
                         android:minHeight="0dp"
+                        android:nextFocusUp="@+id/btnSumTranscript"
                         android:padding="0dp"
                         android:text="⛶ Шире"
                         android:textAllCaps="false"
@@ -385,6 +459,7 @@
                         android:gravity="center"
                         android:minWidth="0dp"
                         android:minHeight="0dp"
+                        android:nextFocusUp="@+id/btnSumAsk"
                         android:padding="0dp"
                         android:text="◀ Назад"
                         android:textAllCaps="false"

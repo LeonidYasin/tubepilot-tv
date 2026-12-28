@@ -78,6 +78,13 @@ object PromptBuilder {
         }
     }
 
+    fun buildFollowUpPrompt(userQuestion: String): String {
+        return buildString {
+            appendLine("По этому же видео (используя уже переданный выше в этом чате транскрипт) выполни следующую задачу:")
+            append(userQuestion.trim())
+        }
+    }
+
     fun buildMapPrompt(
         title: String,
         url: String,

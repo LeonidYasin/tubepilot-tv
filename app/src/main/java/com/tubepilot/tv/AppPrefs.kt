@@ -248,6 +248,26 @@ class AppPrefs(context: Context) {
         get() = prefs.getBoolean("phone_mode", !defaultAllowLan)
         set(value) = prefs.edit().putBoolean("phone_mode", value).apply()
 
+    var showTvClock: Boolean
+        get() = prefs.getBoolean("show_tv_clock", defaultAllowLan)
+        set(value) = prefs.edit().putBoolean("show_tv_clock", value).apply()
+
+    var voiceBoostEnabled: Boolean
+        get() = prefs.getBoolean("yt_voice_boost", false)
+        set(value) = prefs.edit().putBoolean("yt_voice_boost", value).apply()
+
+    var stableVolumeEnabled: Boolean
+        get() = prefs.getBoolean("yt_stable_volume", true)
+        set(value) = prefs.edit().putBoolean("yt_stable_volume", value).apply()
+
+    var captionScalePercent: Int
+        get() = prefs.getInt("caption_scale_pct", 115).coerceIn(85, 180)
+        set(value) = prefs.edit().putInt("caption_scale_pct", value.coerceIn(85, 180)).apply()
+
+    var watchAutoplayNext: Boolean
+        get() = prefs.getBoolean("watch_autoplay_next", false)
+        set(value) = prefs.edit().putBoolean("watch_autoplay_next", value).apply()
+
     var debugToken: String
         get() = ensureDebugToken()
         set(value) = prefs.edit().putString("debug_token", normalizeBearerToken(value)).apply()
@@ -283,5 +303,28 @@ class AppPrefs(context: Context) {
     fun removeBookmark(url: String) {
         val current = getBookmarks().filterNot { it.url == url }
         prefs.edit().putString("bookmarks_json", BookmarksCodec.encode(current)).apply()
+    }
+
+    fun getVideoProgressPercent(videoId: String): Int {
+        if (videoId.isBlank()) return 0
+        val raw = prefs.getString("watch_progress_json", "") ?: return 0
+        val obj = runCatching { org.json.JSONObject(raw) }.getOrNull() ?: return 0
+        return obj.optInt(videoId, 0).coerceIn(0, 100)
+    }
+
+    fun saveVideoProgress(videoId: String, posMs: Long, durMs: Long) {
+        if (videoId.isBlank()) return
+        val normalized = NativeWebVideoPlayer.computeWatchProgressPercent(posMs, durMs)
+        if (normalized <= 0) return
+        val existing = getVideoProgressPercent(videoId)
+        if (kotlin.math.abs(normalized - existing) < 2 && !(normalized == 100 && existing < 100)) return
+        val raw = prefs.getString("watch_progress_json", "") ?: ""
+        val obj = runCatching { org.json.JSONObject(raw) }.getOrNull() ?: org.json.JSONObject()
+        obj.put(videoId, normalized)
+        while (obj.length() > 250) {
+            val firstKey = obj.keys().asSequence().firstOrNull() ?: break
+            obj.remove(firstKey)
+        }
+        prefs.edit().putString("watch_progress_json", obj.toString()).apply()
     }
 }

@@ -4,6 +4,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
 
@@ -261,6 +262,87 @@ class YouTubeInnerTubeClient(
             }
             val json = postInnertube("next", body)
             YouTubeFeedParser.parseComments(json)
+        }
+
+    fun addVideoToPlaylist(playlistId: String, videoId: String): Result<Unit> =
+        runCatching {
+            val cleanPl = playlistId.trim().removePrefix("VL")
+            val cleanVid = videoId.trim()
+            require(cleanPl.isNotBlank() && cleanVid.isNotBlank()) { "playlistId и videoId обязательны" }
+            ensureConfigLoaded()
+            if (cleanPl.equals("LL", ignoreCase = true)) {
+                val body = JSONObject().apply {
+                    put("context", buildWebContext())
+                    put("target", JSONObject().put("videoId", cleanVid))
+                }
+                val resp = postInnertube("like/like", body)
+                val obj = runCatching { JSONObject(resp) }.getOrNull()
+                if (obj?.has("error") == true) {
+                    error(obj.optJSONObject("error")?.optString("message").orEmpty().ifBlank { "Ошибка добавления в Понравившиеся" })
+                }
+                return@runCatching
+            }
+            val body = JSONObject().apply {
+                put("context", buildWebContext())
+                put("playlistId", cleanPl)
+                put(
+                    "actions",
+                    JSONArray().put(
+                        JSONObject().apply {
+                            put("action", "ACTION_ADD_VIDEO")
+                            put("addedVideoId", cleanVid)
+                        }
+                    )
+                )
+            }
+            val resp = postInnertube("browse/edit_playlist", body)
+            val obj = runCatching { JSONObject(resp) }.getOrNull()
+            if (obj?.has("error") == true) {
+                error(obj.optJSONObject("error")?.optString("message").orEmpty().ifBlank { "Не удалось добавить в плейлист" })
+            }
+            val status = obj?.optString("status").orEmpty()
+            if (status.contains("FAILED", ignoreCase = true)) {
+                error("YouTube отклонил добавление ($status) — проверьте вход в аккаунт")
+            }
+        }
+
+    fun createPlaylistWithVideo(title: String, videoId: String): Result<String> =
+        runCatching {
+            val cleanTitle = title.trim()
+            val cleanVid = videoId.trim()
+            require(cleanTitle.isNotBlank()) { "Введите название плейлиста" }
+            ensureConfigLoaded()
+            val body = JSONObject().apply {
+                put("context", buildWebContext())
+                put("title", cleanTitle)
+                put("privacyStatus", "PRIVATE")
+                if (cleanVid.isNotBlank()) {
+                    put("videoIds", JSONArray().put(cleanVid))
+                }
+            }
+            val resp = postInnertube("playlist/create", body)
+            val obj = runCatching { JSONObject(resp) }.getOrNull()
+            if (obj?.has("error") == true) {
+                error(obj.optJSONObject("error")?.optString("message").orEmpty().ifBlank { "Не удалось создать плейлист" })
+            }
+            obj?.optString("playlistId").orEmpty().ifBlank { cleanTitle }
+        }
+
+    fun subscribeChannel(channelId: String, subscribe: Boolean = true): Result<Unit> =
+        runCatching {
+            val cleanCid = channelId.trim()
+            require(cleanCid.isNotBlank()) { "channelId недоступен" }
+            ensureConfigLoaded()
+            val body = JSONObject().apply {
+                put("context", buildWebContext())
+                put("channelIds", JSONArray().put(cleanCid))
+            }
+            val endpoint = if (subscribe) "subscription/subscribe" else "subscription/unsubscribe"
+            val resp = postInnertube(endpoint, body)
+            val obj = runCatching { JSONObject(resp) }.getOrNull()
+            if (obj?.has("error") == true) {
+                error(obj.optJSONObject("error")?.optString("message").orEmpty().ifBlank { "Ошибка подписки" })
+            }
         }
 
     private fun ensureConfigLoaded() {

@@ -16,7 +16,8 @@ object YouTubeFeedParser {
         val metaText: String,
         val durationText: String,
         val thumbnailUrl: String,
-        val isLive: Boolean = false
+        val isLive: Boolean = false,
+        val watchProgressPercent: Int = 0
     ) {
         val watchUrl: String
             get() = "https://www.youtube.com/watch?v=$videoId"
@@ -41,6 +42,17 @@ object YouTubeFeedParser {
         val loggedIn: Boolean = false
     )
 
+    data class VideoChapterMarker(
+        val title: String,
+        val startMs: Long
+    )
+
+    data class HeatmapPoint(
+        val startMs: Long,
+        val durationMs: Long,
+        val intensity: Float
+    )
+
     data class WatchMetaPage(
         val videoId: String,
         val title: String,
@@ -48,7 +60,10 @@ object YouTubeFeedParser {
         val metaText: String,
         val description: String,
         val relatedVideos: List<NativeVideoItem>,
-        val commentsContinuation: String? = null
+        val commentsContinuation: String? = null,
+        val channelId: String = "",
+        val chapters: List<VideoChapterMarker> = emptyList(),
+        val heatmap: List<HeatmapPoint> = emptyList()
     )
 
     data class NativeCommentItem(
@@ -156,12 +171,63 @@ object YouTubeFeedParser {
 
         var title = ""
         var channelName = ""
+        var channelId = ""
         var metaText = ""
         var description = ""
         val related = LinkedHashMap<String, NativeVideoItem>()
         var commentsCont: String? = null
+        var creatorChapters = emptyList<VideoChapterMarker>()
+        var autoChapters = emptyList<VideoChapterMarker>()
+        val heatmapPts = mutableListOf<HeatmapPoint>()
 
         walkJson(root) { obj ->
+            if (obj.has("multiMarkersPlayerBarRenderer")) {
+                val map = obj.optJSONObject("multiMarkersPlayerBarRenderer")?.optJSONArray("markersMap")
+                if (map != null) {
+                    for (i in 0 until map.length()) {
+                        val entry = map.optJSONObject(i) ?: continue
+                        val key = entry.optString("key")
+                        val chArr = entry.optJSONObject("value")?.optJSONArray("chapters") ?: continue
+                        val parsed = ArrayList<VideoChapterMarker>(chArr.length())
+                        for (j in 0 until chArr.length()) {
+                            val cr = chArr.optJSONObject(j)?.optJSONObject("chapterRenderer") ?: continue
+                            val chTitle = readText(cr.optJSONObject("title")).trim()
+                            val startMs = cr.optLong("timeRangeStartMillis", -1L)
+                            if (startMs >= 0L && chTitle.isNotBlank()) {
+                                parsed += VideoChapterMarker(chTitle, startMs)
+                            }
+                        }
+                        if (parsed.isNotEmpty()) {
+                            if (key.contains("DESCRIPTION", ignoreCase = true) || key.contains("CREATOR", ignoreCase = true)) {
+                                if (creatorChapters.isEmpty()) creatorChapters = parsed
+                            } else if (autoChapters.isEmpty()) {
+                                autoChapters = parsed
+                            }
+                        }
+                    }
+                }
+            }
+            if (heatmapPts.isEmpty() && obj.has("macroMarkersListEntity")) {
+                val mml = obj.optJSONObject("macroMarkersListEntity")?.optJSONObject("markersList")
+                if (mml != null && mml.optString("markerType") == "MARKER_TYPE_HEATMAP") {
+                    val markers = mml.optJSONArray("markers")
+                    if (markers != null) {
+                        for (i in 0 until markers.length()) {
+                            val m = markers.optJSONObject(i) ?: continue
+                            val st = m.optString("startMillis").toLongOrNull() ?: m.optLong("startMillis", -1L)
+                            val dur = m.optString("durationMillis").toLongOrNull() ?: m.optLong("durationMillis", 1000L)
+                            val score = m.optDouble("intensityScoreNormalized", -1.0).toFloat()
+                            if (st >= 0L && score >= 0f) {
+                                heatmapPts += HeatmapPoint(
+                                    startMs = st,
+                                    durationMs = dur.coerceAtLeast(100L),
+                                    intensity = score.coerceIn(0f, 1f)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
             if (title.isBlank() && obj.has("videoPrimaryInfoRenderer")) {
                 val p = obj.optJSONObject("videoPrimaryInfoRenderer")
                 title = readText(p?.optJSONObject("title"))
@@ -173,6 +239,18 @@ object YouTubeFeedParser {
                 val s = obj.optJSONObject("videoSecondaryInfoRenderer")
                 val owner = s?.optJSONObject("owner")?.optJSONObject("videoOwnerRenderer")
                 channelName = readText(owner?.optJSONObject("title"))
+                if (channelId.isBlank()) {
+                    channelId = owner?.optJSONObject("navigationEndpoint")
+                        ?.optJSONObject("browseEndpoint")
+                        ?.optString("browseId")
+                        .orEmpty()
+                        .ifBlank {
+                            s?.optJSONObject("subscribeButton")
+                                ?.optJSONObject("subscribeButtonRenderer")
+                                ?.optString("channelId")
+                                .orEmpty()
+                        }
+                }
                 val sub = readText(owner?.optJSONObject("subscriberCountText"))
                 if (sub.isNotBlank() && metaText.isBlank()) metaText = sub
                 val descRuns = readText(s?.optJSONObject("attributedDescription"))
@@ -219,6 +297,19 @@ object YouTubeFeedParser {
             }
         }
 
+        val rawChapters = when {
+            creatorChapters.isNotEmpty() -> creatorChapters
+            autoChapters.isNotEmpty() -> autoChapters
+            else -> MarkdownFormatter.extractChapters(description, maxItems = 40)
+                .takeIf { it.size >= 2 }
+                ?.map { VideoChapterMarker(title = it.label, startMs = it.seconds * 1000L) }
+                ?: emptyList()
+        }
+        val cleanChapters = rawChapters
+            .sortedBy { it.startMs }
+            .distinctBy { it.startMs }
+        val cleanHeatmap = heatmapPts.sortedBy { it.startMs }
+
         return WatchMetaPage(
             videoId = videoId,
             title = title,
@@ -226,8 +317,30 @@ object YouTubeFeedParser {
             metaText = metaText,
             description = description,
             relatedVideos = related.values.toList(),
-            commentsContinuation = commentsCont
+            commentsContinuation = commentsCont,
+            channelId = channelId,
+            chapters = cleanChapters,
+            heatmap = cleanHeatmap
         )
+    }
+
+    fun findActiveChapter(chapters: List<VideoChapterMarker>, posMs: Long): Pair<Int, VideoChapterMarker>? {
+        if (chapters.isEmpty()) return null
+        val t = posMs.coerceAtLeast(0L)
+        var foundIdx = -1
+        for (i in chapters.indices) {
+            if (chapters[i].startMs <= t) foundIdx = i else break
+        }
+        return if (foundIdx >= 0) foundIdx to chapters[foundIdx] else 0 to chapters.first()
+    }
+
+    fun findHeatmapIntensity(heatmap: List<HeatmapPoint>, posMs: Long): Float? {
+        if (heatmap.isEmpty()) return null
+        val t = posMs.coerceAtLeast(0L)
+        for (pt in heatmap) {
+            if (t >= pt.startMs && t < pt.startMs + pt.durationMs) return pt.intensity
+        }
+        return heatmap.minByOrNull { kotlin.math.abs((it.startMs + it.durationMs / 2L) - t) }?.intensity
     }
 
     fun parseComments(rawJson: String): CommentsPage {
@@ -294,19 +407,24 @@ object YouTubeFeedParser {
 
         var duration = readText(v.optJSONObject("lengthText"))
         var isLive = false
-        if (duration.isBlank()) {
-            val overlays = v.optJSONArray("thumbnailOverlays")
-            if (overlays != null) {
-                for (i in 0 until overlays.length()) {
-                    val ts = overlays.optJSONObject(i)?.optJSONObject("thumbnailOverlayTimeStatusRenderer")
+        var progressPct = 0
+        val overlays = v.optJSONArray("thumbnailOverlays")
+        if (overlays != null) {
+            for (i in 0 until overlays.length()) {
+                val item = overlays.optJSONObject(i) ?: continue
+                if (duration.isBlank()) {
+                    val ts = item.optJSONObject("thumbnailOverlayTimeStatusRenderer")
                     if (ts != null) {
                         duration = readText(ts.optJSONObject("text"))
                         if (ts.optString("style").equals("LIVE", ignoreCase = true)) {
                             isLive = true
                             if (duration.isBlank()) duration = "LIVE"
                         }
-                        break
                     }
+                }
+                val prog = item.optJSONObject("thumbnailOverlayResumePlaybackProgressRenderer")
+                if (prog != null && prog.has("percentDurationWatched")) {
+                    progressPct = prog.optInt("percentDurationWatched", 0).coerceIn(0, 100)
                 }
             }
         }
@@ -318,7 +436,8 @@ object YouTubeFeedParser {
             metaText = meta,
             durationText = duration,
             thumbnailUrl = thumb,
-            isLive = isLive
+            isLive = isLive,
+            watchProgressPercent = progressPct
         )
     }
 
@@ -350,26 +469,38 @@ object YouTubeFeedParser {
 
         var duration = ""
         var isLive = false
+        var progressPct = 0
         val thumbVm = vm.optJSONObject("contentImage")?.optJSONObject("thumbnailViewModel")
         val overlays = thumbVm?.optJSONArray("overlays")
         if (overlays != null) {
             for (i in 0 until overlays.length()) {
                 val o = overlays.optJSONObject(i) ?: continue
-                val badge = o.optJSONObject("thumbnailBottomOverlayViewModel")
-                    ?.optJSONArray("badges")
-                    ?.optJSONObject(0)
-                    ?.optJSONObject("thumbnailBadgeViewModel")
-                    ?: o.optJSONObject("thumbnailOverlayBadgeViewModel")
-                        ?.optJSONArray("thumbnailBadges")
+                if (duration.isBlank()) {
+                    val badge = o.optJSONObject("thumbnailBottomOverlayViewModel")
+                        ?.optJSONArray("badges")
                         ?.optJSONObject(0)
                         ?.optJSONObject("thumbnailBadgeViewModel")
-                if (badge != null) {
-                    duration = badge.optString("text").trim()
-                    if (badge.optString("badgeStyle").contains("LIVE", ignoreCase = true)) {
-                        isLive = true
-                        if (duration.isBlank()) duration = "LIVE"
+                        ?: o.optJSONObject("thumbnailOverlayBadgeViewModel")
+                            ?.optJSONArray("thumbnailBadges")
+                            ?.optJSONObject(0)
+                            ?.optJSONObject("thumbnailBadgeViewModel")
+                    if (badge != null) {
+                        duration = badge.optString("text").trim()
+                        if (badge.optString("badgeStyle").contains("LIVE", ignoreCase = true)) {
+                            isLive = true
+                            if (duration.isBlank()) duration = "LIVE"
+                        }
                     }
-                    if (duration.isNotBlank()) break
+                }
+                val pbPct = o.optJSONObject("thumbnailBottomOverlayViewModel")
+                    ?.optJSONObject("progressBar")
+                    ?.optJSONObject("thumbnailOverlayProgressBarViewModel")
+                    ?.optInt("startPercent", -1)
+                    ?: o.optJSONObject("thumbnailOverlayProgressBarViewModel")
+                        ?.optInt("startPercent", -1)
+                    ?: -1
+                if (pbPct >= 0) {
+                    progressPct = pbPct.coerceIn(0, 100)
                 }
             }
         }
@@ -381,7 +512,8 @@ object YouTubeFeedParser {
             metaText = meta,
             durationText = duration,
             thumbnailUrl = thumb,
-            isLive = isLive
+            isLive = isLive,
+            watchProgressPercent = progressPct
         )
     }
 

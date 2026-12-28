@@ -37,7 +37,8 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_gravity="bottom|end"
-                android:layout_margin="5dp"
+                android:layout_marginEnd="5dp"
+                android:layout_marginBottom="7dp"
                 android:background="#D9090D16"
                 android:paddingStart="6dp"
                 android:paddingTop="2dp"
@@ -47,6 +48,24 @@
                 android:textColor="@color/tv_text_primary"
                 android:textSize="11sp"
                 android:textStyle="bold" />
+
+            <LinearLayout
+                android:id="@+id/tvTvWatchProgressTrack"
+                android:layout_width="match_parent"
+                android:layout_height="3dp"
+                android:layout_gravity="bottom"
+                android:background="#55FFFFFF"
+                android:orientation="horizontal"
+                android:visibility="gone"
+                android:weightSum="100">
+
+                <View
+                    android:id="@+id/tvTvWatchProgressFill"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="0"
+                    android:background="#EF4444" />
+            </LinearLayout>
         </FrameLayout>
 
         <TextView

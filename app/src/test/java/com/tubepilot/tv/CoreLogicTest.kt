@@ -808,4 +808,20 @@ class CoreLogicTest {
             )
         )
     }
+
+    @Test
+    fun watchProgressComputationClampsAndNormalizesCompletion() {
+        assertEquals(0, NativeWebVideoPlayer.computeWatchProgressPercent(500L, 60_000L))
+        assertEquals(0, NativeWebVideoPlayer.computeWatchProgressPercent(3_000L, 5_000L))
+        assertEquals(50, NativeWebVideoPlayer.computeWatchProgressPercent(30_000L, 60_000L))
+        assertEquals(100, NativeWebVideoPlayer.computeWatchProgressPercent(58_000L, 60_000L))
+    }
+
+    @Test
+    fun buildFollowUpPromptOmitsTranscriptPayload() {
+        val follow = PromptBuilder.buildFollowUpPrompt(PromptBuilder.DETAILED_SUMMARY_TASK)
+        assertTrue(follow.contains("уже переданный", ignoreCase = true))
+        assertTrue(follow.contains("тезис", ignoreCase = true))
+        assertFalse(follow.contains("=== ТРАНСКРИПТ ==="))
+    }
 }

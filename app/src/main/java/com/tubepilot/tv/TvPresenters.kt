@@ -126,7 +126,8 @@ class TvVideoCardPresenter(
     private val onEssenceClicked: (YouTubeFeedParser.NativeVideoItem) -> Unit,
     private val onCardLongClicked: (YouTubeFeedParser.NativeVideoItem) -> Unit = onEssenceClicked,
     private val onCardFocused: (YouTubeFeedParser.NativeVideoItem) -> Unit = {},
-    private val showTopEssenceStrip: Boolean = true
+    private val showTopEssenceStrip: Boolean = true,
+    private val progressProvider: (String) -> Int = { 0 }
 ) : Presenter() {
 
     override fun onCreateViewHolder(parent: ViewGroup): ViewHolder {
@@ -147,6 +148,8 @@ class TvVideoCardPresenter(
         val tvTitle = root.findViewById<TextView>(R.id.tvTvTitle)
         val tvChannel = root.findViewById<TextView>(R.id.tvTvChannel)
         val tvMeta = root.findViewById<TextView>(R.id.tvTvMeta)
+        val progressTrack = root.findViewById<View>(R.id.tvTvWatchProgressTrack)
+        val progressFill = root.findViewById<View>(R.id.tvTvWatchProgressFill)
 
         btnEssence.visibility = if (showTopEssenceStrip) View.VISIBLE else View.GONE
         root.contentDescription = video.title
@@ -161,6 +164,17 @@ class TvVideoCardPresenter(
             tvDuration.visibility = View.VISIBLE
         } else {
             tvDuration.visibility = View.GONE
+        }
+        val pct = maxOf(video.watchProgressPercent, progressProvider(video.videoId)).coerceIn(0, 100)
+        if (pct > 0 && progressTrack != null && progressFill != null) {
+            progressTrack.visibility = View.VISIBLE
+            val flp = progressFill.layoutParams as? android.widget.LinearLayout.LayoutParams
+            if (flp != null) {
+                flp.weight = pct.toFloat()
+                progressFill.layoutParams = flp
+            }
+        } else {
+            progressTrack?.visibility = View.GONE
         }
         thumbLoader.load(ivThumb, video.thumbnailUrl)
 

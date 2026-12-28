@@ -323,4 +323,127 @@ class NativeYouTubeTest {
         assertTrue(formatted.contains("[00:01] Привет мир!"))
         assertTrue(formatted.contains("[01:05] Вторая реплика."))
     }
+
+    @Test
+    fun parseFeedResponseExtractsWatchProgressFromLegacyAndLockupCards() {
+        val payload = """
+            {
+              "contents": {
+                "twoColumnBrowseResultsRenderer": {
+                  "tabs": [{
+                    "tabRenderer": {
+                      "content": {
+                        "richGridRenderer": {
+                          "contents": [
+                            {
+                              "richItemRenderer": {
+                                "content": {
+                                  "lockupViewModel": {
+                                    "contentId": "vidLockup11",
+                                    "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+                                    "metadata": { "lockupMetadataViewModel": { "title": { "content": "Watched Lockup" } } },
+                                    "contentImage": {
+                                      "thumbnailViewModel": {
+                                        "overlays": [
+                                          { "thumbnailBottomOverlayViewModel": { "progressBar": { "thumbnailOverlayProgressBarViewModel": { "startPercent": 67 } } } }
+                                        ]
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            },
+                            {
+                              "richItemRenderer": {
+                                "content": {
+                                  "videoRenderer": {
+                                    "videoId": "vidLegacy22",
+                                    "title": { "simpleText": "Watched Legacy" },
+                                    "thumbnailOverlays": [
+                                      { "thumbnailOverlayResumePlaybackProgressRenderer": { "percentDurationWatched": 42 } }
+                                    ]
+                                  }
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }]
+                }
+              }
+            }
+        """.trimIndent()
+
+        val page = YouTubeFeedParser.parseFeedResponse(payload)
+        assertEquals(2, page.videos.size)
+        assertEquals(67, page.videos[0].watchProgressPercent)
+        assertEquals(42, page.videos[1].watchProgressPercent)
+    }
+
+    @Test
+    fun parseWatchNextExtractsChaptersAndHeatmapAndMatchesPosition() {
+        val nextJson = """
+            {
+              "playerOverlays": {
+                "playerOverlayRenderer": {
+                  "decoratedPlayerBarRenderer": {
+                    "playerBar": {
+                      "multiMarkersPlayerBarRenderer": {
+                        "markersMap": [
+                          {
+                            "key": "DESCRIPTION_CHAPTERS",
+                            "value": {
+                              "chapters": [
+                                { "chapterRenderer": { "title": { "simpleText": "Введение" }, "timeRangeStartMillis": 0 } },
+                                { "chapterRenderer": { "title": { "simpleText": "Главная идея" }, "timeRangeStartMillis": 90000 } },
+                                { "chapterRenderer": { "title": { "simpleText": "Выводы" }, "timeRangeStartMillis": 210000 } }
+                              ]
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              "frameworkUpdates": {
+                "entityBatchUpdate": {
+                  "mutations": [
+                    {
+                      "payload": {
+                        "macroMarkersListEntity": {
+                          "markersList": {
+                            "markerType": "MARKER_TYPE_HEATMAP",
+                            "markers": [
+                              { "startMillis": "0", "durationMillis": "10000", "intensityScoreNormalized": 0.25 },
+                              { "startMillis": "90000", "durationMillis": "10000", "intensityScoreNormalized": 0.92 }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+        """.trimIndent()
+
+        val meta = YouTubeFeedParser.parseWatchNext("chHeat1", nextJson)
+        assertEquals(3, meta.chapters.size)
+        assertEquals("Главная идея", meta.chapters[1].title)
+        assertEquals(90_000L, meta.chapters[1].startMs)
+        assertEquals(2, meta.heatmap.size)
+        assertEquals(0.92f, meta.heatmap[1].intensity, 0.001f)
+
+        val ch = YouTubeFeedParser.findActiveChapter(meta.chapters, 125_000L)
+        assertNotNull(ch)
+        assertEquals(1, ch!!.first)
+        assertEquals("Главная идея", ch.second.title)
+
+        val intensity = YouTubeFeedParser.findHeatmapIntensity(meta.heatmap, 94_000L)
+        assertNotNull(intensity)
+        assertEquals(0.92f, intensity!!, 0.001f)
+    }
 }

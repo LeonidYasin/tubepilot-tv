@@ -2,6 +2,7 @@ package com.tubepilot.tv
 
 import android.app.AlertDialog
 import android.os.Bundle
+import android.text.TextUtils
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
@@ -9,9 +10,11 @@ import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebView
 import android.widget.Button
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.leanback.widget.ArrayObjectAdapter
 import androidx.leanback.widget.ClassPresenterSelector
@@ -20,6 +23,7 @@ import androidx.leanback.widget.ItemBridgeAdapter
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -54,7 +58,16 @@ class TvWatchFragment : Fragment() {
     private lateinit var playerBox: View
     private lateinit var watchWebView: WebView
     private lateinit var seekFlash: TextView
+    private lateinit var tvSubtitlesOverlay: TextView
+    private lateinit var endScreenBox: View
+    private lateinit var tvEndScreenHeader: TextView
+    private lateinit var llEndScreenCards: LinearLayout
+    private lateinit var btnEndPlayNext: Button
+    private lateinit var btnEndReplay: Button
+    private lateinit var btnEndClose: Button
     private lateinit var controlsBar: View
+    private lateinit var tvChapterBanner: TextView
+    private lateinit var timelineMarkers: TimelineMarkersView
     private lateinit var sbProgress: SeekBar
     private lateinit var tvTime: TextView
     private lateinit var btnRewind: Button
@@ -64,8 +77,11 @@ class TvWatchFragment : Fragment() {
     private lateinit var btnTts: Button
     private lateinit var btnSound: Button
     private lateinit var btnSpeed: Button
+    private lateinit var btnCaptions: Button
     private lateinit var btnQuality: Button
+    private lateinit var btnWatchSettings: Button
     private lateinit var btnFullscreen: Button
+    private lateinit var btnPlaylist: Button
     private lateinit var btnComments: Button
     private lateinit var btnDesc: Button
     private lateinit var btnBack: Button
@@ -80,11 +96,27 @@ class TvWatchFragment : Fragment() {
         private set
     var activeCues: List<SubtitleCueMatcher.CueSegment> = emptyList()
         private set
-
-    private var descriptionText: String = "Загрузка описания..."
+    var activeChannelId: String = ""
+        private set
+    var descriptionText: String = "Загрузка описания..."
+        private set
+    var activeChaptersList: List<YouTubeFeedParser.VideoChapterMarker> = emptyList()
+        private set
+    private var activeHeatmapPoints: List<YouTubeFeedParser.HeatmapPoint> = emptyList()
+    private var relatedVideosList: List<YouTubeFeedParser.NativeVideoItem> = emptyList()
     private var commentsContinuation: String? = null
     private var loadedComments = mutableListOf<YouTubeFeedParser.NativeCommentItem>()
     private var metaJob: Job? = null
+    private var captionCueJob: Job? = null
+    private var endCountdownJob: Job? = null
+    private var sleepTimerJob: Job? = null
+    private var captionOverlayCues: List<SubtitleCueMatcher.CueSegment> = emptyList()
+    private var captionOverlayLang: String = ""
+    var sleepTimerEndOfVideo: Boolean = false
+        private set
+    var sleepTimerRemainingMin: Int = 0
+        private set
+    private var sleepTimerDeadlineMs: Long = 0L
     private lateinit var relatedAdapter: ArrayObjectAdapter
 
     private val host: TvMainActivity? get() = activity as? TvMainActivity
@@ -100,7 +132,16 @@ class TvWatchFragment : Fragment() {
         playerBox = view.findViewById(R.id.tvWatchPlayerBox)
         watchWebView = view.findViewById(R.id.tvWatchWebView)
         seekFlash = view.findViewById(R.id.tvWatchSeekFlash)
+        tvSubtitlesOverlay = view.findViewById(R.id.tvWatchSubtitles)
+        endScreenBox = view.findViewById(R.id.tvWatchEndScreen)
+        tvEndScreenHeader = view.findViewById(R.id.tvEndScreenHeader)
+        llEndScreenCards = view.findViewById(R.id.llEndScreenCards)
+        btnEndPlayNext = view.findViewById(R.id.btnEndPlayNext)
+        btnEndReplay = view.findViewById(R.id.btnEndReplay)
+        btnEndClose = view.findViewById(R.id.btnEndClose)
         controlsBar = view.findViewById(R.id.tvWatchControlsBar)
+        tvChapterBanner = view.findViewById(R.id.tvTvChapterBanner)
+        timelineMarkers = view.findViewById(R.id.tvTimelineMarkers)
         sbProgress = view.findViewById(R.id.sbTvProgress)
         tvTime = view.findViewById(R.id.tvTvTime)
         btnRewind = view.findViewById(R.id.btnTvRewind)
@@ -110,8 +151,11 @@ class TvWatchFragment : Fragment() {
         btnTts = view.findViewById(R.id.btnTvTts)
         btnSound = view.findViewById(R.id.btnTvSound)
         btnSpeed = view.findViewById(R.id.btnTvSpeed)
+        btnCaptions = view.findViewById(R.id.btnTvCaptions)
         btnQuality = view.findViewById(R.id.btnTvQuality)
+        btnWatchSettings = view.findViewById(R.id.btnTvWatchSettings)
         btnFullscreen = view.findViewById(R.id.btnTvFullscreen)
+        btnPlaylist = view.findViewById(R.id.btnTvPlaylist)
         btnComments = view.findViewById(R.id.btnTvComments)
         btnDesc = view.findViewById(R.id.btnTvDesc)
         btnBack = view.findViewById(R.id.btnTvBack)
@@ -133,14 +177,41 @@ class TvWatchFragment : Fragment() {
             btnQuality = btnQuality,
             btnFullscreen = btnFullscreen,
             isTvDevice = true,
-            onStateTelemetry = { _, _, _, _, _ -> },
+            onStateTelemetry = { vid, posMs, durMs, _, _ ->
+                act.prefs.saveVideoProgress(vid, posMs, durMs)
+                updateTimelineMarkersUi(posMs, durMs)
+                syncSubtitleOverlay(posMs)
+            },
             onFullscreenToggleRequested = { full -> applyFullscreenLayout(full) },
             onRequestQualityPicker = { variants, current, onPick ->
                 act.showQualityDialog(variants, current, onPick)
             },
-            onPlaybackEnded = { },
-            btnSound = btnSound
+            onPlaybackEnded = {
+                if (sleepTimerEndOfVideo) {
+                    setSleepTimer(0)
+                    act.toast("⏱ Автовыключение: конец видео")
+                } else {
+                    showEndScreen(autoPlayEnabled = act.prefs.watchAutoplayNext)
+                }
+            },
+            btnSound = btnSound,
+            btnCaptions = btnCaptions
         )
+        webPlayer?.setOnCaptionsChangedListener { enabled, langCode ->
+            onCaptionsToggledOrLanguageChanged(enabled, langCode)
+        }
+        sbProgress.setOnFocusChangeListener { _, _ ->
+            updateTimelineMarkersUi(webPlayer?.currentPositionMs ?: 0L, webPlayer?.currentDurationMs ?: 0L)
+        }
+        btnEndPlayNext.setOnClickListener {
+            endCountdownJob?.cancel()
+            relatedVideosList.firstOrNull()?.let { next -> openVideo(next) } ?: hideEndScreen()
+        }
+        btnEndReplay.setOnClickListener {
+            hideEndScreen()
+            webPlayer?.seekToMs(0L)
+        }
+        btnEndClose.setOnClickListener { hideEndScreen() }
 
         val selector = ClassPresenterSelector()
             .addClassPresenter(
@@ -150,20 +221,38 @@ class TvWatchFragment : Fragment() {
                     onCardClicked = { item -> openVideo(item) },
                     onEssenceClicked = { item -> act.summarizeVideo(item, preset = "tldr") },
                     onCardLongClicked = { item -> act.summarizeVideo(item, preset = "tldr") },
-                    showTopEssenceStrip = false
+                    showTopEssenceStrip = false,
+                    progressProvider = { id -> act.prefs.getVideoProgressPercent(id) }
                 )
             )
         relatedAdapter = ArrayObjectAdapter(selector)
         val bridge = ItemBridgeAdapter(relatedAdapter)
         relatedRow.adapter = bridge
 
+        syncTtsButtonUi()
         btnEssence.setOnClickListener { activeVideo?.let { act.summarizeVideo(it, preset = "tldr") } }
-        btnTts.setOnClickListener { act.toggleOrConfigureLiveTts(activeVideo, activeCues) }
+        btnTts.setOnClickListener {
+            act.toggleOrConfigureLiveTts(activeVideo, activeCues)
+            syncTtsButtonUi()
+        }
+        btnWatchSettings.setOnClickListener {
+            webPlayer?.showControlsAndScheduleHide()
+            act.showWatchVideoSettingsDialog(this)
+        }
+        btnPlaylist.setOnClickListener {
+            webPlayer?.showControlsAndScheduleHide()
+            activeVideo?.let { act.showAddToPlaylistDialog(it) }
+        }
         btnComments.setOnClickListener { showCommentsDialog() }
         btnDesc.setOnClickListener { act.showTextInfoDialog("Описание ролика", descriptionText) }
+        btnBack.text = "◀ ${act.returnDestinationLabel()}"
         btnBack.setOnClickListener {
-            if (webPlayer?.isFullscreen == true) webPlayer?.setFullscreen(false)
-            else parentFragmentManager.popBackStack()
+            if (webPlayer?.isFullscreen == true) {
+                webPlayer?.setFullscreen(false)
+                act.toast("◫ Обычный режим • Ещё раз — ${act.returnDestinationLabel().lowercase()}")
+            } else {
+                act.exitWatchToPrevious()
+            }
         }
 
         val initialItem = YouTubeFeedParser.NativeVideoItem(
@@ -180,8 +269,18 @@ class TvWatchFragment : Fragment() {
 
     fun openVideo(item: YouTubeFeedParser.NativeVideoItem, startSec: Long = 0L) {
         val act = host ?: return
+        hideEndScreen()
         activeVideo = item
         activeCues = emptyList()
+        captionOverlayCues = emptyList()
+        captionOverlayLang = ""
+        if (::tvSubtitlesOverlay.isInitialized) tvSubtitlesOverlay.visibility = View.GONE
+        activeChannelId = ""
+        activeChaptersList = emptyList()
+        activeHeatmapPoints = emptyList()
+        relatedVideosList = emptyList()
+        timelineMarkers.setMarkers(emptyList(), emptyList())
+        tvChapterBanner.visibility = View.GONE
         descriptionText = "Загрузка описания..."
         commentsContinuation = null
         loadedComments.clear()
@@ -190,7 +289,13 @@ class TvWatchFragment : Fragment() {
         relatedAdapter.setItems(emptyList<Any>(), TvCardDiffCallback)
         applyFullscreenLayout(false)
 
-        webPlayer?.loadVideo(item.videoId, startSec)
+        webPlayer?.apply {
+            setCaptionScalePercent(act.prefs.captionScalePercent)
+            setVoiceBoost(act.prefs.voiceBoostEnabled)
+            setStableVolume(act.prefs.stableVolumeEnabled)
+            setAutonavEnabled(act.prefs.watchAutoplayNext)
+            loadVideo(item.videoId, startSec)
+        }
         btnPlayPause.post { btnPlayPause.requestFocus() }
 
         metaJob?.cancel()
@@ -202,8 +307,17 @@ class TvWatchFragment : Fragment() {
                         if (meta.title.isNotBlank()) tvTitle.text = meta.title
                         val combined = listOf(meta.channelName, meta.metaText).filter { it.isNotBlank() }.joinToString(" • ")
                         if (combined.isNotBlank()) tvMeta.text = combined
+                        activeChannelId = meta.channelId
                         descriptionText = meta.description.ifBlank { "Описание отсутствует" }
                         commentsContinuation = meta.commentsContinuation
+                        relatedVideosList = meta.relatedVideos
+                        activeChaptersList = meta.chapters
+                        activeHeatmapPoints = meta.heatmap
+                        timelineMarkers.setMarkers(activeChaptersList, activeHeatmapPoints)
+                        updateTimelineMarkersUi(
+                            webPlayer?.currentPositionMs ?: 0L,
+                            webPlayer?.currentDurationMs ?: 0L
+                        )
                         relatedAdapter.setItems(meta.relatedVideos, TvCardDiffCallback)
                     }
                 }
@@ -222,7 +336,14 @@ class TvWatchFragment : Fragment() {
                 )
                 if (tr.ok) {
                     withContext(Dispatchers.Main) {
-                        if (activeVideo?.videoId == item.videoId) activeCues = tr.cues
+                        if (activeVideo?.videoId == item.videoId) {
+                            activeCues = tr.cues
+                            if (captionOverlayCues.isEmpty()) {
+                                captionOverlayCues = tr.cues
+                                captionOverlayLang = act.prefs.liveTtsTargetLang
+                            }
+                            syncSubtitleOverlay(webPlayer?.currentPositionMs ?: 0L)
+                        }
                     }
                 }
             }
@@ -236,11 +357,263 @@ class TvWatchFragment : Fragment() {
     }
 
     fun handleBack(): Boolean {
+        if (::endScreenBox.isInitialized && endScreenBox.visibility == View.VISIBLE) {
+            hideEndScreen()
+            return true
+        }
         if (webPlayer?.isFullscreen == true) {
             webPlayer?.setFullscreen(false)
+            host?.let { act ->
+                act.toast("◫ Обычный режим • BACK ещё раз — ${act.returnDestinationLabel().lowercase()}")
+            }
             return true
         }
         return false
+    }
+
+    private fun onCaptionsToggledOrLanguageChanged(enabled: Boolean, langCode: String) {
+        val act = host ?: return
+        val vid = activeVideo ?: return
+        if (!enabled) {
+            if (::tvSubtitlesOverlay.isInitialized) tvSubtitlesOverlay.visibility = View.GONE
+            return
+        }
+        val targetLang = langCode.ifBlank { act.prefs.liveTtsTargetLang }.lowercase()
+        if (targetLang == act.prefs.liveTtsTargetLang.lowercase() && activeCues.isNotEmpty()) {
+            captionOverlayCues = activeCues
+            captionOverlayLang = targetLang
+            syncSubtitleOverlay(webPlayer?.currentPositionMs ?: 0L)
+            return
+        }
+        if (targetLang == captionOverlayLang && captionOverlayCues.isNotEmpty()) {
+            syncSubtitleOverlay(webPlayer?.currentPositionMs ?: 0L)
+            return
+        }
+        captionCueJob?.cancel()
+        captionCueJob = viewLifecycleOwner.lifecycleScope.launch {
+            val cookies = runCatching { CookieManager.getInstance().getCookie("https://www.youtube.com").orEmpty() }.getOrDefault("")
+            val tr = withContext(Dispatchers.IO) {
+                YouTubeTranscriptClient.fetchTranscript(
+                    httpClient = act.streamHttpClient,
+                    innerTubeClient = act.innerTubeClient,
+                    cookieProvider = { cookies },
+                    videoId = vid.videoId,
+                    fallbackTitle = vid.title,
+                    preferredLang = targetLang,
+                    includeTimestamps = true,
+                    translateToTarget = true
+                )
+            }
+            if (tr.ok && activeVideo?.videoId == vid.videoId) {
+                captionOverlayCues = tr.cues
+                captionOverlayLang = targetLang
+                syncSubtitleOverlay(webPlayer?.currentPositionMs ?: 0L)
+            }
+        }
+    }
+
+    private fun syncSubtitleOverlay(posMs: Long) {
+        if (!::tvSubtitlesOverlay.isInitialized) return
+        val player = webPlayer ?: return
+        if (!player.captionsEnabled || player.domCaptionsVisible || endScreenBox.visibility == View.VISIBLE) {
+            tvSubtitlesOverlay.visibility = View.GONE
+            return
+        }
+        val cues = if (captionOverlayCues.isNotEmpty()) captionOverlayCues else activeCues
+        val idx = SubtitleCueMatcher.findActiveCueIndex(cues, posMs)
+        if (idx < 0) {
+            tvSubtitlesOverlay.visibility = View.GONE
+            return
+        }
+        val dm = resources.displayMetrics
+        val baseSp = 15.5f * (player.captionScalePercent / 100f)
+        tvSubtitlesOverlay.textSize = baseSp.coerceIn(13f, 28f)
+        val wantBottomDp = if (controlsBar.visibility == View.VISIBLE) 88 else 18
+        val lp = tvSubtitlesOverlay.layoutParams as? android.widget.FrameLayout.LayoutParams
+        if (lp != null) {
+            val targetPx = (wantBottomDp * dm.density).toInt()
+            if (lp.bottomMargin != targetPx) {
+                lp.bottomMargin = targetPx
+                tvSubtitlesOverlay.layoutParams = lp
+            }
+        }
+        tvSubtitlesOverlay.text = cues[idx].text
+        tvSubtitlesOverlay.visibility = View.VISIBLE
+    }
+
+    fun sleepTimerSummary(): String {
+        return when {
+            sleepTimerEndOfVideo -> "По окончании видео"
+            sleepTimerRemainingMin > 0 -> "Через $sleepTimerRemainingMin мин"
+            else -> "Выкл"
+        }
+    }
+
+    /**
+     * Official PC YouTube Sleep Timer (`0` = Off, `-1` = End of video, `>0` = minutes).
+     */
+    fun setSleepTimer(minutes: Int) {
+        sleepTimerJob?.cancel()
+        sleepTimerEndOfVideo = false
+        sleepTimerRemainingMin = 0
+        sleepTimerDeadlineMs = 0L
+        if (minutes == 0) return
+        if (minutes < 0) {
+            sleepTimerEndOfVideo = true
+            return
+        }
+        val totalMs = minutes * 60_000L
+        sleepTimerDeadlineMs = System.currentTimeMillis() + totalMs
+        sleepTimerRemainingMin = minutes
+        sleepTimerJob = viewLifecycleOwner.lifecycleScope.launch {
+            while (true) {
+                val leftMs = sleepTimerDeadlineMs - System.currentTimeMillis()
+                if (leftMs <= 0L) {
+                    sleepTimerRemainingMin = 0
+                    sleepTimerDeadlineMs = 0L
+                    webPlayer?.pause()
+                    host?.toast("⏱ Автовыключение: воспроизведение остановлено")
+                    return@launch
+                }
+                sleepTimerRemainingMin = ((leftMs + 59_999L) / 60_000L).toInt().coerceAtLeast(1)
+                delay(15_000L)
+            }
+        }
+    }
+
+    private fun updateTimelineMarkersUi(posMs: Long, durMs: Long) {
+        if (!::timelineMarkers.isInitialized || !::tvChapterBanner.isInitialized) return
+        val sbFocused = sbProgress.hasFocus()
+        timelineMarkers.setPlaybackState(posMs, durMs, sbFocused)
+        val activeCh = YouTubeFeedParser.findActiveChapter(activeChaptersList, posMs)
+        val heat = YouTubeFeedParser.findHeatmapIntensity(activeHeatmapPoints, posMs)
+        val parts = mutableListOf<String>()
+        if (activeCh != null) {
+            val (idx, ch) = activeCh
+            parts += "📍 ${idx + 1}/${activeChaptersList.size}: ${ch.title}"
+        }
+        if (heat != null && (heat >= 0.68f || sbFocused)) {
+            val pct = (heat * 100f).toInt().coerceIn(0, 100)
+            parts += if (heat >= 0.72f) "🔥 Пик интереса $pct%" else "📊 Популярность: $pct%"
+        }
+        if (parts.isEmpty()) {
+            tvChapterBanner.visibility = View.GONE
+        } else {
+            tvChapterBanner.text = parts.joinToString("  •  ")
+            tvChapterBanner.visibility = View.VISIBLE
+        }
+    }
+
+    private fun showEndScreen(autoPlayEnabled: Boolean) {
+        val act = host ?: return
+        if (!::endScreenBox.isInitialized || !isAdded) return
+        endCountdownJob?.cancel()
+        llEndScreenCards.removeAllViews()
+
+        val recs = relatedVideosList.take(3)
+        val dm = resources.displayMetrics
+        val cardW = (176 * dm.density).toInt()
+        val thumbH = (92 * dm.density).toInt()
+        val marginPx = (6 * dm.density).toInt()
+        val padPx = (6 * dm.density).toInt()
+
+        var firstCard: View? = null
+        recs.forEach { rec ->
+            val card = LinearLayout(act).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(cardW, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = marginPx
+                    marginStart = marginPx
+                }
+                setPadding(padPx, padPx, padPx, padPx)
+                setBackgroundResource(R.drawable.tv_button_bg)
+                isFocusable = true
+                isFocusableInTouchMode = false
+            }
+            val iv = ImageView(act).apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, thumbH)
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                setBackgroundColor(0xFF111827.toInt())
+            }
+            act.thumbLoader.load(iv, rec.thumbnailUrl)
+            val tvT = TextView(act).apply {
+                text = rec.title
+                textSize = 11.5f
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+                setTextColor(ContextCompat.getColor(act, R.color.tv_text_primary))
+                setPadding(0, (4 * dm.density).toInt(), 0, 0)
+            }
+            val subTxt = listOf(rec.channelName, rec.durationText).filter { it.isNotBlank() }.joinToString(" • ")
+            val tvC = TextView(act).apply {
+                text = subTxt
+                textSize = 10f
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setTextColor(ContextCompat.getColor(act, R.color.tv_text_secondary))
+            }
+            card.addView(iv)
+            card.addView(tvT)
+            card.addView(tvC)
+            card.setOnClickListener {
+                endCountdownJob?.cancel()
+                openVideo(rec)
+            }
+            llEndScreenCards.addView(card)
+            if (firstCard == null) firstCard = card
+        }
+
+        btnEndPlayNext.visibility = if (recs.isNotEmpty()) View.VISIBLE else View.GONE
+        controlsBar.visibility = View.GONE
+        endScreenBox.visibility = View.VISIBLE
+
+        if (autoPlayEnabled && recs.isNotEmpty()) {
+            val next = recs.first()
+            btnEndPlayNext.requestFocus()
+            endCountdownJob = viewLifecycleOwner.lifecycleScope.launch {
+                for (sec in 5 downTo 1) {
+                    if (!isAdded || endScreenBox.visibility != View.VISIBLE) return@launch
+                    tvEndScreenHeader.text = "⏭ Далее через ${sec}с: ${next.title}"
+                    delay(1000L)
+                }
+                if (isAdded && endScreenBox.visibility == View.VISIBLE) {
+                    openVideo(next)
+                }
+            }
+        } else {
+            tvEndScreenHeader.text = if (recs.isNotEmpty()) {
+                "🏁 Видео завершено • Что посмотреть дальше?"
+            } else {
+                "🏁 Видео завершено"
+            }
+            (firstCard ?: btnEndReplay).post { (firstCard ?: btnEndReplay).requestFocus() }
+        }
+    }
+
+    private fun hideEndScreen() {
+        endCountdownJob?.cancel()
+        if (::endScreenBox.isInitialized) {
+            endScreenBox.visibility = View.GONE
+        }
+        if (::controlsBar.isInitialized) {
+            controlsBar.visibility = View.VISIBLE
+            webPlayer?.showControlsAndScheduleHide()
+            btnPlayPause.post { btnPlayPause.requestFocus() }
+        }
+    }
+
+    fun openQualityPickerFromSettings() {
+        if (::btnQuality.isInitialized) {
+            btnQuality.performClick()
+        }
+    }
+
+    fun syncTtsButtonUi() {
+        val act = host ?: return
+        if (!::btnTts.isInitialized) return
+        val on = act.prefs.liveSubtitleTtsEnabled
+        val langUp = act.prefs.liveTtsTargetLang.uppercase()
+        btnTts.text = if (on) "🗣 $langUp✓" else "🗣 Озвучка"
     }
 
     fun setRightDockInset(rightPx: Int) {
@@ -297,6 +670,9 @@ class TvWatchFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        sleepTimerJob?.cancel()
+        captionCueJob?.cancel()
+        endCountdownJob?.cancel()
         metaJob?.cancel()
         webPlayer?.pauseAndStop()
         super.onDestroyView()

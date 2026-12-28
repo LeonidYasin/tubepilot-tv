@@ -71,7 +71,6 @@ class TvBrowseFragment : BrowseSupportFragment() {
         headersState = HEADERS_ENABLED
         isHeadersTransitionOnBackEnabled = true
         brandColor = 0xFF0B1120.toInt()
-        searchAffordanceColor = 0xFFFACC15.toInt()
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -83,9 +82,7 @@ class TvBrowseFragment : BrowseSupportFragment() {
             textSize = 20f
             maxLines = 1
         }
-        setOnSearchClickedListener {
-            act.openCollection(TvCollectionFragment.Mode.SEARCH)
-        }
+        syncTitleClockSpacing()
 
         val videoPresenter = TvVideoCardPresenter(
             thumbLoader = act.thumbLoader,
@@ -95,7 +92,8 @@ class TvBrowseFragment : BrowseSupportFragment() {
             onCardFocused = { video ->
                 selectedVideoItem = video
                 focusedLabelText = video.title
-            }
+            },
+            progressProvider = { id -> act.prefs.getVideoProgressPercent(id) }
         )
         val playlistPresenter = TvPlaylistCardPresenter(act.thumbLoader)
         val actionPresenter = TvActionCardPresenter()
@@ -153,6 +151,32 @@ class TvBrowseFragment : BrowseSupportFragment() {
         super.onResume()
         refreshStaticRows()
         updateHeaderTitle()
+        syncTitleClockSpacing()
+    }
+
+    override fun onHiddenChanged(hidden: Boolean) {
+        super.onHiddenChanged(hidden)
+        if (!hidden && isAdded) {
+            refreshStaticRows()
+            updateHeaderTitle()
+            syncTitleClockSpacing()
+            // Refresh card progress bars smoothly without wiping scroll position or firing network requests
+            listOf(homeAdapter, subsAdapter, historyAdapter, favsAdapter).forEach { ad ->
+                if (ad.size() > 0) ad.notifyArrayItemRangeChanged(0, ad.size())
+            }
+            view?.post {
+                if (isVisible && view?.findFocus() == null) {
+                    view?.requestFocus()
+                }
+            }
+        }
+    }
+
+    fun syncTitleClockSpacing() {
+        val act = host ?: return
+        val tv = titleView?.findViewById<TextView>(androidx.leanback.R.id.title_text) ?: return
+        val endPad = if (act.prefs.showTvClock) (92 * resources.displayMetrics.density).toInt() else 0
+        tv.setPadding(tv.paddingLeft, tv.paddingTop, endPad, tv.paddingBottom)
     }
 
     fun updateHeaderTitle() {
