@@ -76,7 +76,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
     val streamHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
             .build()
     }
     val innerTubeClient: YouTubeInnerTubeClient by lazy {
@@ -463,6 +463,15 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         openCollection(TvCollectionFragment.Mode.PLAYLIST_ITEMS, pl.playlistId, pl.title)
     }
 
+    fun getCachedTranscript(videoId: String): YouTubeTranscriptClient.TranscriptResult? =
+        cachedTranscriptResult?.takeIf { it.ok && it.videoId == videoId }
+
+    fun cacheTranscript(tr: YouTubeTranscriptClient.TranscriptResult) {
+        if (tr.ok && tr.cues.isNotEmpty()) {
+            cachedTranscriptResult = tr
+        }
+    }
+
     fun openWatch(item: YouTubeFeedParser.NativeVideoItem, startSec: Long = 0L) {
         closeRightDock()
         val existing = watchFragment()
@@ -819,19 +828,27 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             var transcriptTitle = item.title
             val useNewChat = !reuseSameChat
             if (!reuseSameChat) {
-                val cached = cachedTranscriptResult?.takeIf { it.ok && it.videoId == item.videoId }
-                val tr = cached ?: withContext(Dispatchers.IO) {
-                    YouTubeTranscriptClient.fetchTranscript(
-                        httpClient = streamHttpClient,
-                        innerTubeClient = innerTubeClient,
-                        cookieProvider = { runCatching { CookieManager.getInstance().getCookie("https://www.youtube.com").orEmpty() }.getOrDefault("") },
-                        videoId = item.videoId,
-                        fallbackTitle = item.title,
-                        preferredLang = "ru",
-                        includeTimestamps = prefs.includeTimestamps || preset == "chapters",
-                        translateToTarget = true
+                val wantTs = prefs.includeTimestamps || preset == "chapters"
+                val cached = getCachedTranscript(item.videoId)
+                val tr = if (cached != null) {
+                    cached.copy(
+                        text = YouTubeTranscriptClient.formatCuesAsText(cached.cues, wantTs)
                     )
-                }.also { if (it.ok) cachedTranscriptResult = it }
+                } else {
+                    withContext(Dispatchers.IO) {
+                        runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
+                        YouTubeTranscriptClient.fetchTranscript(
+                            httpClient = streamHttpClient,
+                            innerTubeClient = innerTubeClient,
+                            cookieProvider = { runCatching { CookieManager.getInstance().getCookie("https://www.youtube.com").orEmpty() }.getOrDefault("") },
+                            videoId = item.videoId,
+                            fallbackTitle = item.title,
+                            preferredLang = prefs.youtubeHl,
+                            includeTimestamps = wantTs,
+                            translateToTarget = true
+                        )
+                    }.also { cacheTranscript(it) }
+                }
                 if (!tr.ok || tr.text.isBlank()) {
                     setDockStatus("Субтитры недоступны")
                     tvSumBody.text = tr.error.ifBlank { "У этого видео нет доступных субтитров для анализа." }
@@ -1000,19 +1017,26 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         btnSumTranscript.post { btnSumTranscript.requestFocus() }
         summaryJob?.cancel()
         summaryJob = lifecycleScope.launch {
-            val cached = cachedTranscriptResult?.takeIf { it.ok && it.videoId == item.videoId }
-            val tr = cached ?: withContext(Dispatchers.IO) {
-                YouTubeTranscriptClient.fetchTranscript(
-                    httpClient = streamHttpClient,
-                    innerTubeClient = innerTubeClient,
-                    cookieProvider = { runCatching { CookieManager.getInstance().getCookie("https://www.youtube.com").orEmpty() }.getOrDefault("") },
-                    videoId = item.videoId,
-                    fallbackTitle = item.title,
-                    preferredLang = "ru",
-                    includeTimestamps = prefs.includeTimestamps,
-                    translateToTarget = true
+            val cached = getCachedTranscript(item.videoId)
+            val tr = if (cached != null) {
+                cached.copy(
+                    text = YouTubeTranscriptClient.formatCuesAsText(cached.cues, prefs.includeTimestamps)
                 )
-            }.also { if (it.ok) cachedTranscriptResult = it }
+            } else {
+                withContext(Dispatchers.IO) {
+                    runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
+                    YouTubeTranscriptClient.fetchTranscript(
+                        httpClient = streamHttpClient,
+                        innerTubeClient = innerTubeClient,
+                        cookieProvider = { runCatching { CookieManager.getInstance().getCookie("https://www.youtube.com").orEmpty() }.getOrDefault("") },
+                        videoId = item.videoId,
+                        fallbackTitle = item.title,
+                        preferredLang = prefs.youtubeHl,
+                        includeTimestamps = prefs.includeTimestamps,
+                        translateToTarget = true
+                    )
+                }.also { cacheTranscript(it) }
+            }
             if (tr.ok) {
                 summaryRawText = tr.text
                 renderSummaryBody(tr.text)

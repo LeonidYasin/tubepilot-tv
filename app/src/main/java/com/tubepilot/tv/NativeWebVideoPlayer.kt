@@ -114,6 +114,7 @@ class NativeWebVideoPlayer(
     private var userExplicitMute: Boolean = false
     private var lastAutoPlayAttemptMs: Long = 0L
     private var userPlayKickUntilMs: Long = 0L
+    private var pollTickCount: Int = 0
     private var endedNotifiedForVideoId: String = ""
 
     private val hideFlashRunnable = Runnable { tvSeekFlash.visibility = View.GONE }
@@ -307,6 +308,7 @@ class NativeWebVideoPlayer(
         seekBar.progress = 0
         lastAutoPlayAttemptMs = System.currentTimeMillis()
         userPlayKickUntilMs = 0L
+        pollTickCount = 0
 
         val tParam = if (startSeconds > 0L) "&t=${startSeconds}s" else ""
         webView.onResume()
@@ -355,9 +357,13 @@ class NativeWebVideoPlayer(
             var v = document.querySelector('video');
             var p = document.getElementById('movie_player');
             if (v) {
-              var lp = document.querySelector('.ytp-large-play-button, button[aria-label*="Воспроизвести" i], button[aria-label*="Play" i]');
-              if (p && p.playVideo) { try { p.playVideo(); } catch(_) {} }
-              if (lp) { try { lp.click(); } catch(_) {} }
+              // Avoid clicking generic Play/Pause buttons when movie_player.playVideo() exists (double toggle causes pause loop!)
+              if (p && p.playVideo) {
+                try { p.playVideo(); } catch(_) {}
+              } else {
+                var lp = document.querySelector('.ytp-large-play-button');
+                if (lp) { try { lp.click(); } catch(_) {} }
+              }
               if (v.paused) {
                 v.play().catch(function(){
                   if (!$mutedFlag) {
@@ -852,6 +858,8 @@ class NativeWebVideoPlayer(
     private fun syncPlaybackMetricsFromJs() {
         val expectedId = activeVideoId
         if (expectedId.isBlank()) return
+        val tick = pollTickCount++
+        val fetchTracks = (tick % 8 == 0) || (availableQualities.isEmpty() && availableCaptionTracks.isEmpty())
         val now = System.currentTimeMillis()
         val tryInitialKick = (now - lastAutoPlayAttemptMs < 14_000L)
         val tryUserKick = (now < userPlayKickUntilMs)
@@ -864,6 +872,21 @@ class NativeWebVideoPlayer(
               var v = document.querySelector('video');
               var p = document.getElementById('movie_player');
               if (!v) return '';
+              if (!v.__tpMonitored && window.TubePilotPlayerBridge) {
+                v.__tpMonitored = true;
+                v.addEventListener('pause', function(){
+                  try {
+                    var st = (p && p.getPlayerState) ? p.getPlayerState() : -1;
+                    TubePilotPlayerBridge.onEvent('log:pause t=' + Math.round(v.currentTime || 0) + ' st=' + st + ' rs=' + v.readyState);
+                  } catch(_) {}
+                });
+                v.addEventListener('stalled', function(){
+                  try { TubePilotPlayerBridge.onEvent('log:stalled t=' + Math.round(v.currentTime || 0) + ' rs=' + v.readyState); } catch(_) {}
+                });
+                v.addEventListener('error', function(){
+                  try { TubePilotPlayerBridge.onEvent('log:error code=' + (v.error ? v.error.code : -1)); } catch(_) {}
+                });
+              }
               var domVid = '';
               try {
                 domVid = new URLSearchParams(location.search || '').get('v') || '';
@@ -873,8 +896,10 @@ class NativeWebVideoPlayer(
                 }
               } catch(_) {}
               if (!$wantMuted) {
-                var u = document.querySelector('.ytp-unmute, button.ytp-unmute, button[aria-label*="Включить звук" i], button[aria-label*="Unmute" i]');
-                if (u) { try { u.click(); } catch(_) {} }
+                if ((v.currentTime || 0) < 4 || $fetchTracks) {
+                  var u = document.querySelector('.ytp-unmute, button.ytp-unmute, button[aria-label*="Включить звук" i], button[aria-label*="Unmute" i]');
+                  if (u) { try { u.click(); } catch(_) {} }
+                }
                 if (p && p.isMuted && p.isMuted() && p.unMute) { try { p.unMute(); } catch(_) {} }
                 if (v.muted) { try { v.muted = false; } catch(_) {} }
                 if (Math.abs((v.volume || 1) - $wantVol) > 0.03) { try { v.volume = $wantVol; } catch(_) {} }
@@ -886,14 +911,14 @@ class NativeWebVideoPlayer(
                   $kickPlayJs
                 } catch(_) {}
               }
-              var q = (p && p.getAvailableQualityLevels) ? p.getAvailableQualityLevels() : [];
+              var q = ($fetchTracks && p && p.getAvailableQualityLevels) ? p.getAvailableQualityLevels() : [];
               var curQ = (p && p.getPlaybackQuality) ? p.getPlaybackQuality() : 'auto';
               var capList = [];
               var curCap = '';
               var audioList = [];
               var curAudio = '';
               try {
-                if (p && p.getOption) {
+                if ($fetchTracks && p && p.getOption) {
                   var tl = p.getOption('captions', 'tracklist') || [];
                   for (var ti = 0; ti < tl.length; ti++) {
                     if (tl[ti] && tl[ti].languageCode) {
@@ -903,7 +928,7 @@ class NativeWebVideoPlayer(
                   var actT = p.getOption('captions', 'track');
                   if (actT && actT.languageCode) curCap = actT.languageCode;
                 }
-                if (p && p.getAvailableAudioTracks) {
+                if ($fetchTracks && p && p.getAvailableAudioTracks) {
                   var atl = p.getAvailableAudioTracks() || [];
                   var actAt = p.getAudioTrack ? p.getAudioTrack() : null;
                   var pickName = function(t){
@@ -1168,7 +1193,9 @@ class NativeWebVideoPlayer(
         @JavascriptInterface
         fun onEvent(type: String) {
             mainHandler.post {
-                if (type == "ended" && !isLooping && activeVideoId.isNotBlank() && endedNotifiedForVideoId != activeVideoId) {
+                if (type.startsWith("log:")) {
+                    TelemetryLogBuffer.record("PLAYER", type.removePrefix("log:"))
+                } else if (type == "ended" && !isLooping && activeVideoId.isNotBlank() && endedNotifiedForVideoId != activeVideoId) {
                     endedNotifiedForVideoId = activeVideoId
                     onPlaybackEnded()
                 }

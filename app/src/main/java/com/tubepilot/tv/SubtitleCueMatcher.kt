@@ -5,6 +5,10 @@ package com.tubepilot.tv
  * for automatic Russian Text-To-Speech dubbing.
  */
 object SubtitleCueMatcher {
+    private val HTML_TAG_RE = Regex("<[^>]+>")
+    private val NOISE_TAG_RE = Regex("\\[(?:музыка|аплодисменты|смех|music|applause|laughter)[^\\]]*\\]", RegexOption.IGNORE_CASE)
+    private val WHITESPACE_RE = Regex("\\s+")
+
     data class CueSegment(
         val startMs: Long,
         val endMs: Long,
@@ -13,10 +17,10 @@ object SubtitleCueMatcher {
 
     fun cleanCueText(raw: String): String {
         return raw
-            .replace(Regex("<[^>]+>"), " ")
-            .replace(Regex("\\[(?:музыка|аплодисменты|смех|music|applause|laughter)[^\\]]*\\]", RegexOption.IGNORE_CASE), " ")
+            .replace(HTML_TAG_RE, " ")
+            .replace(NOISE_TAG_RE, " ")
             .replace(">>", " ")
-            .replace(Regex("\\s+"), " ")
+            .replace(WHITESPACE_RE, " ")
             .trim()
     }
 
@@ -24,11 +28,11 @@ object SubtitleCueMatcher {
      * Merges tiny fragmented YouTube auto-captions (often 1–3 words each) into smooth,
      * natural Russian spoken phrases bounded by sentence punctuation or ~120 chars.
      */
-    fun mergeSegments(rawCues: List<CueSegment>): List<CueSegment> {
+    fun mergeSegments(rawCues: List<CueSegment>, alreadyCleaned: Boolean = false): List<CueSegment> {
         if (rawCues.isEmpty()) return emptyList()
         val sorted = rawCues
             .mapNotNull { cue ->
-                val txt = cleanCueText(cue.text)
+                val txt = if (alreadyCleaned) cue.text.trim() else cleanCueText(cue.text)
                 if (txt.isBlank()) null else CueSegment(cue.startMs.coerceAtLeast(0L), cue.endMs.coerceAtLeast(cue.startMs + 600L), txt)
             }
             .sortedBy { it.startMs }

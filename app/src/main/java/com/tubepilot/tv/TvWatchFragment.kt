@@ -457,24 +457,29 @@ class TvWatchFragment : Fragment() {
                 }
             }
             val j2 = launch(Dispatchers.IO) {
-                val cookies = runCatching { CookieManager.getInstance().getCookie("https://www.youtube.com").orEmpty() }.getOrDefault("")
-                val tr = YouTubeTranscriptClient.fetchTranscript(
-                    httpClient = act.streamHttpClient,
-                    innerTubeClient = act.innerTubeClient,
-                    cookieProvider = { cookies },
-                    videoId = item.videoId,
-                    fallbackTitle = item.title,
-                    preferredLang = act.prefs.liveTtsTargetLang,
-                    includeTimestamps = act.prefs.includeTimestamps,
-                    translateToTarget = true
-                )
+                if (!act.prefs.liveSubtitleTtsEnabled && webPlayer?.captionsEnabled != true) return@launch
+                runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
+                val cached = act.getCachedTranscript(item.videoId)
+                val tr = cached ?: run {
+                    val cookies = runCatching { CookieManager.getInstance().getCookie("https://www.youtube.com").orEmpty() }.getOrDefault("")
+                    YouTubeTranscriptClient.fetchTranscript(
+                        httpClient = act.streamHttpClient,
+                        innerTubeClient = act.innerTubeClient,
+                        cookieProvider = { cookies },
+                        videoId = item.videoId,
+                        fallbackTitle = item.title,
+                        preferredLang = act.prefs.liveTtsTargetLang,
+                        includeTimestamps = act.prefs.includeTimestamps,
+                        translateToTarget = true
+                    ).also { act.cacheTranscript(it) }
+                }
                 if (tr.ok) {
                     withContext(Dispatchers.Main) {
                         if (activeVideo?.videoId == item.videoId) {
                             activeCues = tr.cues
                             if (captionOverlayCues.isEmpty()) {
                                 captionOverlayCues = tr.cues
-                                captionOverlayLang = act.prefs.liveTtsTargetLang
+                                captionOverlayLang = tr.language.ifBlank { act.prefs.liveTtsTargetLang }
                             }
                             syncSubtitleOverlay(webPlayer?.currentPositionMs ?: 0L)
                         }

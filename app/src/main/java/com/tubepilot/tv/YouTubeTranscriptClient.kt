@@ -88,7 +88,32 @@ object YouTubeTranscriptClient {
                 rawCues += SubtitleCueMatcher.CueSegment(startMs, startMs + durMs, clean)
             }
         }
-        return SubtitleCueMatcher.mergeSegments(rawCues)
+        return SubtitleCueMatcher.mergeSegments(rawCues, alreadyCleaned = true)
+    }
+
+    private val XML_TEXT_RE = Regex("<text\\s+start=\"([0-9.]+)\"(?:\\s+dur=\"([0-9.]+)\")?[^>]*>(.*?)</text>", RegexOption.DOT_MATCHES_ALL)
+
+    fun parseXmlTimedCues(rawXml: String): List<SubtitleCueMatcher.CueSegment> {
+        if (!rawXml.contains("<text")) return emptyList()
+        val rawCues = mutableListOf<SubtitleCueMatcher.CueSegment>()
+        XML_TEXT_RE.findAll(rawXml).forEach { m ->
+            val startSec = m.groupValues[1].toDoubleOrNull() ?: return@forEach
+            val durSec = m.groupValues[2].toDoubleOrNull() ?: 2.4
+            val body = m.groupValues[3]
+                .replace("&amp;", "&")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&quot;", "\"")
+                .replace("&#39;", "'")
+                .replace("&nbsp;", " ")
+            val clean = SubtitleCueMatcher.cleanCueText(body)
+            if (clean.isNotBlank()) {
+                val startMs = (startSec * 1000.0).toLong().coerceAtLeast(0L)
+                val durMs = (durSec * 1000.0).toLong().coerceAtLeast(600L)
+                rawCues += SubtitleCueMatcher.CueSegment(startMs, startMs + durMs, clean)
+            }
+        }
+        return SubtitleCueMatcher.mergeSegments(rawCues, alreadyCleaned = true)
     }
 
     fun formatCuesAsText(cues: List<SubtitleCueMatcher.CueSegment>, includeTimestamps: Boolean): String {
@@ -164,9 +189,12 @@ object YouTubeTranscriptClient {
         }.getOrDefault("")
 
         var cues = parseJson3TimedCues(rawCaptions)
+        if (cues.isEmpty() && rawCaptions.contains("<text")) {
+            cues = parseXmlTimedCues(rawCaptions)
+        }
         var finalLang = if (needsTranslate && cues.isNotEmpty()) preferredLang else track.langCode
 
-        // Fallback to untranslated track if tlang returned empty
+        // Fallback to untranslated track (json3 or xml) if tlang returned empty
         if (cues.isEmpty() && needsTranslate) {
             val origUrl = track.baseUrl + (if (track.baseUrl.contains("fmt=")) "" else if (track.baseUrl.contains("?")) "&fmt=json3" else "?fmt=json3")
             val rawOrig = runCatching {
@@ -175,6 +203,9 @@ object YouTubeTranscriptClient {
                 }
             }.getOrDefault("")
             cues = parseJson3TimedCues(rawOrig)
+            if (cues.isEmpty() && rawOrig.contains("<text")) {
+                cues = parseXmlTimedCues(rawOrig)
+            }
             finalLang = track.langCode
         }
 
