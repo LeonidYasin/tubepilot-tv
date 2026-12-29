@@ -100,12 +100,12 @@ class TvBrowseFragment : BrowseSupportFragment() {
     private val railSpecs = listOf(
         RailSpec("search", "🔍", "Поиск", actionId = ACT_SEARCH),
         RailSpec("refresh", "🔄", "Обновить ленту", actionId = ACT_REFRESH),
+        RailSpec("actions", "▶", "Быстрый доступ", rowId = ROW_ACTIONS),
         RailSpec("home", "🏠", "Главная", rowId = ROW_HOME),
         RailSpec("subs", "📺", "Подписки", rowId = ROW_SUBS),
         RailSpec("history", "🕒", "История", rowId = ROW_HISTORY),
         RailSpec("playlists", "📂", "Плейлисты", rowId = ROW_PLAYLISTS),
         RailSpec("favs", "⭐", "Избранное", rowId = ROW_FAVS),
-        RailSpec("actions", "▶", "Быстрый доступ", rowId = ROW_ACTIONS),
         RailSpec("system", "⚙", "Система и выход", rowId = ROW_SYSTEM)
     )
     private var isRailExpanded: Boolean = false
@@ -317,7 +317,9 @@ class TvBrowseFragment : BrowseSupportFragment() {
     private fun expandAndFocusRail() {
         TvActiveCardTracker.clear()
         setRailExpanded(true)
-        val idx = railSpecs.indexOfFirst { it.rowId == activeRowId }.takeIf { it >= 0 } ?: 2
+        val idx = railSpecs.indexOfFirst { it.rowId == activeRowId }
+            .takeIf { it >= 0 }
+            ?: railSpecs.indexOfFirst { it.rowId == ROW_HOME }.coerceAtLeast(0)
         railItemViews.getOrNull(idx)?.requestFocus()
     }
 
