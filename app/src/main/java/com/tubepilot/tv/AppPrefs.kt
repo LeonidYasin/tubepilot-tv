@@ -282,6 +282,26 @@ class AppPrefs(context: Context) {
         get() = prefs.getString("yt_gl", "RU")?.trim()?.uppercase()?.takeIf { it.isNotBlank() } ?: "RU"
         set(value) = prefs.edit().putString("yt_gl", value.trim().uppercase().ifBlank { "RU" }).apply()
 
+    var onDeviceRecommendationsEnabled: Boolean
+        get() = prefs.getBoolean("on_device_recommendations", true)
+        set(value) = prefs.edit().putBoolean("on_device_recommendations", value).apply()
+
+    var deviceVisitorData: String
+        get() = prefs.getString("yt_device_visitor_data", "")?.trim().orEmpty()
+        set(value) = prefs.edit().putString("yt_device_visitor_data", value.trim()).apply()
+
+    fun getRecentWatchedVideoIds(): List<String> =
+        readStringSet("recent_watched_video_ids").toList().reversed()
+
+    fun recordWatchedVideo(videoId: String) {
+        val clean = videoId.trim()
+        if (clean.length < 6) return
+        val next = LinkedHashSet(readStringSet("recent_watched_video_ids"))
+        next.remove(clean)
+        next.add(clean)
+        writeStringSet("recent_watched_video_ids", next, limit = 16)
+    }
+
     fun getHiddenVideoIds(): Set<String> = readStringSet("hidden_video_ids")
 
     fun hideVideo(videoId: String) {

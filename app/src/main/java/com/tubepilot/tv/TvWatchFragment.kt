@@ -242,6 +242,8 @@ class TvWatchFragment : Fragment() {
             isOverlayBlocking = { ::endScreenBox.isInitialized && endScreenBox.visibility == View.VISIBLE },
             isFullscreenUiActive = { ::bottomArea.isInitialized && bottomArea.visibility != View.VISIBLE },
             onPlaybackActive = { vid ->
+                act.prefs.recordWatchedVideo(vid)
+                act.markBrowseHomeStale()
                 if (activeVideo?.videoId == vid && ::endScreenBox.isInitialized && endScreenBox.visibility == View.VISIBLE) {
                     hideEndScreen(focusPlayPause = false)
                 }

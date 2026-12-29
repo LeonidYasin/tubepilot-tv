@@ -1,7 +1,9 @@
 package com.tubepilot.tv
 
 import android.Manifest
+import android.app.AlarmManager
 import android.app.AlertDialog
+import android.app.PendingIntent
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -86,7 +88,11 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                 runCatching { CookieManager.getInstance().getCookie("https://www.youtube.com").orEmpty() }.getOrDefault("")
             },
             hlProvider = { prefs.youtubeHl },
-            glProvider = { prefs.youtubeGl }
+            glProvider = { prefs.youtubeGl },
+            onDeviceRecsProvider = { prefs.onDeviceRecommendationsEnabled },
+            visitorDataGetter = { prefs.deviceVisitorData },
+            visitorDataSetter = { v -> prefs.deviceVisitorData = v },
+            recentWatchedProvider = { prefs.getRecentWatchedVideoIds() }
         )
     }
     private val directApiClient = DirectApiClient()
@@ -470,6 +476,10 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         if (tr.ok && tr.cues.isNotEmpty()) {
             cachedTranscriptResult = tr
         }
+    }
+
+    fun markBrowseHomeStale() {
+        browseFragment()?.markHomeRefreshPending()
     }
 
     fun openWatch(item: YouTubeFeedParser.NativeVideoItem, startSec: Long = 0L) {
@@ -1738,6 +1748,10 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         val etApiModel = EditText(this).apply { hint = "API Model"; setText(prefs.apiModel) }
         val etYtHl = EditText(this).apply { hint = "YouTube язык hl (ru, en, uk...)"; setText(prefs.youtubeHl) }
         val etYtGl = EditText(this).apply { hint = "YouTube регион gl (RU, US, DE, TR...)"; setText(prefs.youtubeGl) }
+        val cbOnDeviceRecs = CheckBox(this).apply {
+            text = "📺 Рекомендации на этом устройстве (обновление ленты и профиль ТВ)"
+            isChecked = prefs.onDeviceRecommendationsEnabled
+        }
         val cbAutoTts = CheckBox(this).apply { text = "Автоозвучка ответов ИИ"; isChecked = prefs.autoReadTts }
         val cbDuck = CheckBox(this).apply { text = "Приглушать видео при TTS-дубляже"; isChecked = prefs.liveTtsDuckVideo }
         val cbClock = CheckBox(this).apply { text = "🕒 Показывать часы в верхнем правом углу"; isChecked = prefs.showTvClock }
@@ -1745,6 +1759,14 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         val cbLan = CheckBox(this).apply { text = "Разрешить LAN/OTA (:8778)"; isChecked = prefs.debugAllowLan }
         val tok = prefs.ensureDebugToken()
         val tvTok = TextView(this).apply { text = "OTA токен (:8778): ${tok.take(12)}..."; textSize = 12f }
+        var settingsDlg: AlertDialog? = null
+        val btnExitApp = Button(this).apply {
+            text = "⏻ Закрыть / Перезапустить приложение"
+            setOnClickListener {
+                settingsDlg?.dismiss()
+                showExitAppDialog()
+            }
+        }
 
         listOf(
             tvTunLabel,
@@ -1756,16 +1778,18 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             etApiModel,
             etYtHl,
             etYtGl,
+            cbOnDeviceRecs,
             cbAutoTts,
             cbDuck,
             cbClock,
             cbAutoNext,
             cbLan,
-            tvTok
+            tvTok,
+            btnExitApp
         ).forEach { wrap.addView(it) }
 
         val scroll = ScrollView(this).apply { addView(wrap) }
-        AlertDialog.Builder(this)
+        settingsDlg = AlertDialog.Builder(this)
             .setTitle("Настройки TubePilot TV")
             .setView(scroll)
             .setPositiveButton("Сохранить") { _, _ ->
@@ -1776,9 +1800,14 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                 prefs.apiModel = etApiModel.text.toString()
                 val oldHl = prefs.youtubeHl
                 val oldGl = prefs.youtubeGl
+                val oldOnDeviceRecs = prefs.onDeviceRecommendationsEnabled
                 prefs.youtubeHl = etYtHl.text.toString()
                 prefs.youtubeGl = etYtGl.text.toString()
-                val localeChanged = (oldHl != prefs.youtubeHl || oldGl != prefs.youtubeGl)
+                prefs.onDeviceRecommendationsEnabled = cbOnDeviceRecs.isChecked
+                if (!prefs.onDeviceRecommendationsEnabled) {
+                    prefs.deviceVisitorData = ""
+                }
+                val feedConfigChanged = (oldHl != prefs.youtubeHl || oldGl != prefs.youtubeGl || oldOnDeviceRecs != prefs.onDeviceRecommendationsEnabled)
                 prefs.autoReadTts = cbAutoTts.isChecked
                 prefs.liveTtsOrigVolumePercent = if (cbDuck.isChecked) 10 else 100
                 prefs.showTvClock = cbClock.isChecked
@@ -1787,7 +1816,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                 val lanChanged = prefs.debugAllowLan != cbLan.isChecked
                 prefs.debugAllowLan = cbLan.isChecked
                 if (lanChanged) TelemetryKeepAliveService.restartServer(this, prefs)
-                if (localeChanged) {
+                if (feedConfigChanged) {
                     innerTubeClient.invalidateSession()
                     browseFragment()?.loadAllFeeds()
                     toast("Сохранено • Обновляю ленту (${prefs.youtubeHl}/${prefs.youtubeGl})")
@@ -1798,6 +1827,46 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             .setNeutralButton("Провайдер ИИ") { _, _ -> showProviderPickerDialog() }
             .setNegativeButton("Закрыть", null)
             .show()
+    }
+
+    fun showExitAppDialog() {
+        AlertDialog.Builder(this)
+            .setTitle("Выход из TubePilot TV")
+            .setMessage("Полностью закрыть приложение и остановить фоновый процесс (WebView/плеер/кэш сессии), чтобы при следующем запуске всё стартовало с нуля?")
+            .setPositiveButton("⏻ Закрыть полностью") { _, _ -> closeAppCompletely(restart = false) }
+            .setNeutralButton("🔄 Перезапустить") { _, _ -> closeAppCompletely(restart = true) }
+            .setNegativeButton("Отмена", null)
+            .show()
+    }
+
+    fun closeAppCompletely(restart: Boolean = false) {
+        switchingMode = false
+        liveSubJob?.cancel()
+        summaryJob?.cancel()
+        stopTtsReading()
+        runCatching { watchFragment()?.webPlayer?.pauseAndStop() }
+        if (restart) {
+            runCatching {
+                val restartIntent = Intent(this, TvMainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                    putExtra("force_tv_mode", true)
+                }
+                val pi = PendingIntent.getActivity(
+                    this,
+                    901,
+                    restartIntent,
+                    PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val am = getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+                am?.set(AlarmManager.ELAPSED_REALTIME, SystemClock.elapsedRealtime() + 450L, pi)
+            }
+        }
+        TelemetryKeepAliveService.stop(this)
+        finishAffinity()
+        mainHandler.postDelayed({
+            runCatching { android.os.Process.killProcess(android.os.Process.myPid()) }
+            kotlin.system.exitProcess(0)
+        }, 140L)
     }
 
     private fun showProviderPickerDialog() {
@@ -2277,6 +2346,8 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                     }
                     "open_settings" -> showTvSettingsDialog()
                     "unload_ai" -> webAiPool.unloadInactiveTabs()
+                    "close_app" -> closeAppCompletely(restart = false)
+                    "restart_app" -> closeAppCompletely(restart = true)
                 }
             }
             return JSONObject().put("ok", true).put("action", action)

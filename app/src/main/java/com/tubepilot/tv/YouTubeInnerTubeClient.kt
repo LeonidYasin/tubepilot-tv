@@ -16,7 +16,11 @@ class YouTubeInnerTubeClient(
     private val httpClient: OkHttpClient,
     private val cookieProvider: () -> String,
     private val hlProvider: () -> String = { "ru" },
-    private val glProvider: () -> String = { "RU" }
+    private val glProvider: () -> String = { "RU" },
+    private val onDeviceRecsProvider: () -> Boolean = { true },
+    private val visitorDataGetter: () -> String = { "" },
+    private val visitorDataSetter: (String) -> Unit = {},
+    private val recentWatchedProvider: () -> List<String> = { emptyList() }
 ) {
     data class SessionConfig(
         val apiKey: String = "",
@@ -34,9 +38,29 @@ class YouTubeInnerTubeClient(
     companion object {
         const val WEB_UA =
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        const val TV_UA =
+            "Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/108.0.5359.125 TV Safari/537.36"
         const val DEFAULT_WEB_VERSION = "2.20250201.00.00"
+        const val DEFAULT_TV_VERSION = "7.20261220.19.00"
         private const val ORIGIN = "https://www.youtube.com"
         private const val CONFIG_TTL_MS = 20 * 60_000L
+
+        /**
+         * Combines [supplementary] and [primary] feeds so videos not yet seen in [avoidIds]
+         * appear first without duplicates while preserving fallback items if needed.
+         */
+        fun mergeFreshFeedVideos(
+            primary: List<YouTubeFeedParser.NativeVideoItem>,
+            supplementary: List<YouTubeFeedParser.NativeVideoItem>,
+            avoidIds: Set<String>
+        ): List<YouTubeFeedParser.NativeVideoItem> {
+            val combined = LinkedHashMap<String, YouTubeFeedParser.NativeVideoItem>()
+            supplementary.forEach { if (it.videoId !in avoidIds) combined.putIfAbsent(it.videoId, it) }
+            primary.forEach { if (it.videoId !in avoidIds) combined.putIfAbsent(it.videoId, it) }
+            supplementary.forEach { combined.putIfAbsent(it.videoId, it) }
+            primary.forEach { combined.putIfAbsent(it.videoId, it) }
+            return combined.values.toList()
+        }
 
         fun buildSapisidAuthHeader(
             cookieHeader: String?,
@@ -143,37 +167,87 @@ class YouTubeInnerTubeClient(
         lastConfigFetchMs = 0L
     }
 
-    fun fetchHomeFeed(continuation: String? = null, forceRefresh: Boolean = false): Result<YouTubeFeedParser.FeedPage> =
+    fun fetchHomeFeed(
+        continuation: String? = null,
+        forceRefresh: Boolean = false,
+        avoidVideoIds: Set<String> = emptySet()
+    ): Result<YouTubeFeedParser.FeedPage> =
         runCatching {
-            if (continuation.isNullOrBlank()) {
-                val cookies = cookieProvider().trim()
-                // One fast HTML fetch refreshes session keys AND yields ytInitialData immediately
-                if (forceRefresh || System.currentTimeMillis() - lastConfigFetchMs > CONFIG_TTL_MS || sessionConfig.apiKey.isBlank()) {
-                    val reqBuilder = Request.Builder()
-                        .url("$ORIGIN/")
-                        .header("User-Agent", WEB_UA)
-                        .header("Accept-Language", "ru-RU,ru;q=0.9,en-US;q=0.8")
-                    if (cookies.isNotBlank()) reqBuilder.header("Cookie", cookies)
-                    httpClient.newCall(reqBuilder.build()).execute().use { resp ->
-                        val html = resp.body?.string().orEmpty()
-                        if (html.isNotBlank()) {
-                            sessionConfig = extractConfigFromHtml(html)
-                            lastConfigFetchMs = System.currentTimeMillis()
-                            val initJson = extractBalancedJsonObject(html, "var ytInitialData =")
-                                ?: extractBalancedJsonObject(html, "window[\"ytInitialData\"] =")
-                            if (!initJson.isNullOrBlank()) {
-                                val page = YouTubeFeedParser.parseFeedResponse(initJson)
-                                if (page.videos.isNotEmpty()) {
-                                    return@runCatching page.copy(loggedIn = page.loggedIn || sessionConfig.loggedIn)
-                                }
-                            }
-                        }
+            if (!continuation.isNullOrBlank()) {
+                ensureConfigLoaded(forceRefreshConfig = false)
+                val contJson = postInnertube("browse", buildBrowseBody("FEwhat_to_watch", continuation))
+                val contPage = YouTubeFeedParser.parseFeedResponse(contJson)
+                return@runCatching contPage.copy(loggedIn = contPage.loggedIn || sessionConfig.loggedIn)
+            }
+
+            val html = ensureConfigLoaded(forceRefreshConfig = forceRefresh)
+            val json = postInnertube("browse", buildBrowseBody("FEwhat_to_watch", null))
+            var homePage = YouTubeFeedParser.parseFeedResponse(json)
+
+            // Fallback 1: TVHTML5 InnerTube client if WEB FEwhat_to_watch returns empty (e.g. device-scoped / guest)
+            if (homePage.videos.isEmpty() && onDeviceRecsProvider()) {
+                val tvBody = buildBrowseBody("FEtopics", null, useTvClient = true)
+                val tvJson = runCatching {
+                    postInnertube("browse", tvBody, clientNameHeader = "85", clientVersionHeader = DEFAULT_TV_VERSION, userAgent = TV_UA)
+                }.getOrDefault("")
+                val tvPage = YouTubeFeedParser.parseFeedResponse(tvJson)
+                if (tvPage.videos.isNotEmpty()) {
+                    homePage = tvPage
+                }
+            }
+
+            // Fallback 2: ytInitialData HTML payload if InnerTube browse gave empty list
+            if (homePage.videos.isEmpty() && html.isNotBlank()) {
+                val initJson = extractBalancedJsonObject(html, "var ytInitialData =")
+                    ?: extractBalancedJsonObject(html, "window[\"ytInitialData\"] =")
+                if (!initJson.isNullOrBlank()) {
+                    val htmlPage = YouTubeFeedParser.parseFeedResponse(initJson)
+                    if (htmlPage.videos.isNotEmpty()) {
+                        homePage = htmlPage
                     }
                 }
             }
-            val json = postInnertube("browse", buildBrowseBody("FEwhat_to_watch", continuation))
-            val homePage = YouTubeFeedParser.parseFeedResponse(json)
-            if (continuation.isNullOrBlank() && homePage.videos.isEmpty()) {
+
+            // If user hit Refresh (avoidVideoIds non-empty) and top batch mostly repeats existing cards,
+            // advance to the next continuation page so recommendations genuinely refresh.
+            if (avoidVideoIds.isNotEmpty() && homePage.videos.isNotEmpty() && !homePage.continuationToken.isNullOrBlank()) {
+                val unseenCount = homePage.videos.count { it.videoId !in avoidVideoIds }
+                if (unseenCount * 100 / homePage.videos.size < 35) {
+                    val nextJson = runCatching {
+                        postInnertube("browse", buildBrowseBody("FEwhat_to_watch", homePage.continuationToken))
+                    }.getOrDefault("")
+                    val nextPage = YouTubeFeedParser.parseFeedResponse(nextJson)
+                    if (nextPage.videos.isNotEmpty()) {
+                        homePage = homePage.copy(
+                            videos = mergeFreshFeedVideos(homePage.videos, nextPage.videos, avoidVideoIds),
+                            continuationToken = nextPage.continuationToken ?: homePage.continuationToken
+                        )
+                    }
+                }
+            }
+
+            // On-device personalization boost ("Рекомендации на этом устройстве"):
+            // when account/browse feed is sparse or completely repeats on refresh, enrich with Watch-Next
+            // recommendations seeded by recently watched videos on this TV.
+            if (onDeviceRecsProvider() && (homePage.videos.size < 8 || (avoidVideoIds.isNotEmpty() && homePage.videos.none { it.videoId !in avoidVideoIds }))) {
+                val seeds = recentWatchedProvider().take(2)
+                if (seeds.isNotEmpty()) {
+                    val relatedExtra = LinkedHashMap<String, YouTubeFeedParser.NativeVideoItem>()
+                    for (seedId in seeds) {
+                        fetchWatchNext(seedId).onSuccess { meta ->
+                            meta.relatedVideos.forEach { v -> relatedExtra.putIfAbsent(v.videoId, v) }
+                        }
+                        if (relatedExtra.size >= 16) break
+                    }
+                    if (relatedExtra.isNotEmpty()) {
+                        homePage = homePage.copy(
+                            videos = mergeFreshFeedVideos(homePage.videos, relatedExtra.values.toList(), avoidVideoIds)
+                        )
+                    }
+                }
+            }
+
+            if (homePage.videos.isEmpty()) {
                 val searchBody = JSONObject().apply {
                     put("context", buildWebContext())
                     put("query", "популярные видео сегодня")
@@ -184,7 +258,7 @@ class YouTubeInnerTubeClient(
                     return@runCatching fallbackPage.copy(loggedIn = homePage.loggedIn || sessionConfig.loggedIn)
                 }
             }
-            homePage
+            homePage.copy(loggedIn = homePage.loggedIn || sessionConfig.loggedIn)
         }
 
     fun fetchSubscriptionsFeed(continuation: String? = null): Result<YouTubeFeedParser.FeedPage> =
@@ -258,10 +332,12 @@ class YouTubeInnerTubeClient(
     fun fetchEndScreenVideos(videoId: String): Result<List<YouTubeFeedParser.NativeVideoItem>> =
         runCatching {
             val cookies = cookieProvider().trim()
+            val hl = hlProvider().trim().lowercase().ifBlank { "ru" }
+            val gl = glProvider().trim().uppercase().ifBlank { "RU" }
             val reqBuilder = Request.Builder()
-                .url("$ORIGIN/watch?v=$videoId&hl=ru")
+                .url("$ORIGIN/watch?v=$videoId&hl=$hl&gl=$gl")
                 .header("User-Agent", WEB_UA)
-                .header("Accept-Language", "ru-RU,ru;q=0.9,en-US;q=0.8")
+                .header("Accept-Language", "$hl-$gl,$hl;q=0.9,en-US;q=0.8")
             if (cookies.isNotBlank()) reqBuilder.header("Cookie", cookies)
             httpClient.newCall(reqBuilder.build()).execute().use { resp ->
                 val html = resp.body?.string().orEmpty()
@@ -373,46 +449,83 @@ class YouTubeInnerTubeClient(
             }
         }
 
-    private fun ensureConfigLoaded() {
-        if (sessionConfig.apiKey.isNotBlank() && System.currentTimeMillis() - lastConfigFetchMs <= CONFIG_TTL_MS) {
-            return
+    private fun resolveVisitorData(extractedVisitor: String): String {
+        if (onDeviceRecsProvider()) {
+            val stored = visitorDataGetter().trim()
+            if (stored.isNotBlank()) return stored
+            if (extractedVisitor.isNotBlank()) {
+                visitorDataSetter(extractedVisitor)
+                return extractedVisitor
+            }
+            return ""
+        }
+        return extractedVisitor
+    }
+
+    private fun ensureConfigLoaded(forceRefreshConfig: Boolean = false): String {
+        if (!forceRefreshConfig && sessionConfig.apiKey.isNotBlank() && System.currentTimeMillis() - lastConfigFetchMs <= CONFIG_TTL_MS) {
+            return ""
         }
         val cookies = cookieProvider().trim()
+        val hl = hlProvider().trim().lowercase().ifBlank { "ru" }
+        val gl = glProvider().trim().uppercase().ifBlank { "RU" }
         val reqBuilder = Request.Builder()
-            .url("$ORIGIN/")
+            .url("$ORIGIN/?hl=$hl&gl=$gl")
             .header("User-Agent", WEB_UA)
-            .header("Accept-Language", "ru-RU,ru;q=0.9,en-US;q=0.8")
+            .header("Accept-Language", "$hl-$gl,$hl;q=0.9,en-US;q=0.8")
         if (cookies.isNotBlank()) reqBuilder.header("Cookie", cookies)
+        var capturedHtml = ""
         runCatching {
             httpClient.newCall(reqBuilder.build()).execute().use { resp ->
                 val html = resp.body?.string().orEmpty()
                 if (html.isNotBlank()) {
-                    sessionConfig = extractConfigFromHtml(html)
+                    capturedHtml = html
+                    val cfg = extractConfigFromHtml(html)
+                    sessionConfig = cfg.copy(visitorData = resolveVisitorData(cfg.visitorData))
                     lastConfigFetchMs = System.currentTimeMillis()
                 }
             }
         }
+        return capturedHtml
     }
 
-    private fun buildWebContext(): JSONObject {
+    private fun buildClientContext(clientName: String, clientVersion: String): JSONObject {
         val cfg = sessionConfig
         val hl = hlProvider().trim().lowercase().ifBlank { "ru" }
         val gl = glProvider().trim().uppercase().ifBlank { "RU" }
+        val vis = if (onDeviceRecsProvider()) {
+            visitorDataGetter().trim().ifBlank { cfg.visitorData }
+        } else {
+            cfg.visitorData
+        }
         return JSONObject().put(
             "client",
             JSONObject().apply {
-                put("clientName", "WEB")
-                put("clientVersion", cfg.clientVersion.ifBlank { DEFAULT_WEB_VERSION })
+                put("clientName", clientName)
+                put("clientVersion", clientVersion)
                 put("hl", hl)
                 put("gl", gl)
-                if (cfg.visitorData.isNotBlank()) put("visitorData", cfg.visitorData)
+                if (vis.isNotBlank()) put("visitorData", vis)
             }
         )
     }
 
-    private fun buildBrowseBody(browseId: String, continuation: String?, query: String? = null): JSONObject {
+    private fun buildWebContext(): JSONObject =
+        buildClientContext("WEB", sessionConfig.clientVersion.ifBlank { DEFAULT_WEB_VERSION })
+
+    private fun buildBrowseBody(
+        browseId: String,
+        continuation: String?,
+        query: String? = null,
+        useTvClient: Boolean = false
+    ): JSONObject {
+        val ctx = if (useTvClient) {
+            buildClientContext("TVHTML5", DEFAULT_TV_VERSION)
+        } else {
+            buildWebContext()
+        }
         return JSONObject().apply {
-            put("context", buildWebContext())
+            put("context", ctx)
             if (!continuation.isNullOrBlank()) {
                 put("continuation", continuation)
             } else {
@@ -424,18 +537,24 @@ class YouTubeInnerTubeClient(
         }
     }
 
-    private fun postInnertube(endpoint: String, bodyJson: JSONObject): String {
+    private fun postInnertube(
+        endpoint: String,
+        bodyJson: JSONObject,
+        clientNameHeader: String = "1",
+        clientVersionHeader: String = sessionConfig.clientVersion.ifBlank { DEFAULT_WEB_VERSION },
+        userAgent: String = WEB_UA
+    ): String {
         val keyParam = sessionConfig.apiKey.takeIf { it.isNotBlank() }?.let { "&key=$it" }.orEmpty()
         val cookies = cookieProvider().trim()
         val reqBuilder = Request.Builder()
             .url("$ORIGIN/youtubei/v1/$endpoint?prettyPrint=false$keyParam")
             .post(bodyJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
             .header("Content-Type", "application/json")
-            .header("User-Agent", WEB_UA)
+            .header("User-Agent", userAgent)
             .header("Origin", ORIGIN)
             .header("Referer", "$ORIGIN/")
-            .header("X-YouTube-Client-Name", "1")
-            .header("X-YouTube-Client-Version", sessionConfig.clientVersion.ifBlank { DEFAULT_WEB_VERSION })
+            .header("X-YouTube-Client-Name", clientNameHeader)
+            .header("X-YouTube-Client-Version", clientVersionHeader)
         if (cookies.isNotBlank()) {
             reqBuilder.header("Cookie", cookies)
             buildSapisidAuthHeader(cookies)?.let { auth ->

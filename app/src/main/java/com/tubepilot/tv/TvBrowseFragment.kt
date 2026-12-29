@@ -46,6 +46,7 @@ class TvBrowseFragment : BrowseSupportFragment() {
         const val ACT_ABOUT = 110L
         const val ACT_HELP = 111L
         const val ACT_INSTALL_UPDATE = 112L
+        const val ACT_EXIT_APP = 113L
     }
 
     private lateinit var rowsAdapter: ArrayObjectAdapter
@@ -60,6 +61,8 @@ class TvBrowseFragment : BrowseSupportFragment() {
     private var loadJob: Job? = null
     private var rawHomeVideos: List<YouTubeFeedParser.NativeVideoItem> = emptyList()
     private var rawSubsVideos: List<YouTubeFeedParser.NativeVideoItem> = emptyList()
+    private var homeContinuationToken: String? = null
+    private var homeRefreshPendingOnReturn: Boolean = false
     var selectedVideoItem: YouTubeFeedParser.NativeVideoItem? = null
         private set
     var focusedLabelText: String = ""
@@ -162,9 +165,13 @@ class TvBrowseFragment : BrowseSupportFragment() {
             refreshStaticRows()
             updateHeaderTitle()
             syncTitleClockSpacing()
-            // Refresh card progress bars smoothly without wiping scroll position or firing network requests
+            // Refresh card progress bars smoothly without wiping scroll position
             listOf(homeAdapter, subsAdapter, historyAdapter, favsAdapter).forEach { ad ->
                 if (ad.size() > 0) ad.notifyArrayItemRangeChanged(0, ad.size())
+            }
+            if (homeRefreshPendingOnReturn && host?.prefs?.onDeviceRecommendationsEnabled == true) {
+                homeRefreshPendingOnReturn = false
+                loadAllFeeds(userRefresh = true, silent = true)
             }
             view?.post {
                 if (isVisible && view?.findFocus() == null) {
@@ -231,7 +238,8 @@ class TvBrowseFragment : BrowseSupportFragment() {
             TvActionCard(ACT_TTS_VOICES, "🗣 Голос и озвучка", "Выбор муж./жен. голоса, тембра и громкости оригинала"),
             TvActionCard(ACT_AUTH, "🔑 Вход в YouTube", "Статус аккаунта, QR-вход cookies или ТВ-код"),
             TvActionCard(ACT_HELP, "❓ Справка по пульту", "Управление D-Pad, таймкоды и горячие клавиши"),
-            TvActionCard(ACT_ABOUT, "ℹ О программе", "Версия v${BuildConfig.VERSION_NAME}, диагностика ОЗУ и логи")
+            TvActionCard(ACT_ABOUT, "ℹ О программе", "Версия v${BuildConfig.VERSION_NAME}, диагностика ОЗУ и логи"),
+            TvActionCard(ACT_EXIT_APP, "⏻ Закрыть / Перезапустить", "Полностью закрыть приложение или перезагрузить заново")
         ))
         systemAdapter.setItems(sysItems, TvCardDiffCallback)
 
@@ -258,20 +266,57 @@ class TvBrowseFragment : BrowseSupportFragment() {
         subsAdapter.setItems(rawSubsVideos.filterNot { act.prefs.isVideoHidden(it) }, TvCardDiffCallback)
     }
 
-    fun loadAllFeeds() {
+    fun markHomeRefreshPending() {
+        homeRefreshPendingOnReturn = true
+    }
+
+    fun loadAllFeeds(userRefresh: Boolean = false, silent: Boolean = false) {
         val act = host ?: return
         loadJob?.cancel()
         loadJob = viewLifecycleOwner.lifecycleScope.launch {
             val client = act.innerTubeClient
-            val homeRes = withContext(Dispatchers.IO) { client.fetchHomeFeed(forceRefresh = true) }
+            val prevIds = rawHomeVideos.map { it.videoId }.toSet()
+            val cont = if (userRefresh) homeContinuationToken else null
+            if (!userRefresh) homeContinuationToken = null
+
+            val homeRes = withContext(Dispatchers.IO) {
+                if (!cont.isNullOrBlank()) {
+                    val nextPageRes = client.fetchHomeFeed(continuation = cont)
+                    val nextPage = nextPageRes.getOrNull()
+                    if (nextPage != null && nextPage.videos.count { it.videoId !in prevIds } >= 6) {
+                        Result.success(
+                            nextPage.copy(
+                                videos = YouTubeInnerTubeClient.mergeFreshFeedVideos(rawHomeVideos, nextPage.videos, prevIds)
+                            )
+                        )
+                    } else {
+                        client.fetchHomeFeed(continuation = null, forceRefresh = true, avoidVideoIds = prevIds)
+                    }
+                } else {
+                    client.fetchHomeFeed(
+                        continuation = null,
+                        forceRefresh = true,
+                        avoidVideoIds = if (userRefresh) prevIds else emptySet()
+                    )
+                }
+            }
             homeRes.onSuccess { page ->
                 loggedInAccount = page.loggedIn
+                homeContinuationToken = page.continuationToken
                 rawHomeVideos = page.videos
-                homeAdapter.setItems(rawHomeVideos.filterNot { act.prefs.isVideoHidden(it) }, TvCardDiffCallback)
-                TelemetryLogBuffer.record("TV_LB", "Loaded HOME count=${page.videos.size} loggedIn=${page.loggedIn}")
+                val visible = rawHomeVideos.filterNot { act.prefs.isVideoHidden(it) }
+                homeAdapter.setItems(visible, TvCardDiffCallback)
+                val newCount = visible.count { it.videoId !in prevIds }
+                TelemetryLogBuffer.record("TV_LB", "Loaded HOME count=${page.videos.size} new=$newCount loggedIn=${page.loggedIn}")
                 updateHeaderTitle()
+                if (userRefresh && !silent) {
+                    act.toast("Лента обновлена: ${visible.size} видео (новых: $newCount)")
+                }
             }.onFailure { err ->
                 TelemetryLogBuffer.record("TV_LB", "HOME error: ${err.message}", isError = true)
+                if (userRefresh && !silent) {
+                    act.toast("Не удалось обновить ленту: ${err.message}")
+                }
             }
 
             val subsRes = withContext(Dispatchers.IO) { client.fetchSubscriptionsFeed() }
@@ -312,7 +357,7 @@ class TvBrowseFragment : BrowseSupportFragment() {
             }
             ACT_REFRESH -> {
                 act.toast("Обновляю ленты YouTube...")
-                loadAllFeeds()
+                loadAllFeeds(userRefresh = true)
             }
             ACT_PHONE_MODE -> act.switchToPhoneMode()
             ACT_INSTALL_UPDATE -> ApkPushInstaller.triggerPendingUpdate(act)
@@ -324,6 +369,7 @@ class TvBrowseFragment : BrowseSupportFragment() {
                 "О программе — TubePilot TV",
                 SystemDocs.buildAboutText(act, act.prefs, act.webAiSummary())
             )
+            ACT_EXIT_APP -> act.showExitAppDialog()
         }
     }
 }

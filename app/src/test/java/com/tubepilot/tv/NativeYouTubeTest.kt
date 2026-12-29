@@ -455,4 +455,80 @@ class NativeYouTubeTest {
         assertTrue(js.contains("screen.width"))
         assertTrue(js.contains("screen.height"))
     }
+
+    @Test
+    fun parseFeedResponseSupportsTvHtml5TileRenderer() {
+        val json = """
+            {
+              "contents": {
+                "tvBrowseRenderer": {
+                  "content": {
+                    "tvSurfaceContentRenderer": {
+                      "content": {
+                        "sectionListRenderer": {
+                          "contents": [{
+                            "shelfRenderer": {
+                              "content": {
+                                "horizontalListRenderer": {
+                                  "items": [{
+                                    "tileRenderer": {
+                                      "contentId": "tvTile12345",
+                                      "contentType": "TILE_CONTENT_TYPE_VIDEO",
+                                      "header": {
+                                        "tileHeaderRenderer": {
+                                          "thumbnail": { "thumbnails": [{ "url": "https://i.ytimg.com/vi/tvTile12345/hqdefault.jpg", "width": 480 }] },
+                                          "thumbnailOverlays": [{
+                                            "thumbnailOverlayTimeStatusRenderer": { "text": { "simpleText": "14:20" } }
+                                          }]
+                                        }
+                                      },
+                                      "metadata": {
+                                        "tileMetadataRenderer": {
+                                          "title": { "simpleText": "TV Recommendation Item" },
+                                          "lines": [
+                                            { "lineRenderer": { "items": [{ "lineItemRenderer": { "text": { "simpleText": "TV Channel" } } }] } },
+                                            { "lineRenderer": { "items": [{ "lineItemRenderer": { "text": { "simpleText": "120K views" } } }] } }
+                                          ]
+                                        }
+                                      },
+                                      "onSelectCommand": { "watchEndpoint": { "videoId": "tvTile12345" } }
+                                    }
+                                  }]
+                                }
+                              }
+                            }
+                          }]
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+        val page = YouTubeFeedParser.parseFeedResponse(json)
+        assertEquals(1, page.videos.size)
+        assertEquals("tvTile12345", page.videos[0].videoId)
+        assertEquals("TV Recommendation Item", page.videos[0].title)
+        assertEquals("TV Channel", page.videos[0].channelName)
+        assertEquals("14:20", page.videos[0].durationText)
+    }
+
+    @Test
+    fun mergeFreshFeedVideosPrioritizesUnseenCardsAndDeduplicates() {
+        fun vid(id: String) = YouTubeFeedParser.NativeVideoItem(
+            videoId = id,
+            title = "Video $id",
+            channelName = "Ch",
+            metaText = "",
+            durationText = "",
+            thumbnailUrl = ""
+        )
+        val merged = YouTubeInnerTubeClient.mergeFreshFeedVideos(
+            primary = listOf(vid("v1"), vid("v2"), vid("v3")),
+            supplementary = listOf(vid("v2"), vid("v4"), vid("v5")),
+            avoidIds = setOf("v1", "v2")
+        )
+        assertEquals(listOf("v4", "v5", "v3", "v2", "v1"), merged.map { it.videoId })
+    }
 }

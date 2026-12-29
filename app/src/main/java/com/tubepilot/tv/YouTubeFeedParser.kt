@@ -134,6 +134,11 @@ object YouTubeFeedParser {
                         videos.putIfAbsent(v.videoId, v)
                     }
                 }
+                obj.has("tileRenderer") -> {
+                    obj.optJSONObject("tileRenderer")?.let { parseTileVideo(it) }?.let { v ->
+                        videos.putIfAbsent(v.videoId, v)
+                    }
+                }
                 obj.has("playlistRenderer") -> {
                     obj.optJSONObject("playlistRenderer")?.let { parseLegacyPlaylist(it) }?.let { pl ->
                         playlists.putIfAbsent(pl.playlistId, pl)
@@ -405,10 +410,65 @@ object YouTubeFeedParser {
         val published = readText(v.optJSONObject("publishedTimeText"))
         val meta = listOf(views, published).filter { it.isNotBlank() }.joinToString(" • ")
 
-        var duration = readText(v.optJSONObject("lengthText"))
+        val (duration, isLive, progressPct) = extractLegacyOverlays(v.optJSONArray("thumbnailOverlays"))
+        val thumb = pickBestThumb(v.optJSONObject("thumbnail")) ?: "https://i.ytimg.com/vi/$vid/hqdefault.jpg"
+        return NativeVideoItem(
+            videoId = vid,
+            title = title,
+            channelName = channel,
+            metaText = meta,
+            durationText = duration,
+            thumbnailUrl = thumb,
+            isLive = isLive,
+            watchProgressPercent = progressPct
+        )
+    }
+
+    private fun parseTileVideo(tile: JSONObject): NativeVideoItem? {
+        val cType = tile.optString("contentType")
+        if (cType.contains("PLAYLIST", ignoreCase = true) || cType.contains("CHANNEL", ignoreCase = true)) return null
+        val onSel = tile.optJSONObject("onSelectCommand")
+        val vid = onSel?.optJSONObject("watchEndpoint")?.optString("videoId")?.trim().orEmpty()
+            .ifBlank { tile.optString("contentId").trim() }
+        if (vid.length < 6) return null
+
+        val metaObj = tile.optJSONObject("metadata")?.optJSONObject("tileMetadataRenderer") ?: return null
+        val title = readText(metaObj.optJSONObject("title")).trim()
+        if (title.isBlank()) return null
+
+        val parts = mutableListOf<String>()
+        val lines = metaObj.optJSONArray("lines")
+        if (lines != null) {
+            for (i in 0 until lines.length()) {
+                val items = lines.optJSONObject(i)?.optJSONObject("lineRenderer")?.optJSONArray("items") ?: continue
+                for (j in 0 until items.length()) {
+                    val txt = readText(items.optJSONObject(j)?.optJSONObject("lineItemRenderer")?.optJSONObject("text")).trim()
+                    if (txt.isNotBlank()) parts += txt
+                }
+            }
+        }
+        val channel = parts.firstOrNull().orEmpty()
+        val meta = parts.drop(1).joinToString(" • ")
+
+        val hdr = tile.optJSONObject("header")?.optJSONObject("tileHeaderRenderer")
+        val (duration, isLive, progressPct) = extractLegacyOverlays(hdr?.optJSONArray("thumbnailOverlays"))
+        val thumb = pickBestThumb(hdr?.optJSONObject("thumbnail")) ?: "https://i.ytimg.com/vi/$vid/hqdefault.jpg"
+        return NativeVideoItem(
+            videoId = vid,
+            title = title,
+            channelName = channel,
+            metaText = meta,
+            durationText = duration,
+            thumbnailUrl = thumb,
+            isLive = isLive,
+            watchProgressPercent = progressPct
+        )
+    }
+
+    private fun extractLegacyOverlays(overlays: JSONArray?): Triple<String, Boolean, Int> {
+        var duration = ""
         var isLive = false
         var progressPct = 0
-        val overlays = v.optJSONArray("thumbnailOverlays")
         if (overlays != null) {
             for (i in 0 until overlays.length()) {
                 val item = overlays.optJSONObject(i) ?: continue
@@ -428,17 +488,7 @@ object YouTubeFeedParser {
                 }
             }
         }
-        val thumb = pickBestThumb(v.optJSONObject("thumbnail")) ?: "https://i.ytimg.com/vi/$vid/hqdefault.jpg"
-        return NativeVideoItem(
-            videoId = vid,
-            title = title,
-            channelName = channel,
-            metaText = meta,
-            durationText = duration,
-            thumbnailUrl = thumb,
-            isLive = isLive,
-            watchProgressPercent = progressPct
-        )
+        return Triple(duration, isLive, progressPct)
     }
 
     private fun parseLockupVideo(vm: JSONObject): NativeVideoItem? {
