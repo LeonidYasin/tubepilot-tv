@@ -668,4 +668,16 @@ class NativeYouTubeTest {
         assertEquals(listOf("n1", "n2", "n3", "n4", "n5", "n6"), replaced.map { it.videoId })
         assertTrue(replaced.none { it.videoId in setOf("o1", "o2", "o3") })
     }
+
+    @Test
+    fun actualResolutionLabelAndButtonReflectTrueDecodedDimensions() {
+        assertEquals("", NativeWebVideoPlayer.formatActualResolutionLabel(0, 0))
+        assertEquals("480p", NativeWebVideoPlayer.formatActualResolutionLabel(854, 480))
+        assertEquals("1080p", NativeWebVideoPlayer.formatActualResolutionLabel(1920, 800))
+        assertEquals("720p", NativeWebVideoPlayer.formatActualResolutionLabel(1280, 720))
+        assertEquals("📺 480p→1080p", NativeWebVideoPlayer.formatQualityButtonLabel(854, 480, "hd1080"))
+        assertEquals("📺 1080p", NativeWebVideoPlayer.formatQualityButtonLabel(1920, 1080, "hd1080"))
+        assertEquals("📺 720p", NativeWebVideoPlayer.formatQualityButtonLabel(1280, 720, "auto"))
+        assertEquals("📺 1080p", NativeWebVideoPlayer.formatQualityButtonLabel(0, 0, "hd1080"))
+    }
 }

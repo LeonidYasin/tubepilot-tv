@@ -277,10 +277,10 @@
                         <com.tubepilot.tv.TimelineMarkersView
                             android:id="@+id/tvTimelineMarkers"
                             android:layout_width="match_parent"
-                            android:layout_height="22dp"
+                            android:layout_height="15dp"
                             android:visibility="gone" />
 
-                        <SeekBar
+                        <com.tubepilot.tv.YouTubeSeekBar
                             android:id="@+id/sbTvProgress"
                             android:layout_width="match_parent"
                             android:layout_height="24dp"

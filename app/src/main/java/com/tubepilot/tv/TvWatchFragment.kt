@@ -74,7 +74,7 @@ class TvWatchFragment : Fragment() {
     private lateinit var controlsBar: View
     private lateinit var tvChapterBanner: TextView
     private lateinit var timelineMarkers: TimelineMarkersView
-    private lateinit var sbProgress: SeekBar
+    private lateinit var sbProgress: YouTubeSeekBar
     private lateinit var tvTime: TextView
     private lateinit var tvBufferInfo: TextView
     private lateinit var bufferPill: View
@@ -644,6 +644,7 @@ class TvWatchFragment : Fragment() {
         if (!::timelineMarkers.isInitialized || !::tvChapterBanner.isInitialized) return
         val sbFocused = sbProgress.hasFocus()
         timelineMarkers.setPlaybackState(posMs, durMs, sbFocused)
+        sbProgress.setChapters(activeChaptersList, durMs)
         val activeCh = YouTubeFeedParser.findActiveChapter(activeChaptersList, posMs)
         val heat = YouTubeFeedParser.findHeatmapIntensity(activeHeatmapPoints, posMs)
         val parts = mutableListOf<String>()

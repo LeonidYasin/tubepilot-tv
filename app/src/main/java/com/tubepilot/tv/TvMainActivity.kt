@@ -1346,6 +1346,15 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         val aheadSec = (player.bufferAheadMs / 1000L)
         val spdTxt = NativeWebVideoPlayer.formatSpeed(player.downloadSpeedKbps)
 
+        val actualRes = NativeWebVideoPlayer.formatActualResolutionLabel(player.actualVideoWidth, player.actualVideoHeight)
+        val qualityRowLabel = if (actualRes.isNotEmpty()) {
+            val targetLbl = NativeWebVideoPlayer.formatQualityLabel(player.currentQuality)
+            val targetSuffix = if (player.currentQuality != "auto" && actualRes != targetLbl) " (цель: $targetLbl)" else ""
+            "$actualRes (${player.actualVideoWidth}×${player.actualVideoHeight})$targetSuffix"
+        } else {
+            NativeWebVideoPlayer.formatQualityLabel(player.currentQuality)
+        }
+
         val items = arrayOf(
             "⏳ Предзагрузка буфера: $preloadTxt (+${aheadSec}с · ↓ $spdTxt)",
             "📊 Статистика плеера (буфер, скорость, пропуски кадров)",
@@ -1357,7 +1366,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             "📝 Параметры субтитров (размер: ${player.captionScalePercent}%)",
             "⏱ Автовыключение: $sleepTxt",
             "⚡ Скорость воспроизведения: ${String.format(Locale.US, "%.2gx", player.currentRate).replace(".00x", "x")}",
-            "📺 Качество: ${NativeWebVideoPlayer.formatQualityLabel(player.currentQuality)}",
+            "📺 Качество: $qualityRowLabel",
             "🔁 Повтор видео: $loopTxt",
             "⏭ Автовоспроизведение: $autoNextTxt",
             "📑 Главы ролика",
@@ -1460,8 +1469,14 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         val dropPct = if (player.totalFrames > 0L) {
             ((player.droppedFrames * 1000L) / player.totalFrames) / 10.0
         } else 0.0
+        val actualRes = NativeWebVideoPlayer.formatActualResolutionLabel(player.actualVideoWidth, player.actualVideoHeight)
+        val resLine = if (actualRes.isNotEmpty()) {
+            "$actualRes (${player.actualVideoWidth}×${player.actualVideoHeight}) · цель YouTube: ${NativeWebVideoPlayer.formatQualityLabel(player.currentQuality)}"
+        } else {
+            "${NativeWebVideoPlayer.formatQualityLabel(player.currentQuality)} (${player.currentQuality})"
+        }
         val msg = buildString {
-            appendLine("• Качество: ${NativeWebVideoPlayer.formatQualityLabel(player.currentQuality)} (${player.currentQuality})")
+            appendLine("• Качество (фактически): $resLine")
             appendLine("• Позиция: ${NativeWebVideoPlayer.formatMs(player.currentPositionMs)} / ${NativeWebVideoPlayer.formatMs(player.currentDurationMs)}")
             appendLine("• Скачано вперёд: +${aheadSec}с (всего буфер ${bufSec}с / ${durSec}с = $bufPct%)")
             appendLine("• Скорость загрузки: ${NativeWebVideoPlayer.formatSpeed(player.downloadSpeedKbps)}")

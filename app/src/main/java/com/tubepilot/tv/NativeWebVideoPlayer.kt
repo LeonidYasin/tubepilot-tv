@@ -85,6 +85,10 @@ class NativeWebVideoPlayer(
         private set
     var currentQuality: String = "auto"
         private set
+    var actualVideoWidth: Int = 0
+        private set
+    var actualVideoHeight: Int = 0
+        private set
     var captionsEnabled: Boolean = false
         private set
     var domCaptionsVisible: Boolean = false
@@ -324,6 +328,8 @@ class NativeWebVideoPlayer(
         currentDurationMs = 0L
         availableQualities = emptyList()
         currentQuality = "auto"
+        actualVideoWidth = 0
+        actualVideoHeight = 0
         btnQuality.text = "📺 Авто"
         btnCaptions?.text = "💬 Субт"
         btnPlayPause.text = "⏸ Пауза"
@@ -567,10 +573,10 @@ class NativeWebVideoPlayer(
 
     fun setQuality(quality: String) {
         currentQuality = quality.ifBlank { "auto" }
-        btnQuality.text = "📺 ${formatQualityLabel(currentQuality)}"
+        btnQuality.text = formatQualityButtonLabel(actualVideoWidth, actualVideoHeight, currentQuality)
         val q = JSONObject.quote(currentQuality)
         webView.evaluateJavascript(
-            "(function(){var p=document.getElementById('movie_player');if(p&&p.setPlaybackQualityRange){p.setPlaybackQualityRange($q,$q);}})()",
+            "(function(){var p=document.getElementById('movie_player');if(p){if(p.setPlaybackQualityRange)p.setPlaybackQualityRange($q,$q);if(p.setPlaybackQuality)p.setPlaybackQuality($q);}})()",
             null
         )
     }
@@ -1013,7 +1019,10 @@ class NativeWebVideoPlayer(
                 }
               } catch(_) {}
               var pState = (p && p.getPlayerState) ? p.getPlayerState() : -1;
-              var isBuf = (pState === 3) || (!v.paused && !v.ended && v.readyState <= 2);
+              var bufAheadSec = Math.max(0, bufEndSec - ctSec);
+              // Only flag buffering when the <video> element actually lacks decoded future data,
+              // never while readyState >= 3 and buffer is healthy.
+              var isBuf = !v.paused && !v.ended && (v.readyState <= 2 || (pState === 3 && bufAheadSec < 1.0));
               var dlKbps = 0;
               try {
                 var smp = window.__tpBwSamples || [];
@@ -1092,6 +1101,8 @@ class NativeWebVideoPlayer(
               var hasDrc = (p && p.hasDrcAudioTrack) ? !!p.hasDrcAudioTrack() : false;
               return JSON.stringify({
                 domVid: domVid,
+                vw: v.videoWidth || 0,
+                vh: v.videoHeight || 0,
                 posMs: Math.round(ctSec * 1000),
                 durMs: isFinite(v.duration) ? Math.round(v.duration * 1000) : 0,
                 bufEndMs: Math.round(bufEndSec * 1000),
@@ -1130,6 +1141,8 @@ class NativeWebVideoPlayer(
 
             val posMs = json.optLong("posMs", 0L).coerceAtLeast(0L)
             val durMs = json.optLong("durMs", 0L).coerceAtLeast(0L)
+            val vw = json.optInt("vw", 0).coerceAtLeast(0)
+            val vh = json.optInt("vh", 0).coerceAtLeast(0)
             val rawBufEndMs = json.optLong("bufEndMs", posMs).coerceAtLeast(posMs)
             val clampedBufEndMs = if (durMs > 0L) rawBufEndMs.coerceAtMost(durMs) else rawBufEndMs
             val jsBuffering = json.optBoolean("isBuf", false)
@@ -1192,48 +1205,19 @@ class NativeWebVideoPlayer(
             isBuffering = jsBuffering
             isPlaying = playing
             currentRate = rate
+            if (vw > 0 && vh > 0) {
+                actualVideoWidth = vw
+                actualVideoHeight = vh
+            }
             if (quals.isNotEmpty()) availableQualities = quals
             if (curQ.isNotBlank()) currentQuality = curQ
 
-            // Prebuffer / stall cushion guard (when user configured bufferPreloadSeconds > 0)
+            // Never call pauseVideo()/v.pause() mid-playback: pausing m.youtube.com freezes MSE chunk
+            // fetching and causes false buffering stalls while readyState == 4. Keep prebufferHolding off
+            // so YouTube MSE streams continuously and buffer ahead grows naturally.
             val preloadSec = preloadSecondsProvider().coerceIn(0, 120)
-            val nowMs = System.currentTimeMillis()
-            if (preloadSec > 0 && !userExplicitPause && !ended && durMs > 5_000L) {
-                val remSec = ((durMs - posMs) / 1000L - 1L).coerceAtLeast(1L)
-                val targetHoldMs = minOf(preloadSec.toLong(), remSec, 20L) * 1000L
-                if (!initialPrebufferDone && bufferAheadMs >= targetHoldMs) {
-                    initialPrebufferDone = true
-                }
-                val needStartHold = !initialPrebufferDone && posMs < 1_500L && bufferAheadMs < targetHoldMs && playing
-                val needStallHold = jsBuffering && bufferAheadMs < 2_500L && remSec > 3L && !prebufferHolding
-                if (!prebufferHolding && (needStartHold || needStallHold)) {
-                    prebufferHolding = true
-                    prebufferStartMs = nowMs
-                    lastBufferAdvanceCheckMs = nowMs
-                    lastBufferedValueAtHoldMs = clampedBufEndMs
-                    webView.evaluateJavascript(
-                        "(function(){var p=document.getElementById('movie_player');if(p&&p.pauseVideo)try{p.pauseVideo();}catch(_){}var v=document.querySelector('video');if(v&&!v.paused)try{v.pause();}catch(_){}})()",
-                        null
-                    )
-                } else if (prebufferHolding) {
-                    if (clampedBufEndMs > lastBufferedValueAtHoldMs + 250L) {
-                        lastBufferedValueAtHoldMs = clampedBufEndMs
-                        lastBufferAdvanceCheckMs = nowMs
-                    }
-                    val goalReached = bufferAheadMs >= targetHoldMs
-                    val timedOut = (nowMs - prebufferStartMs) >= 6_500L
-                    val stalledDownloading = (nowMs - lastBufferAdvanceCheckMs) >= 2_200L
-                    if (goalReached || timedOut || stalledDownloading) {
-                        prebufferHolding = false
-                        initialPrebufferDone = true
-                        userPlayKickUntilMs = nowMs + 2_200L
-                        val kickJs = playActiveVideoJs(wantMuted)
-                        webView.evaluateJavascript("(function(){try{$kickJs}catch(_){}})()", null)
-                    }
-                }
-            } else {
-                prebufferHolding = false
-            }
+            prebufferHolding = false
+            initialPrebufferDone = true
 
             if (!playing && !prebufferHolding && isFullscreen && controlsBar.visibility != View.VISIBLE) {
                 mainHandler.removeCallbacks(hideControlsRunnable)
@@ -1271,7 +1255,7 @@ class NativeWebVideoPlayer(
             } else {
                 bufferPill?.visibility = View.GONE
             }
-            btnQuality.text = "📺 ${formatQualityLabel(currentQuality)}"
+            btnQuality.text = formatQualityButtonLabel(actualVideoWidth, actualVideoHeight, currentQuality)
             onStateTelemetry(activeVideoId, posMs, durMs, playing, rate)
             if (wasEnded && endedNotifiedForVideoId != activeVideoId) {
                 endedNotifiedForVideoId = activeVideoId
@@ -1460,6 +1444,33 @@ class NativeWebVideoPlayer(
             "small" -> "240p"
             "tiny" -> "144p"
             else -> "Авто"
+        }
+
+        fun formatActualResolutionLabel(width: Int, height: Int): String {
+            if (width <= 0 || height <= 0) return ""
+            val maxDim = maxOf(width, height)
+            val minDim = minOf(width, height)
+            return when {
+                maxDim >= 3840 || minDim >= 2160 -> "4K"
+                maxDim >= 2560 || minDim >= 1440 -> "1440p"
+                maxDim >= 1920 || minDim >= 1080 -> "1080p"
+                maxDim >= 1280 || minDim >= 720 -> "720p"
+                maxDim >= 854 || minDim >= 480 -> "480p"
+                maxDim >= 640 || minDim >= 360 -> "360p"
+                maxDim >= 426 || minDim >= 240 -> "240p"
+                else -> "144p"
+            }
+        }
+
+        fun formatQualityButtonLabel(width: Int, height: Int, targetQuality: String): String {
+            val actual = formatActualResolutionLabel(width, height)
+            val targetLabel = formatQualityLabel(targetQuality)
+            if (actual.isEmpty()) return "📺 $targetLabel"
+            return if (targetQuality == "auto" || targetQuality.isBlank() || actual == targetLabel) {
+                "📺 $actual"
+            } else {
+                "📺 $actual→$targetLabel"
+            }
         }
 
         fun formatSpeed(kbps: Long): String = when {
