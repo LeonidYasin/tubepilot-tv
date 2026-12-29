@@ -646,4 +646,26 @@ class NativeYouTubeTest {
         assertTrue(highDrop.contains("800 кбит/с"))
         assertTrue(highDrop.contains("пропуски 17%"))
     }
+
+    @Test
+    fun pickFreshReplacementVideosDropsSeenTailWhenEnoughFreshVideosArrive() {
+        fun vid(id: String) = YouTubeFeedParser.NativeVideoItem(
+            videoId = id,
+            title = "Video $id",
+            channelName = "Ch",
+            metaText = "",
+            durationText = "03:00",
+            thumbnailUrl = ""
+        )
+        val oldHome = listOf(vid("o1"), vid("o2"), vid("o3"))
+        val freshPage = listOf(vid("o1"), vid("n1"), vid("n2"), vid("n3"), vid("n4"), vid("n5"), vid("n6"))
+        val replaced = YouTubeInnerTubeClient.pickFreshReplacementVideos(
+            primary = oldHome,
+            supplementary = freshPage,
+            avoidIds = setOf("o1", "o2", "o3"),
+            minFreshCount = 6
+        )
+        assertEquals(listOf("n1", "n2", "n3", "n4", "n5", "n6"), replaced.map { it.videoId })
+        assertTrue(replaced.none { it.videoId in setOf("o1", "o2", "o3") })
+    }
 }

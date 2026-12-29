@@ -62,6 +62,25 @@ class YouTubeInnerTubeClient(
             return combined.values.toList()
         }
 
+        /**
+         * Replaces stale recommendations cleanly without gluing old [avoidIds] at the tail
+         * whenever [supplementary] (plus any fresh [primary] items) supplies at least [minFreshCount] new videos.
+         */
+        fun pickFreshReplacementVideos(
+            primary: List<YouTubeFeedParser.NativeVideoItem>,
+            supplementary: List<YouTubeFeedParser.NativeVideoItem>,
+            avoidIds: Set<String>,
+            minFreshCount: Int = 8
+        ): List<YouTubeFeedParser.NativeVideoItem> {
+            val fresh = LinkedHashMap<String, YouTubeFeedParser.NativeVideoItem>()
+            supplementary.forEach { if (it.videoId !in avoidIds) fresh.putIfAbsent(it.videoId, it) }
+            primary.forEach { if (it.videoId !in avoidIds) fresh.putIfAbsent(it.videoId, it) }
+            if (fresh.size >= minFreshCount) {
+                return fresh.values.toList()
+            }
+            return mergeFreshFeedVideos(primary, supplementary, avoidIds)
+        }
+
         fun buildSapisidAuthHeader(
             cookieHeader: String?,
             nowSec: Long = System.currentTimeMillis() / 1000L
@@ -219,7 +238,7 @@ class YouTubeInnerTubeClient(
                     val nextPage = YouTubeFeedParser.parseFeedResponse(nextJson)
                     if (nextPage.videos.isNotEmpty()) {
                         homePage = homePage.copy(
-                            videos = mergeFreshFeedVideos(homePage.videos, nextPage.videos, avoidVideoIds),
+                            videos = pickFreshReplacementVideos(homePage.videos, nextPage.videos, avoidVideoIds),
                             continuationToken = nextPage.continuationToken ?: homePage.continuationToken
                         )
                     }
@@ -241,7 +260,7 @@ class YouTubeInnerTubeClient(
                     }
                     if (relatedExtra.isNotEmpty()) {
                         homePage = homePage.copy(
-                            videos = mergeFreshFeedVideos(homePage.videos, relatedExtra.values.toList(), avoidVideoIds)
+                            videos = pickFreshReplacementVideos(homePage.videos, relatedExtra.values.toList(), avoidVideoIds)
                         )
                     }
                 }

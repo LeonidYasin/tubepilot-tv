@@ -77,6 +77,7 @@ class TvBrowseFragment : BrowseSupportFragment() {
 
     private var rawHomeVideos: List<YouTubeFeedParser.NativeVideoItem> = emptyList()
     private var rawSubsVideos: List<YouTubeFeedParser.NativeVideoItem> = emptyList()
+    private val sessionSeenHomeIds = LinkedHashSet<String>()
     private var homeContinuationToken: String? = null
     private var homeRefreshPendingOnReturn: Boolean = false
     var selectedVideoItem: YouTubeFeedParser.NativeVideoItem? = null
@@ -736,6 +737,7 @@ class TvBrowseFragment : BrowseSupportFragment() {
         loadJob = viewLifecycleOwner.lifecycleScope.launch {
             val client = act.innerTubeClient
             val prevIds = rawHomeVideos.map { it.videoId }.toSet()
+            val avoidIds = if (userRefresh) (prevIds + sessionSeenHomeIds) else emptySet()
             val cont = if (userRefresh) homeContinuationToken else null
             if (!userRefresh) homeContinuationToken = null
 
@@ -743,20 +745,23 @@ class TvBrowseFragment : BrowseSupportFragment() {
                 if (!cont.isNullOrBlank()) {
                     val nextPageRes = client.fetchHomeFeed(continuation = cont)
                     val nextPage = nextPageRes.getOrNull()
-                    if (nextPage != null && nextPage.videos.count { it.videoId !in prevIds } >= 6) {
-                        Result.success(
-                            nextPage.copy(
-                                videos = YouTubeInnerTubeClient.mergeFreshFeedVideos(rawHomeVideos, nextPage.videos, prevIds)
-                            )
+                    val freshCount = nextPage?.videos?.count { it.videoId !in avoidIds } ?: 0
+                    if (nextPage != null && freshCount >= 6) {
+                        val freshList = YouTubeInnerTubeClient.pickFreshReplacementVideos(
+                            primary = emptyList(),
+                            supplementary = nextPage.videos,
+                            avoidIds = avoidIds,
+                            minFreshCount = 6
                         )
+                        Result.success(nextPage.copy(videos = freshList))
                     } else {
-                        client.fetchHomeFeed(continuation = null, forceRefresh = true, avoidVideoIds = prevIds)
+                        client.fetchHomeFeed(continuation = null, forceRefresh = true, avoidVideoIds = avoidIds)
                     }
                 } else {
                     client.fetchHomeFeed(
                         continuation = null,
                         forceRefresh = true,
-                        avoidVideoIds = if (userRefresh) prevIds else emptySet()
+                        avoidVideoIds = avoidIds
                     )
                 }
             }
@@ -764,6 +769,16 @@ class TvBrowseFragment : BrowseSupportFragment() {
                 loggedInAccount = page.loggedIn
                 homeContinuationToken = page.continuationToken
                 act.prefs.recordShownVideos(page.videos, "Главная")
+                if (page.videos.none { it.videoId !in prevIds } && sessionSeenHomeIds.size > prevIds.size) {
+                    sessionSeenHomeIds.clear()
+                }
+                page.videos.forEach { v ->
+                    sessionSeenHomeIds.add(v.videoId)
+                }
+                while (sessionSeenHomeIds.size > 160) {
+                    val first = sessionSeenHomeIds.firstOrNull() ?: break
+                    sessionSeenHomeIds.remove(first)
+                }
                 rawHomeVideos = page.videos
                 val visible = rawHomeVideos.filterNot { act.prefs.isVideoHidden(it) }
                 homeAdapter.setItems(visible, TvCardDiffCallback)
