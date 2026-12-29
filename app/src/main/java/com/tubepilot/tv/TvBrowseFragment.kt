@@ -766,6 +766,9 @@ class TvBrowseFragment : BrowseSupportFragment() {
                 homeAdapter.setItems(visible, TvCardDiffCallback)
                 val newCount = visible.count { it.videoId !in prevIds }
                 TelemetryLogBuffer.record("TV_LB", "Loaded HOME count=${page.videos.size} new=$newCount loggedIn=${page.loggedIn}")
+                if (act.prefs.autoPrefetchTranscript) {
+                    act.scheduleRecommendationsTranscriptPrefetch(visible.take(6))
+                }
                 refreshStaticRows()
                 if (userRefresh && !silent) {
                     act.toast("Лента обновлена: ${visible.size} видео (новых: $newCount)")

@@ -141,9 +141,36 @@ class TvWatchFragment : Fragment() {
     var sleepTimerRemainingMin: Int = 0
         private set
     private var sleepTimerDeadlineMs: Long = 0L
+    var serverCaptionCatalog: YouTubeTranscriptClient.CaptionCatalog? = null
+        private set
+    private var serverCaptionVideoId: String = ""
     private lateinit var relatedAdapter: ArrayObjectAdapter
 
     private val host: TvMainActivity? get() = activity as? TvMainActivity
+
+    fun serverCaptionCatalogFor(videoId: String): YouTubeTranscriptClient.CaptionCatalog? =
+        serverCaptionCatalog?.takeIf { videoId.isNotBlank() && serverCaptionVideoId == videoId }
+
+    fun updateServerCaptionCatalog(cat: YouTubeTranscriptClient.CaptionCatalog?, vid: String = activeVideo?.videoId.orEmpty()) {
+        if (cat != null && (vid.isBlank() || vid == activeVideo?.videoId)) {
+            serverCaptionCatalog = cat
+            serverCaptionVideoId = vid
+        }
+    }
+
+    fun onBackgroundTranscriptLoaded(tr: YouTubeTranscriptClient.TranscriptResult) {
+        if (!isAdded || !tr.ok || activeVideo?.videoId != tr.videoId) return
+        updateServerCaptionCatalog(tr.catalog, tr.videoId)
+        if (activeCues.isEmpty() && tr.cues.isNotEmpty()) {
+            activeCues = tr.cues
+        }
+        if (webPlayer?.captionsEnabled == true && captionOverlayCues.isEmpty() && tr.cues.isNotEmpty()) {
+            captionOverlayCues = SubtitleCueMatcher.buildDisplayCues(tr.cues)
+            captionOverlayLang = tr.language.ifBlank { captionOverlayLang }
+            webPlayer?.setPreferNativeOverlayCaptions(captionOverlayCues.isNotEmpty())
+            syncSubtitleOverlay(webPlayer?.currentPositionMs ?: 0L)
+        }
+    }
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         return inflater.inflate(R.layout.fragment_tv_watch, container, false)
@@ -419,6 +446,8 @@ class TvWatchFragment : Fragment() {
         captionOverlayLang = ""
         if (::tvSubtitlesOverlay.isInitialized) tvSubtitlesOverlay.visibility = View.GONE
         activeChannelId = ""
+        serverCaptionCatalog = null
+        serverCaptionVideoId = ""
         isChannelSubscribed = false
         activeChaptersList = emptyList()
         if (::btnChapters.isInitialized) btnChapters.visibility = View.GONE
@@ -451,6 +480,7 @@ class TvWatchFragment : Fragment() {
             setAutonavEnabled(act.prefs.watchAutoplayNext)
             loadVideo(item.videoId, startSec)
         }
+        act.scheduleWatchTranscriptPrefetch(item)
         btnPlayPause.post { btnPlayPause.requestFocus() }
 
         metaJob?.cancel()
@@ -476,6 +506,9 @@ class TvWatchFragment : Fragment() {
                             webPlayer?.currentDurationMs ?: 0L
                         )
                         relatedAdapter.setItems(meta.relatedVideos, TvCardDiffCallback)
+                        if (act.prefs.autoPrefetchTranscript) {
+                            act.scheduleRecommendationsTranscriptPrefetch(meta.relatedVideos.take(6))
+                        }
                     }
                 }
             }
@@ -510,6 +543,7 @@ class TvWatchFragment : Fragment() {
                 if (tr.ok) {
                     withContext(Dispatchers.Main) {
                         if (activeVideo?.videoId == item.videoId) {
+                            updateServerCaptionCatalog(tr.catalog, item.videoId)
                             activeCues = tr.cues
                             if (captionOverlayCues.isEmpty()) {
                                 captionOverlayCues = SubtitleCueMatcher.buildDisplayCues(tr.cues)
@@ -518,6 +552,10 @@ class TvWatchFragment : Fragment() {
                             webPlayer?.setPreferNativeOverlayCaptions(captionOverlayCues.isNotEmpty())
                             syncSubtitleOverlay(webPlayer?.currentPositionMs ?: 0L)
                         }
+                    }
+                } else if (tr.catalog.tracks.isNotEmpty() || tr.catalog.translationLanguages.isNotEmpty()) {
+                    withContext(Dispatchers.Main) {
+                        if (activeVideo?.videoId == item.videoId) updateServerCaptionCatalog(tr.catalog, item.videoId)
                     }
                 }
             }
@@ -587,11 +625,16 @@ class TvWatchFragment : Fragment() {
                     translateToTarget = true
                 )
             }
-            if (tr.ok && activeVideo?.videoId == vid.videoId) {
-                captionOverlayCues = SubtitleCueMatcher.buildDisplayCues(tr.cues)
-                captionOverlayLang = targetLang
-                webPlayer?.setPreferNativeOverlayCaptions(captionOverlayCues.isNotEmpty())
-                syncSubtitleOverlay(webPlayer?.currentPositionMs ?: 0L)
+            if (activeVideo?.videoId == vid.videoId) {
+                updateServerCaptionCatalog(tr.catalog)
+                if (tr.ok && tr.cues.isNotEmpty()) {
+                    captionOverlayCues = SubtitleCueMatcher.buildDisplayCues(tr.cues)
+                    captionOverlayLang = targetLang
+                    webPlayer?.setPreferNativeOverlayCaptions(captionOverlayCues.isNotEmpty())
+                    syncSubtitleOverlay(webPlayer?.currentPositionMs ?: 0L)
+                } else {
+                    act.toast("💬 Субтитры ($targetLang): ${tr.error.ifBlank { "дорожка недоступна на сервере" }}")
+                }
             }
         }
     }

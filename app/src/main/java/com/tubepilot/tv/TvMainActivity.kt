@@ -43,6 +43,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -140,7 +141,12 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
     private var summaryExpanded: Boolean = false
     private var dockReturnFocusView: View? = null
     private var summaryJob: Job? = null
-    private var cachedTranscriptResult: YouTubeTranscriptClient.TranscriptResult? = null
+    private val transcriptLruCache = android.util.LruCache<String, YouTubeTranscriptClient.TranscriptResult>(24)
+    private var bgWatchPrefetchJob: Job? = null
+    private var bgRecsPrefetchJob: Job? = null
+    @Volatile
+    private var rateLimitBackoffUntilMs: Long = 0L
+    private val prefetchFailedIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private var lastDockBaseStatus: String = ""
 
     private var tts: TextToSpeech? = null
@@ -274,6 +280,8 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
     override fun onDestroy() {
         ApkPushInstaller.setForegroundActivity(this, false)
         liveSubJob?.cancel()
+        bgWatchPrefetchJob?.cancel()
+        bgRecsPrefetchJob?.cancel()
         summaryJob?.cancel()
         mainHandler.removeCallbacksAndMessages(null)
         if (!switchingMode && isFinishing) {
@@ -477,12 +485,126 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         openCollection(TvCollectionFragment.Mode.PLAYLIST_ITEMS, pl.playlistId, pl.title)
     }
 
-    fun getCachedTranscript(videoId: String): YouTubeTranscriptClient.TranscriptResult? =
-        cachedTranscriptResult?.takeIf { it.ok && it.videoId == videoId }
+    fun getCachedTranscript(videoId: String): YouTubeTranscriptClient.TranscriptResult? {
+        if (videoId.isBlank()) return null
+        return synchronized(transcriptLruCache) {
+            transcriptLruCache.get(videoId)?.takeIf { it.ok && it.cues.isNotEmpty() }
+        }
+    }
 
     fun cacheTranscript(tr: YouTubeTranscriptClient.TranscriptResult) {
-        if (tr.ok && tr.cues.isNotEmpty()) {
-            cachedTranscriptResult = tr
+        if (tr.ok && tr.videoId.isNotBlank() && tr.cues.isNotEmpty()) {
+            synchronized(transcriptLruCache) {
+                transcriptLruCache.put(tr.videoId, tr)
+            }
+        }
+    }
+
+    private suspend fun waitUntilPlaybackHealthy(minBufferAheadMs: Long, maxWaitMs: Long): Boolean {
+        val deadline = System.currentTimeMillis() + maxWaitMs
+        while (System.currentTimeMillis() < deadline) {
+            var busy = false
+            val checkLatch = CompletableDeferred<Boolean>()
+            mainHandler.post {
+                val player = watchFragment()?.webPlayer
+                busy = player != null && player.isPlaying && (player.isBuffering || player.bufferAheadMs < minBufferAheadMs)
+                checkLatch.complete(busy)
+            }
+            val isBusy = runCatching { checkLatch.await() }.getOrDefault(false)
+            if (!isBusy) return true
+            delay(500L)
+        }
+        return false
+    }
+
+    fun scheduleWatchTranscriptPrefetch(item: YouTubeFeedParser.NativeVideoItem) {
+        val vid = item.videoId
+        if (vid.isBlank() || !prefs.autoPrefetchTranscript) return
+        if (getCachedTranscript(vid) != null || prefetchFailedIds.contains(vid)) return
+        bgWatchPrefetchJob?.cancel()
+        bgWatchPrefetchJob = lifecycleScope.launch(Dispatchers.IO) {
+            delay(1_400L)
+            if (getCachedTranscript(vid) != null) return@launch
+            val waitNow = rateLimitBackoffUntilMs - System.currentTimeMillis()
+            if (waitNow > 0L) delay(waitNow.coerceAtMost(60_000L))
+            waitUntilPlaybackHealthy(minBufferAheadMs = 6_000L, maxWaitMs = 12_000L)
+            if (watchFragment()?.activeVideo?.videoId != vid) return@launch
+            runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
+            val cookies = runCatching { CookieManager.getInstance().getCookie("https://www.youtube.com").orEmpty() }.getOrDefault("")
+            val lang = prefs.youtubeHl.ifBlank { prefs.liveTtsTargetLang }
+            val tr = YouTubeTranscriptClient.fetchTranscript(
+                httpClient = streamHttpClient,
+                innerTubeClient = innerTubeClient,
+                cookieProvider = { cookies },
+                videoId = vid,
+                fallbackTitle = item.title,
+                preferredLang = lang,
+                includeTimestamps = prefs.includeTimestamps,
+                translateToTarget = true
+            )
+            if (tr.ok && tr.cues.isNotEmpty()) {
+                cacheTranscript(tr)
+                TelemetryLogBuffer.record("SUB_PREFETCH", "Watch prefetched $vid (${tr.cues.size} cues, ${tr.language})")
+                withContext(Dispatchers.Main) {
+                    watchFragment()?.onBackgroundTranscriptLoaded(tr)
+                }
+            } else {
+                if (tr.catalog.tracks.isNotEmpty() || tr.catalog.translationLanguages.isNotEmpty()) {
+                    withContext(Dispatchers.Main) {
+                        watchFragment()?.updateServerCaptionCatalog(tr.catalog, vid)
+                    }
+                }
+                if (tr.error.contains("429") || tr.error.contains("403")) {
+                    rateLimitBackoffUntilMs = System.currentTimeMillis() + 60_000L
+                    prefetchFailedIds.add(vid)
+                }
+            }
+        }
+    }
+
+    fun scheduleRecommendationsTranscriptPrefetch(items: List<YouTubeFeedParser.NativeVideoItem>) {
+        if (!prefs.autoPrefetchTranscript || items.isEmpty()) return
+        val candidates = items.distinctBy { it.videoId }.take(6)
+        bgRecsPrefetchJob?.cancel()
+        bgRecsPrefetchJob = lifecycleScope.launch(Dispatchers.IO) {
+            delay(3_000L)
+            val lang = prefs.youtubeHl.ifBlank { prefs.liveTtsTargetLang }
+            for (item in candidates) {
+                if (!isActive) break
+                val vid = item.videoId
+                if (vid.isBlank() || getCachedTranscript(vid) != null || prefetchFailedIds.contains(vid)) continue
+                val waitBackoff = rateLimitBackoffUntilMs - System.currentTimeMillis()
+                if (waitBackoff > 0L) delay(waitBackoff.coerceAtMost(60_000L))
+                val healthy = waitUntilPlaybackHealthy(minBufferAheadMs = 8_000L, maxWaitMs = 15_000L)
+                if (!healthy) {
+                    delay(4_000L)
+                    if (!waitUntilPlaybackHealthy(minBufferAheadMs = 6_000L, maxWaitMs = 8_000L)) {
+                        continue
+                    }
+                }
+                runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
+                val cookies = runCatching { CookieManager.getInstance().getCookie("https://www.youtube.com").orEmpty() }.getOrDefault("")
+                val tr = YouTubeTranscriptClient.fetchTranscript(
+                    httpClient = streamHttpClient,
+                    innerTubeClient = innerTubeClient,
+                    cookieProvider = { cookies },
+                    videoId = vid,
+                    fallbackTitle = item.title,
+                    preferredLang = lang,
+                    includeTimestamps = true,
+                    translateToTarget = true
+                )
+                if (tr.ok && tr.cues.isNotEmpty()) {
+                    cacheTranscript(tr)
+                    TelemetryLogBuffer.record("SUB_PREFETCH", "Rec prefetched $vid (${tr.cues.size} cues, ${tr.language})")
+                } else {
+                    if (tr.error.contains("429") || tr.error.contains("403")) {
+                        rateLimitBackoffUntilMs = System.currentTimeMillis() + 60_000L
+                    }
+                    prefetchFailedIds.add(vid)
+                }
+                delay(2_200L)
+            }
         }
     }
 
@@ -815,8 +937,21 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             else -> PromptBuilder.FULL_SUMMARY_TASK
         }
 
+        val rawBaseUrl = prefs.apiBaseUrl.trim()
+        val isOpenRouterPreset = provider.id == "openrouter_free"
+        val effBaseUrl = if (isOpenRouterPreset && !rawBaseUrl.contains("openrouter.ai", ignoreCase = true)) {
+            "https://openrouter.ai/api/v1"
+        } else {
+            rawBaseUrl
+        }
+        val effModel = if (isOpenRouterPreset && prefs.apiModel.isBlank()) "auto:free" else prefs.apiModel
+        val autoBestFree = provider.isApi && OpenRouterFreeSelector.shouldUseAutoBestFree(
+            baseUrl = effBaseUrl,
+            model = effModel,
+            autoFlag = isOpenRouterPreset || prefs.openRouterAutoBestFree
+        )
         val reuseSameChat = if (provider.isApi) {
-            directApiClient.canReuseSession(item.videoId, prefs.apiBaseUrl, prefs.apiModel)
+            directApiClient.canReuseSession(item.videoId, effBaseUrl, effModel)
         } else {
             webAiPool.canReuseTranscriptSession(provider.id, item.videoId)
         }
@@ -824,12 +959,12 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         svSumBody.scrollTo(0, 0)
         setDockStatus(
             if (reuseSameChat) "Продолжаю в текущем чате ${provider.name}..."
-            else "Загружаю транскрипт YouTube..."
+            else "[1/3] Субтитры YouTube..."
         )
         tvSumBody.text = if (reuseSameChat) {
             "Отправляю уточняющий запрос в существующий чат ${provider.name} (транскрипт уже в контексте)..."
         } else {
-            "Извлечение субтитров ролика..."
+            "[1/3] Поиск кэша / извлечение субтитров YouTube..."
         }
         val focusBtn = when (preset) {
             "tldr" -> btnSumTldr
@@ -842,6 +977,40 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
 
         summaryJob?.cancel()
         summaryJob = lifecycleScope.launch {
+            val startedMs = System.currentTimeMillis()
+            val logLines = java.util.Collections.synchronizedList(mutableListOf<String>())
+            val stageHeaderRef = java.util.concurrent.atomic.AtomicReference(
+                if (reuseSameChat) "Чат ${provider.name}" else "[1/3] Субтитры"
+            )
+            val streamCharsRef = java.util.concurrent.atomic.AtomicInteger(0)
+            val activeModelRef = java.util.concurrent.atomic.AtomicReference(
+                if (autoBestFree) "OpenRouter Авто :free" else effModel.ifBlank { provider.name }
+            )
+
+            fun appendLog(line: String) {
+                val sec = ((System.currentTimeMillis() - startedMs) / 1000L).coerceAtLeast(0L)
+                logLines.add("[${sec}с] $line")
+                if (streamCharsRef.get() == 0) {
+                    val snapshot = synchronized(logLines) { logLines.takeLast(14).joinToString("\n") }
+                    mainHandler.post {
+                        if (streamCharsRef.get() == 0) tvSumBody.text = snapshot
+                    }
+                }
+            }
+
+            val tickerJob = launch {
+                while (isActive) {
+                    val sec = ((System.currentTimeMillis() - startedMs) / 1000L).coerceAtLeast(0L)
+                    val sc = streamCharsRef.get()
+                    if (sc > 0) {
+                        setDockStatus("⚡ ${activeModelRef.get()} · $sc симв. · ${sec}с")
+                    } else {
+                        setDockStatus("${stageHeaderRef.get()} · ${sec}с")
+                    }
+                    delay(1_000L)
+                }
+            }
+
             var transcriptText = ""
             var transcriptTitle = item.title
             val useNewChat = !reuseSameChat
@@ -849,10 +1018,12 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                 val wantTs = prefs.includeTimestamps || preset == "chapters"
                 val cached = getCachedTranscript(item.videoId)
                 val tr = if (cached != null) {
+                    appendLog("Кэш субтитров найден (${cached.cues.size} фраз, ${cached.language}, источник: ${cached.source})")
                     cached.copy(
                         text = YouTubeTranscriptClient.formatCuesAsText(cached.cues, wantTs)
                     )
                 } else {
+                    appendLog("Кэш пуст → запрашиваю сервер YouTube...")
                     withContext(Dispatchers.IO) {
                         runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
                         YouTubeTranscriptClient.fetchTranscript(
@@ -863,23 +1034,29 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                             fallbackTitle = item.title,
                             preferredLang = prefs.youtubeHl,
                             includeTimestamps = wantTs,
-                            translateToTarget = true
+                            translateToTarget = true,
+                            onProgress = { msg ->
+                                stageHeaderRef.set("[1/3] $msg")
+                                appendLog("Субтитры: $msg")
+                            }
                         )
                     }.also { cacheTranscript(it) }
                 }
                 if (!tr.ok || tr.text.isBlank()) {
+                    tickerJob.cancel()
                     setDockStatus("Субтитры недоступны")
-                    tvSumBody.text = tr.error.ifBlank { "У этого видео нет доступных субтитров для анализа." }
+                    appendLog("ОШИБКА субтитров: ${tr.error.ifBlank { "не найдены" }}")
+                    tvSumBody.text = synchronized(logLines) { logLines.joinToString("\n") }
                     return@launch
                 }
                 transcriptText = tr.text
                 transcriptTitle = tr.title.ifBlank { item.title }
+                watchFragment()?.updateServerCaptionCatalog(tr.catalog, item.videoId)
+                appendLog("[2/3] Субтитры готовы: ${tr.cues.size} фраз, ${transcriptText.length} симв. (язык ${tr.language}, ${tr.source})")
             }
 
-            setDockStatus(
-                if (useNewChat) "Отправляю в ${provider.name}..."
-                else "Продолжаю в этом же чате ${provider.name}..."
-            )
+            stageHeaderRef.set(if (useNewChat) "[2/3] Отправка → ${activeModelRef.get()}" else "Чат → ${activeModelRef.get()}")
+            setDockStatus(stageHeaderRef.get())
             if (!provider.isApi && provider.id == "deepseek") {
                 runCatching {
                     val bypassRes = withTimeoutOrNull(2_500L) {
@@ -903,6 +1080,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                     }
                 }
             }
+            var apiMeta: DirectApiClient.CompletionMeta? = null
             val res: WebAiPoolManager.QueryResult = if (provider.isApi) {
                 val prompt = if (reuseSameChat) {
                     PromptBuilder.buildFollowUpPrompt(taskPrompt)
@@ -914,25 +1092,51 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                         userQuestion = taskPrompt
                     )
                 }
-                directApiClient.completeSession(
+                appendLog("[3/3] Отправляю запрос (${prompt.length} симв.) → ${effBaseUrl.ifBlank { "(не задан URL)" }}...")
+                directApiClient.streamSession(
                     threadKey = item.videoId,
-                    baseUrl = prefs.apiBaseUrl,
+                    baseUrl = effBaseUrl,
                     apiKey = prefs.apiKey,
-                    model = prefs.apiModel,
+                    model = effModel,
                     prompt = prompt,
-                    newChat = useNewChat
+                    newChat = useNewChat,
+                    autoBestFreeOpenRouter = autoBestFree,
+                    onStatus = { st ->
+                        stageHeaderRef.set("[3/3] $st")
+                        appendLog(st)
+                    },
+                    onPartialText = { partial ->
+                        if (partial.isNotBlank()) {
+                            streamCharsRef.set(partial.length)
+                            mainHandler.post { renderSummaryBody(partial) }
+                        }
+                    }
                 ).fold(
-                    onSuccess = { WebAiPoolManager.QueryResult(ok = true, text = it) },
-                    onFailure = { WebAiPoolManager.QueryResult(ok = false, error = it.message ?: "API error") }
+                    onSuccess = { meta ->
+                        apiMeta = meta
+                        if (meta.usedModel.isNotBlank()) activeModelRef.set(meta.usedModel)
+                        WebAiPoolManager.QueryResult(ok = true, text = meta.text)
+                    },
+                    onFailure = {
+                        val msg = it.message ?: "API error"
+                        appendLog("ОШИБКА API: $msg")
+                        WebAiPoolManager.QueryResult(ok = false, error = msg)
+                    }
                 )
             } else if (reuseSameChat) {
                 val followPrompt = PromptBuilder.buildFollowUpPrompt(taskPrompt)
+                appendLog("[3/3] Отправка follow-up (${followPrompt.length} симв.) в ${provider.name}...")
                 webAiPool.queryProvider(
                     provider = provider,
                     promptText = followPrompt,
                     newChat = false,
-                    onStatus = { msg -> mainHandler.post { setDockStatus(msg) } },
-                    onPartialText = { part -> mainHandler.post { if (part.isNotBlank()) renderSummaryBody(part) } }
+                    onStatus = { msg -> stageHeaderRef.set(msg); appendLog(msg); mainHandler.post { setDockStatus(msg) } },
+                    onPartialText = { part ->
+                        if (part.isNotBlank()) {
+                            streamCharsRef.set(part.length)
+                            mainHandler.post { renderSummaryBody(part) }
+                        }
+                    }
                 )
             } else {
                 val inlineThreshold = (provider.recommendedMaxChars - 4_000).coerceAtLeast(36_000)
@@ -945,33 +1149,50 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                         append(transcriptText)
                     }
                     val filePrompt = "Изучи прикреплённый файл транскрипта видео YouTube («$transcriptTitle», ${item.watchUrl}) целиком.\nЗадача: $taskPrompt"
+                    appendLog("[3/3] Отправка файлом (${fileContent.length} симв.) → ${provider.name}...")
                     val attRes = webAiPool.queryProvider(
                         provider = provider,
                         promptText = filePrompt,
                         newChat = true,
                         attachmentName = "transcript_${item.videoId}.txt",
                         attachmentText = fileContent,
-                        onStatus = { msg -> mainHandler.post { setDockStatus(msg) } },
-                        onPartialText = { part -> mainHandler.post { if (part.isNotBlank()) renderSummaryBody(part) } }
+                        onStatus = { msg -> stageHeaderRef.set(msg); appendLog(msg); mainHandler.post { setDockStatus(msg) } },
+                        onPartialText = { part ->
+                            if (part.isNotBlank()) {
+                                streamCharsRef.set(part.length)
+                                mainHandler.post { renderSummaryBody(part) }
+                            }
+                        }
                     )
                     if (attRes.ok || !attRes.noFileInput) {
                         webRes = attRes
                     }
                 }
-                webRes ?: webAiPool.queryProvider(
-                    provider = provider,
-                    promptText = PromptBuilder.buildTranscriptPrompt(
+                webRes ?: run {
+                    val inlinePrompt = PromptBuilder.buildTranscriptPrompt(
                         title = transcriptTitle,
                         url = item.watchUrl,
                         transcriptText = transcriptText,
                         userQuestion = taskPrompt
-                    ),
-                    newChat = true,
-                    onStatus = { msg -> mainHandler.post { setDockStatus(msg) } },
-                    onPartialText = { part -> mainHandler.post { if (part.isNotBlank()) renderSummaryBody(part) } }
-                )
+                    )
+                    appendLog("[3/3] Отправка текстом (${inlinePrompt.length} симв.) → ${provider.name}...")
+                    webAiPool.queryProvider(
+                        provider = provider,
+                        promptText = inlinePrompt,
+                        newChat = true,
+                        onStatus = { msg -> stageHeaderRef.set(msg); appendLog(msg); mainHandler.post { setDockStatus(msg) } },
+                        onPartialText = { part ->
+                            if (part.isNotBlank()) {
+                                streamCharsRef.set(part.length)
+                                mainHandler.post { renderSummaryBody(part) }
+                            }
+                        }
+                    )
+                }
             }
 
+            tickerJob.cancel()
+            val totalSec = ((System.currentTimeMillis() - startedMs) / 1000L).coerceAtLeast(1L)
             if (res.ok && res.text.isNotBlank()) {
                 btnSumSolveCaptcha.visibility = View.GONE
                 if (!provider.isApi) {
@@ -984,7 +1205,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                             key = SummaryCacheStore.makeKey(item.videoId, provider.id, preset),
                             videoId = item.videoId,
                             providerId = provider.id,
-                            providerName = provider.name,
+                            providerName = apiMeta?.usedModel?.ifBlank { provider.name } ?: provider.name,
                             title = item.title,
                             url = item.watchUrl,
                             text = res.text,
@@ -994,17 +1215,26 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                     )
                 }
                 renderSummaryBody(res.text)
-                setDockStatus("${provider.name} • BACK — назад")
+                val doneLabel = apiMeta?.usedModel?.takeIf { it.isNotBlank() } ?: provider.name
+                setDockStatus("$doneLabel · готово за ${totalSec}с · BACK — назад")
                 if (prefs.autoReadTts) speakSummaryText(res.text)
             } else {
                 if (!provider.isApi) {
                     webAiPool.clearTranscriptSession(provider.id)
                 }
                 setDockStatus(
-                    if (res.needsManualTab) "Проверка / вход в ${provider.name}"
-                    else "Ошибка ${provider.name}"
+                    if (res.needsManualTab) "Проверка / вход в ${provider.name} (${totalSec}с)"
+                    else "Ошибка ${provider.name} (${totalSec}с)"
                 )
-                tvSumBody.text = res.error.ifBlank { "Откройте «📱 Режим смартфона» и войдите в ${provider.name}, либо укажите Direct API Key в Настройках." }
+                val errDetails = res.error.ifBlank {
+                    "Откройте «📱 Режим смартфона» и войдите в ${provider.name}, либо укажите Direct API Key (или OpenRouter :free) в Настройках."
+                }
+                val fullTrace = synchronized(logLines) { logLines.takeLast(12).joinToString("\n") }
+                tvSumBody.text = if (fullTrace.isNotBlank()) {
+                    "$errDetails\n\n─── Журнал выполнения ───\n$fullTrace"
+                } else {
+                    errDetails
+                }
                 if (res.needsManualTab) {
                     btnSumSolveCaptcha.text = "🖱 Открыть ${provider.name.removeSuffix(" Web")} (пройти проверку)"
                     btnSumSolveCaptcha.visibility = View.VISIBLE
@@ -1816,35 +2046,118 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun showCaptionTrackPicker(player: NativeWebVideoPlayer) {
-        val tracks = player.availableCaptionTracks
-        if (tracks.isEmpty()) {
-            toast("Встроенные дорожки ещё загружаются или отсутствуют; пробуем переключить RU/EN")
-            val fallbacks = listOf("ru", "en", "uk", "de", "es")
-            AlertDialog.Builder(this)
-                .setTitle("Язык субтитров плеера")
-                .setItems(fallbacks.map { it.uppercase() }.toTypedArray()) { _, i ->
-                    player.setCaptionsEnabled(true, fallbacks[i])
-                    toast("💬 Субтитры: ${fallbacks[i].uppercase()}")
-                }
-                .setNegativeButton("Выключить") { _, _ -> player.setCaptionsEnabled(false) }
-                .show()
+        val wf = watchFragment()
+        val vid = wf?.activeVideo?.videoId.orEmpty()
+        val existingCatalog = wf?.serverCaptionCatalogFor(vid)
+        if (existingCatalog != null || vid.isBlank()) {
+            presentCaptionCatalogDialog(player, existingCatalog ?: YouTubeTranscriptClient.CaptionCatalog())
             return
         }
-        val labels = listOf("✕ Выключить субтитры") + tracks.map {
-            "${it.languageName} (${it.languageCode})" + if (player.captionsEnabled && it.languageCode == player.activeCaptionLang) " ✓" else ""
+        toast("Загружаю все языки субтитров с сервера YouTube...")
+        lifecycleScope.launch {
+            val fetched = withContext(Dispatchers.IO) {
+                val cookies = runCatching { CookieManager.getInstance().getCookie("https://www.youtube.com").orEmpty() }.getOrDefault("")
+                YouTubeTranscriptClient.fetchServerCaptionCatalog(
+                    httpClient = streamHttpClient,
+                    innerTubeClient = innerTubeClient,
+                    cookieProvider = { cookies },
+                    videoId = vid
+                )
+            }
+            wf?.updateServerCaptionCatalog(fetched, vid)
+            if (!isFinishing && !isDestroyed) {
+                presentCaptionCatalogDialog(player, fetched)
+            }
+        }
+    }
+
+    private fun presentCaptionCatalogDialog(
+        player: NativeWebVideoPlayer,
+        catalog: YouTubeTranscriptClient.CaptionCatalog
+    ) {
+        val mergedTracks = LinkedHashMap<String, YouTubeTranscriptClient.CaptionTrack>()
+        catalog.tracks.forEach { t ->
+            if (t.langCode.isNotBlank()) mergedTracks[t.langCode.lowercase()] = t
+        }
+        player.availableCaptionTracks.forEach { pt ->
+            val key = pt.languageCode.lowercase()
+            if (key.isNotBlank() && !mergedTracks.containsKey(key)) {
+                mergedTracks[key] = YouTubeTranscriptClient.CaptionTrack(
+                    baseUrl = "",
+                    langCode = pt.languageCode,
+                    isAutoGenerated = false,
+                    languageName = pt.languageName,
+                    isTranslatable = true
+                )
+            }
+        }
+        val origTracks = mergedTracks.values.toList()
+        val transPool = catalog.translationLanguages
+        val popularPairs = listOf(
+            "ru" to "Русский",
+            "en" to "English",
+            "uk" to "Українська",
+            "de" to "Deutsch",
+            "es" to "Español",
+            "fr" to "Français",
+            "zh-Hans" to "中文(简体)",
+            "ja" to "日本語"
+        )
+        val quickTrans = popularPairs.filter { (code, _) ->
+            !mergedTracks.containsKey(code.lowercase()) &&
+                (transPool.isEmpty() || transPool.any { it.langCode.equals(code, ignoreCase = true) })
+        }
+
+        val labels = mutableListOf("✕ Выключить субтитры")
+        val actions = mutableListOf<() -> Unit>({
+            player.setCaptionsEnabled(false)
+            toast("💬 Субтитры выключены")
+        })
+
+        origTracks.forEach { tr ->
+            val autoTag = if (tr.isAutoGenerated) " [авто]" else ""
+            val check = if (player.captionsEnabled && tr.langCode.equals(player.activeCaptionLang, ignoreCase = true)) " ✓" else ""
+            labels += "• ${tr.languageName.ifBlank { tr.langCode.uppercase() }} (${tr.langCode})$autoTag$check"
+            actions += {
+                player.setCaptionsEnabled(true, tr.langCode)
+                toast("💬 Субтитры: ${tr.languageName.ifBlank { tr.langCode }}")
+            }
+        }
+        quickTrans.forEach { (code, name) ->
+            val check = if (player.captionsEnabled && code.equals(player.activeCaptionLang, ignoreCase = true)) " ✓" else ""
+            labels += "🌐 Перевод YouTube → $name ($code)$check"
+            actions += {
+                player.setCaptionsEnabled(true, code)
+                toast("🌐 Автоперевод субтитров: $name ($code)")
+            }
+        }
+        if (transPool.isNotEmpty()) {
+            labels += "🌍 Все языки перевода сервера YouTube (${transPool.size})..."
+            actions += {
+                val allLabels = transPool.map { tl ->
+                    val check = if (player.captionsEnabled && tl.langCode.equals(player.activeCaptionLang, ignoreCase = true)) " ✓" else ""
+                    "${tl.langName} (${tl.langCode})$check"
+                }.toTypedArray()
+                AlertDialog.Builder(this)
+                    .setTitle("Автоперевод сервера YouTube (${transPool.size})")
+                    .setItems(allLabels) { _, idx ->
+                        val picked = transPool[idx]
+                        player.setCaptionsEnabled(true, picked.langCode)
+                        toast("🌐 Автоперевод: ${picked.langName}")
+                    }
+                    .setNegativeButton("Назад", null)
+                    .show()
+            }
+        }
+
+        val titleCount = if (origTracks.isNotEmpty() || transPool.isNotEmpty()) {
+            "Субтитры: ${origTracks.size} дорожек · ${transPool.size} переводов"
+        } else {
+            "Субтитры плеера (выбор языка)"
         }
         AlertDialog.Builder(this)
-            .setTitle("Язык субтитров плеера")
-            .setItems(labels.toTypedArray()) { _, idx ->
-                if (idx == 0) {
-                    player.setCaptionsEnabled(false)
-                    toast("💬 Субтитры выключены")
-                } else {
-                    val tr = tracks[idx - 1]
-                    player.setCaptionsEnabled(true, tr.languageCode)
-                    toast("💬 Субтитры: ${tr.languageName}")
-                }
-            }
+            .setTitle(titleCount)
+            .setItems(labels.toTypedArray()) { _, idx -> actions.getOrNull(idx)?.invoke() }
             .show()
     }
 
@@ -1964,8 +2277,39 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             }
         }
         val etApiUrl = EditText(this).apply { hint = "API Base URL"; setText(prefs.apiBaseUrl) }
-        val etApiKey = EditText(this).apply { hint = "Direct API Key"; setText(prefs.apiKey) }
-        val etApiModel = EditText(this).apply { hint = "API Model"; setText(prefs.apiModel) }
+        val etApiKey = EditText(this).apply { hint = "Direct API Key (для OpenRouter / LAN)"; setText(prefs.apiKey) }
+        val etApiModel = EditText(this).apply { hint = "API Model (auto:free для авто-лучшей)"; setText(prefs.apiModel) }
+        val cbOpenRouterAutoFree = CheckBox(this).apply {
+            text = "🏆 OpenRouter: автовыбор самой мощной :free модели (+фолбэк)"
+            isChecked = prefs.openRouterAutoBestFree
+        }
+        val btnOpenRouterPreset = Button(this).apply {
+            text = "🌐 Шаблон: OpenRouter Free (Авто-лучшая :free)"
+            setOnClickListener {
+                etApiUrl.setText("https://openrouter.ai/api/v1")
+                etApiModel.setText("auto:free")
+                cbOpenRouterAutoFree.isChecked = true
+                prefs.selectedProviderId = "openrouter_free"
+                toast("Подставлен OpenRouter Free (автовыбор топ :free модели) — введите API Key и нажмите Сохранить")
+            }
+        }
+        val btnOpenRouterRanking = Button(this).apply {
+            text = "📊 Рейтинг :free моделей OpenRouter (live)"
+            setOnClickListener {
+                val urlInput = etApiUrl.text.toString().trim()
+                val effUrl = if (urlInput.contains("openrouter.ai", ignoreCase = true)) urlInput else "https://openrouter.ai/api/v1"
+                showOpenRouterFreeRankingDialog(
+                    baseUrl = effUrl,
+                    apiKey = etApiKey.text.toString().trim(),
+                    onPicked = { pickedId ->
+                        etApiUrl.setText("https://openrouter.ai/api/v1")
+                        etApiModel.setText(pickedId)
+                        val isAuto = pickedId == "auto:free" || pickedId == "openrouter/free"
+                        cbOpenRouterAutoFree.isChecked = isAuto
+                    }
+                )
+            }
+        }
         val etYtHl = EditText(this).apply { hint = "YouTube язык hl (ru, en, uk...)"; setText(prefs.youtubeHl) }
         val etYtGl = EditText(this).apply { hint = "YouTube регион gl (RU, US, DE, TR...)"; setText(prefs.youtubeGl) }
         val cbOnDeviceRecs = CheckBox(this).apply {
@@ -2023,6 +2367,9 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             etApiUrl,
             etApiKey,
             etApiModel,
+            btnOpenRouterPreset,
+            btnOpenRouterRanking,
+            cbOpenRouterAutoFree,
             etYtHl,
             etYtGl,
             cbOnDeviceRecs,
@@ -2049,6 +2396,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                 prefs.apiBaseUrl = etApiUrl.text.toString()
                 prefs.apiKey = etApiKey.text.toString()
                 prefs.apiModel = etApiModel.text.toString()
+                prefs.openRouterAutoBestFree = cbOpenRouterAutoFree.isChecked
                 val oldHl = prefs.youtubeHl
                 val oldGl = prefs.youtubeGl
                 val oldOnDeviceRecs = prefs.onDeviceRecommendationsEnabled
@@ -2095,6 +2443,8 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
     fun closeAppCompletely(restart: Boolean = false) {
         switchingMode = false
         liveSubJob?.cancel()
+        bgWatchPrefetchJob?.cancel()
+        bgRecsPrefetchJob?.cancel()
         summaryJob?.cancel()
         stopTtsReading()
         runCatching { watchFragment()?.webPlayer?.pauseAndStop() }
@@ -2128,10 +2478,75 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         AlertDialog.Builder(this)
             .setTitle("Провайдер ИИ для «✨ Суть»")
             .setItems(labels) { _, idx ->
-                prefs.selectedProviderId = list[idx].id
-                toast("Выбран ИИ: ${list[idx].name}")
+                val chosen = list[idx]
+                prefs.selectedProviderId = chosen.id
+                if (chosen.id == "openrouter_free") {
+                    if (!prefs.apiBaseUrl.contains("openrouter.ai", ignoreCase = true)) {
+                        prefs.apiBaseUrl = "https://openrouter.ai/api/v1"
+                    }
+                    if (prefs.apiModel.isBlank()) prefs.apiModel = "auto:free"
+                    prefs.openRouterAutoBestFree = true
+                    if (prefs.apiKey.isBlank()) {
+                        toast("Выбран OpenRouter Free — укажите OpenRouter API Key в Настройках")
+                        showTvSettingsDialog()
+                        return@setItems
+                    }
+                }
+                toast("Выбран ИИ: ${chosen.name}")
+            }
+            .setNeutralButton("🏆 Топ :free OpenRouter") { _, _ ->
+                showOpenRouterFreeRankingDialog(
+                    baseUrl = if (prefs.apiBaseUrl.contains("openrouter.ai", ignoreCase = true)) prefs.apiBaseUrl else "https://openrouter.ai/api/v1",
+                    apiKey = prefs.apiKey,
+                    onPicked = { pickedId ->
+                        prefs.selectedProviderId = "openrouter_free"
+                        prefs.apiBaseUrl = "https://openrouter.ai/api/v1"
+                        prefs.apiModel = pickedId
+                        prefs.openRouterAutoBestFree = (pickedId == "auto:free" || pickedId == "openrouter/free")
+                    }
+                )
             }
             .show()
+    }
+
+    private fun showOpenRouterFreeRankingDialog(
+        baseUrl: String,
+        apiKey: String,
+        onPicked: (String) -> Unit
+    ) {
+        toast("Загружаю каталог и рейтинг :free моделей OpenRouter...")
+        lifecycleScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                OpenRouterFreeSelector.fetchRankedFreeModels(
+                    http = streamHttpClient,
+                    baseUrl = baseUrl,
+                    apiKey = apiKey,
+                    forceRefresh = true
+                )
+            }
+            if (isFinishing || isDestroyed) return@launch
+            res.fold(
+                onSuccess = { list ->
+                    val rows = listOf("⚡ auto:free — Автовыбор топ :free + фолбэк") + list.take(25).mapIndexed { idx, m ->
+                        val ctxK = (m.contextLength / 1000).coerceAtLeast(0)
+                        val toolsTag = if (m.supportsTools) " [tools]" else ""
+                        "#${idx + 1} ${m.id} · ${String.format(Locale.US, "%.1f", m.intelScore)}pts · ${ctxK}k$toolsTag"
+                    }
+                    AlertDialog.Builder(this@TvMainActivity)
+                        .setTitle("OpenRouter Free рейтинг (${list.size} моделей)")
+                        .setItems(rows.toTypedArray()) { _, idx ->
+                            val picked = if (idx == 0) "auto:free" else list[idx - 1].id
+                            onPicked(picked)
+                            toast("Выбрана модель: $picked")
+                        }
+                        .setNegativeButton("Закрыть", null)
+                        .show()
+                },
+                onFailure = { err ->
+                    toast("Не удалось загрузить OpenRouter /models: ${err.message}")
+                }
+            )
+        }
     }
 
     fun showTvVoiceSettingsDialog() {

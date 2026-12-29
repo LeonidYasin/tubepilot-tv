@@ -161,6 +161,18 @@ object WebAiProviderRegistry {
             stopSelectors = listOf("button[aria-label*='Stop' i]", "button[aria-label*='Стоп' i]")
         ),
         WebAiProvider(
+            id = "openrouter_free",
+            name = "OpenRouter Free (Авто-лучшая)",
+            isApi = true,
+            homeUrl = "https://openrouter.ai/api/v1",
+            recommendedMaxChars = 64_000,
+            inputSelectors = emptyList(),
+            sendSelectors = emptyList(),
+            newChatSelectors = emptyList(),
+            assistantSelectors = emptyList(),
+            stopSelectors = emptyList()
+        ),
+        WebAiProvider(
             id = "api_custom",
             name = "Прямой API (OpenAI-совм.)",
             isApi = true,

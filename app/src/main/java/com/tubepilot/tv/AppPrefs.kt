@@ -227,6 +227,10 @@ class AppPrefs(context: Context) {
         get() = prefs.getString("api_model", "gpt-4o-mini") ?: "gpt-4o-mini"
         set(value) = prefs.edit().putString("api_model", value.trim()).apply()
 
+    var openRouterAutoBestFree: Boolean
+        get() = prefs.getBoolean("openrouter_auto_best_free", true)
+        set(value) = prefs.edit().putBoolean("openrouter_auto_best_free", value).apply()
+
     private val defaultAllowLan: Boolean = run {
         val um = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
         um?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION

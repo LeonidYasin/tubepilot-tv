@@ -6904,21 +6904,43 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         sessionKey: String? = null
     ): WebAiPoolManager.QueryResult {
         if (provider.isApi) {
-            readerStatus.text = if (newChat || sessionKey.isNullOrBlank()) {
-                "Отправка в Direct API (${prefs.apiModel})..."
+            val rawBase = prefs.apiBaseUrl.trim()
+            val isOrPreset = provider.id == "openrouter_free"
+            val effBase = if (isOrPreset && !rawBase.contains("openrouter.ai", ignoreCase = true)) {
+                "https://openrouter.ai/api/v1"
             } else {
-                "Продолжение диалога Direct API (${prefs.apiModel})..."
+                rawBase
             }
-            val apiRes = directApiClient.completeSession(
+            val effModel = if (isOrPreset && prefs.apiModel.isBlank()) "auto:free" else prefs.apiModel
+            val autoBestFree = OpenRouterFreeSelector.shouldUseAutoBestFree(
+                baseUrl = effBase,
+                model = effModel,
+                autoFlag = isOrPreset || prefs.openRouterAutoBestFree
+            )
+            readerStatus.text = if (newChat || sessionKey.isNullOrBlank()) {
+                "Отправка в Direct API (${if (autoBestFree) "OpenRouter Авто :free" else effModel})..."
+            } else {
+                "Продолжение диалога Direct API (${effModel})..."
+            }
+            val apiRes = directApiClient.streamSession(
                 threadKey = sessionKey,
-                baseUrl = prefs.apiBaseUrl,
+                baseUrl = effBase,
                 apiKey = prefs.apiKey,
-                model = prefs.apiModel,
+                model = effModel,
                 prompt = prompt,
-                newChat = newChat
+                newChat = newChat,
+                autoBestFreeOpenRouter = autoBestFree,
+                onStatus = { st -> mainHandler.post { readerStatus.text = st } },
+                onPartialText = { partial ->
+                    mainHandler.post {
+                        if (partial.isNotBlank()) {
+                            setFormattedReaderText(partial, formatMarkdown = true, isStreaming = true)
+                        }
+                    }
+                }
             )
             return apiRes.fold(
-                onSuccess = { WebAiPoolManager.QueryResult(ok = true, text = it) },
+                onSuccess = { WebAiPoolManager.QueryResult(ok = true, text = it.text) },
                 onFailure = { WebAiPoolManager.QueryResult(ok = false, error = it.message ?: "Ошибка API") }
             )
         }
@@ -7724,10 +7746,12 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             bodyViews += it
             focusables += it
         }
-        createModalButton("🌐 Шаблон: OpenRouter API") {
+        createModalButton("🌐 Шаблон: OpenRouter (Авто-лучшая :free)") {
             etApiBase.setText("https://openrouter.ai/api/v1")
-            etApiModel.setText("qwen/qwen3-32b")
-            toast("Подставлен OpenRouter — укажите API Key")
+            etApiModel.setText("auto:free")
+            prefs.selectedProviderId = "openrouter_free"
+            prefs.openRouterAutoBestFree = true
+            toast("Подставлен OpenRouter Free (автовыбор топ :free модели) — укажите API Key")
         }.apply {
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(
