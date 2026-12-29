@@ -317,6 +317,25 @@ class AppPrefs(context: Context) {
         writeStringSet("recent_watched_video_ids", next, limit = 16)
     }
 
+    fun getRecentHomeAvoidIds(): Set<String> = readStringSet("recent_home_avoid_ids")
+
+    fun recordRecentHomeAvoidIds(videoIds: Collection<String>) {
+        if (videoIds.isEmpty()) return
+        val next = LinkedHashSet(readStringSet("recent_home_avoid_ids"))
+        videoIds.forEach { id ->
+            val clean = id.trim()
+            if (clean.length >= 6) {
+                next.remove(clean)
+                next.add(clean)
+            }
+        }
+        writeStringSet("recent_home_avoid_ids", next, limit = 80)
+    }
+
+    fun clearRecentHomeAvoidIds() {
+        prefs.edit().remove("recent_home_avoid_ids").apply()
+    }
+
     fun getHiddenVideoIds(): Set<String> = readStringSet("hidden_video_ids")
 
     fun hideVideo(videoId: String) {

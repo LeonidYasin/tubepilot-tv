@@ -737,7 +737,8 @@ class TvBrowseFragment : BrowseSupportFragment() {
         loadJob = viewLifecycleOwner.lifecycleScope.launch {
             val client = act.innerTubeClient
             val prevIds = rawHomeVideos.map { it.videoId }.toSet()
-            val avoidIds = if (userRefresh) (prevIds + sessionSeenHomeIds) else emptySet()
+            val persistedAvoid = act.prefs.getRecentHomeAvoidIds()
+            val avoidIds = if (userRefresh) (prevIds + sessionSeenHomeIds + persistedAvoid) else persistedAvoid
             val cont = if (userRefresh) homeContinuationToken else null
             if (!userRefresh) homeContinuationToken = null
 
@@ -769,8 +770,9 @@ class TvBrowseFragment : BrowseSupportFragment() {
                 loggedInAccount = page.loggedIn
                 homeContinuationToken = page.continuationToken
                 act.prefs.recordShownVideos(page.videos, "Главная")
-                if (page.videos.none { it.videoId !in prevIds } && sessionSeenHomeIds.size > prevIds.size) {
+                if (page.videos.none { it.videoId !in prevIds } && (sessionSeenHomeIds.isNotEmpty() || persistedAvoid.isNotEmpty())) {
                     sessionSeenHomeIds.clear()
+                    act.prefs.clearRecentHomeAvoidIds()
                 }
                 page.videos.forEach { v ->
                     sessionSeenHomeIds.add(v.videoId)
@@ -779,6 +781,7 @@ class TvBrowseFragment : BrowseSupportFragment() {
                     val first = sessionSeenHomeIds.firstOrNull() ?: break
                     sessionSeenHomeIds.remove(first)
                 }
+                act.prefs.recordRecentHomeAvoidIds(page.videos.map { it.videoId })
                 rawHomeVideos = page.videos
                 val visible = rawHomeVideos.filterNot { act.prefs.isVideoHidden(it) }
                 homeAdapter.setItems(visible, TvCardDiffCallback)
