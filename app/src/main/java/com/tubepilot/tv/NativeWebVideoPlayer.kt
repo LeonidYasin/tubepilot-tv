@@ -55,7 +55,10 @@ class NativeWebVideoPlayer(
     private val tvBufferInfo: TextView? = null,
     private val bufferPill: View? = null,
     private val tvBufferPillText: TextView? = null,
-    private val preloadSecondsProvider: () -> Int = { 0 }
+    private val preloadSecondsProvider: () -> Int = { 0 },
+    private val tvBufferSideInfo: TextView? = null,
+    private val bufferInfoModeProvider: () -> String = { "bar" },
+    private val onScrubPosition: (posMs: Long, durMs: Long) -> Unit = { _, _ -> }
 ) {
     data class CaptionTrack(
         val languageCode: String,
@@ -113,6 +116,12 @@ class NativeWebVideoPlayer(
         private set
     var hasDrcTrack: Boolean = false
         private set
+    var actualAudioBoostDb: Float = 0f
+        private set
+    var videoRelLoudnessDb: Float = 0f
+        private set
+    var audioDspActive: Boolean = false
+        private set
     var isLooping: Boolean = false
         private set
     var bufferedPositionMs: Long = 0L
@@ -143,6 +152,20 @@ class NativeWebVideoPlayer(
     private var prebufferStartMs: Long = 0L
     private var lastBufferAdvanceCheckMs: Long = 0L
     private var lastBufferedValueAtHoldMs: Long = 0L
+    private var sideDockOpen: Boolean = false
+    private var scrubStreakCount: Int = 0
+    private var lastScrubKeyTimeMs: Long = 0L
+    private var pendingScrubTargetMs: Long = -1L
+
+    private val commitScrubRunnable = Runnable {
+        val target = pendingScrubTargetMs
+        pendingScrubTargetMs = -1L
+        scrubStreakCount = 0
+        if (target >= 0L) {
+            userScrubbing = false
+            seekToMs(target)
+        }
+    }
 
     private val hideFlashRunnable = Runnable { tvSeekFlash.visibility = View.GONE }
     private val hideControlsRunnable = Runnable {
@@ -268,6 +291,7 @@ class NativeWebVideoPlayer(
                 if (fromUser && currentDurationMs > 0L) {
                     val target = (currentDurationMs * progress) / 1000L
                     tvTime.text = "${formatMs(target)} / ${formatMs(currentDurationMs)}"
+                    onScrubPosition(target, currentDurationMs)
                 }
             }
 
@@ -283,17 +307,17 @@ class NativeWebVideoPlayer(
                 }
             }
         })
+        seekBar.setOnFocusChangeListener { _, hasFocus ->
+            if (!hasFocus && pendingScrubTargetMs >= 0L) {
+                mainHandler.removeCallbacks(commitScrubRunnable)
+                commitScrubRunnable.run()
+            }
+        }
         seekBar.setOnKeyListener { _, keyCode, event ->
             if (event.action == KeyEvent.ACTION_DOWN) {
                 when (keyCode) {
-                    KeyEvent.KEYCODE_DPAD_LEFT -> {
-                        seekByMs(-10_000L)
-                        true
-                    }
-                    KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                        seekByMs(10_000L)
-                        true
-                    }
+                    KeyEvent.KEYCODE_DPAD_LEFT -> handleAdaptiveSeekKey(-1)
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> handleAdaptiveSeekKey(1)
                     KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
                         togglePlayPause()
                         true
@@ -330,6 +354,13 @@ class NativeWebVideoPlayer(
         currentQuality = "auto"
         actualVideoWidth = 0
         actualVideoHeight = 0
+        actualAudioBoostDb = 0f
+        videoRelLoudnessDb = 0f
+        audioDspActive = false
+        pendingScrubTargetMs = -1L
+        scrubStreakCount = 0
+        userScrubbing = false
+        mainHandler.removeCallbacks(commitScrubRunnable)
         btnQuality.text = "📺 Авто"
         btnCaptions?.text = "💬 Субт"
         btnPlayPause.text = "⏸ Пауза"
@@ -350,6 +381,8 @@ class NativeWebVideoPlayer(
         lastBufferAdvanceCheckMs = 0L
         lastBufferedValueAtHoldMs = 0L
         tvBufferInfo?.text = "📥 Буфер -- · ↓ -- · Цель: ${formatPreloadLabel(preloadSecondsProvider())}"
+        tvBufferSideInfo?.text = "📥 Буфер --"
+        refreshBufferInfoDisplay()
         bufferPill?.visibility = View.GONE
         lastAutoPlayAttemptMs = System.currentTimeMillis()
         userPlayKickUntilMs = 0L
@@ -372,14 +405,61 @@ class NativeWebVideoPlayer(
         mainHandler.removeCallbacks(pollRunnable)
         mainHandler.removeCallbacks(hideFlashRunnable)
         mainHandler.removeCallbacks(hideControlsRunnable)
+        mainHandler.removeCallbacks(commitScrubRunnable)
+        pendingScrubTargetMs = -1L
+        scrubStreakCount = 0
+        userScrubbing = false
         activeVideoId = ""
         isPlaying = false
         isBuffering = false
         prebufferHolding = false
         userPlayKickUntilMs = 0L
         bufferPill?.visibility = View.GONE
+        tvBufferSideInfo?.visibility = View.GONE
         webView.evaluateJavascript("(function(){var v=document.querySelector('video');if(v){v.pause();v.src='';}})()", null)
         webView.loadUrl("about:blank")
+    }
+
+    fun setSideDockOpen(open: Boolean) {
+        if (sideDockOpen != open) {
+            sideDockOpen = open
+            refreshBufferInfoDisplay()
+        }
+    }
+
+    fun refreshBufferInfoDisplay() {
+        val mode = bufferInfoModeProvider()
+        val showBar = (mode == "bar")
+        val showRight = (mode == "right") && !isFullscreen && !sideDockOpen
+        tvBufferInfo?.visibility = if (showBar) View.VISIBLE else View.GONE
+        tvBufferSideInfo?.visibility = if (showRight) View.VISIBLE else View.GONE
+    }
+
+    private fun handleAdaptiveSeekKey(direction: Int): Boolean {
+        val now = System.currentTimeMillis()
+        if (now - lastScrubKeyTimeMs <= 450L) {
+            scrubStreakCount = (scrubStreakCount + 1).coerceAtMost(30)
+        } else {
+            scrubStreakCount = 1
+        }
+        lastScrubKeyTimeMs = now
+        val stepMs = computeAdaptiveSeekStepMs(scrubStreakCount, currentDurationMs)
+        val basePos = if (pendingScrubTargetMs >= 0L) pendingScrubTargetMs else currentPositionMs
+        val dur = currentDurationMs
+        val rawTarget = basePos + direction * stepMs
+        val target = if (dur > 0L) rawTarget.coerceIn(0L, dur) else rawTarget.coerceAtLeast(0L)
+        pendingScrubTargetMs = target
+        userScrubbing = true
+        if (dur > 0L) {
+            seekBar.progress = ((target * 1000L) / dur).toInt().coerceIn(0, 1000)
+            tvTime.text = "${formatMs(target)} / ${formatMs(dur)}"
+        }
+        onScrubPosition(target, dur)
+        val stepSign = if (direction >= 0) "+${stepMs / 1000L}с" else "-${stepMs / 1000L}с"
+        showSeekFlash("$stepSign → ${formatMs(target)}")
+        mainHandler.removeCallbacks(commitScrubRunnable)
+        mainHandler.postDelayed(commitScrubRunnable, 160L)
+        return true
     }
 
     fun showControlsAndScheduleHide() {
@@ -404,6 +484,9 @@ class NativeWebVideoPlayer(
         return """
             var v = document.querySelector('video');
             var p = document.getElementById('movie_player');
+            if (window.__tpAudioCtx && window.__tpAudioCtx.state === 'suspended' && window.__tpAudioCtx.resume) {
+              try { window.__tpAudioCtx.resume(); } catch(_) {}
+            }
             if (v) {
               // Avoid clicking generic Play/Pause buttons when movie_player.playVideo() exists (double toggle causes pause loop!)
               if (p && p.playVideo) {
@@ -474,6 +557,7 @@ class NativeWebVideoPlayer(
         isFullscreen = full
         btnFullscreen.text = if (full) "◫ Выйти" else "⛶ Экран"
         onFullscreenToggleRequested(full)
+        refreshBufferInfoDisplay()
         if (full) {
             showControlsAndScheduleHide()
         } else {
@@ -548,7 +632,9 @@ class NativeWebVideoPlayer(
 
     fun seekToMs(targetMs: Long) {
         endedNotifiedForVideoId = ""
-        val sec = (targetMs.coerceAtLeast(0L)) / 1000.0
+        val clamped = if (currentDurationMs > 0L) targetMs.coerceIn(0L, currentDurationMs) else targetMs.coerceAtLeast(0L)
+        currentPositionMs = clamped
+        val sec = clamped / 1000.0
         webView.evaluateJavascript(
             "(function(){var v=document.querySelector('video');if(v){v.currentTime=$sec;if(v.paused)v.play().catch(function(){});}})()",
             null
@@ -652,9 +738,93 @@ class NativeWebVideoPlayer(
         )
     }
 
+    private fun buildWebAudioDspJs(vb: Boolean, stable: Boolean): String {
+        val vbJs = if (vb) "true" else "false"
+        val stJs = if (stable) "true" else "false"
+        return """
+            (function(){
+              var res = { dspOn: false, dspGainDb: 0, relLoudDb: 0 };
+              try {
+                var v = document.querySelector('video');
+                var p = document.getElementById('movie_player');
+                var vs = (p && p.getVideoStats) ? p.getVideoStats() : null;
+                var relDb = (vs && vs.relative_loudness != null) ? Number(vs.relative_loudness) : 0;
+                if (!isFinite(relDb)) relDb = 0;
+                res.relLoudDb = Math.round(relDb * 10) / 10;
+                var wantVb = $vbJs;
+                var wantSt = $stJs;
+                var gainDb = 0;
+                if (wantSt && relDb < -1.0) {
+                  gainDb += Math.min(8.5, Math.max(0, -relDb - 0.5));
+                } else if (wantSt) {
+                  gainDb += 2.0;
+                }
+                if (wantVb) {
+                  gainDb += 3.5;
+                }
+                gainDb = Math.min(12.0, gainDb);
+                res.dspGainDb = Math.round(gainDb * 10) / 10;
+                if (!v) return res;
+                if (!v.__tpDsp && (wantVb || wantSt)) {
+                  var AC = window.AudioContext || window.webkitAudioContext;
+                  if (AC) {
+                    var ctx = window.__tpAudioCtx || new AC();
+                    window.__tpAudioCtx = ctx;
+                    var src = ctx.createMediaElementSource(v);
+                    var hp = ctx.createBiquadFilter();
+                    var mud = ctx.createBiquadFilter();
+                    var pres = ctx.createBiquadFilter();
+                    var shelf = ctx.createBiquadFilter();
+                    var comp = ctx.createDynamicsCompressor();
+                    var gain = ctx.createGain();
+                    var lim = ctx.createDynamicsCompressor();
+                    src.connect(hp); hp.connect(mud); mud.connect(pres); pres.connect(shelf);
+                    shelf.connect(comp); comp.connect(gain); gain.connect(lim); lim.connect(ctx.destination);
+                    v.__tpDsp = { ctx: ctx, hp: hp, mud: mud, pres: pres, shelf: shelf, comp: comp, gain: gain, lim: lim };
+                  }
+                }
+                var d = v.__tpDsp;
+                if (d) {
+                  if (d.ctx && d.ctx.state === 'suspended' && !v.paused && d.ctx.resume) {
+                    try { d.ctx.resume(); } catch(_) {}
+                  }
+                  d.hp.type = 'highpass';
+                  d.hp.frequency.value = wantVb ? 105 : 15;
+                  d.hp.Q.value = 0.7;
+                  d.mud.type = 'peaking';
+                  d.mud.frequency.value = 250;
+                  d.mud.Q.value = 1.2;
+                  d.mud.gain.value = wantVb ? -3.0 : 0;
+                  d.pres.type = 'peaking';
+                  d.pres.frequency.value = 2900;
+                  d.pres.Q.value = 1.05;
+                  d.pres.gain.value = wantVb ? 5.5 : 0;
+                  d.shelf.type = 'highshelf';
+                  d.shelf.frequency.value = 6200;
+                  d.shelf.gain.value = wantVb ? 2.0 : 0;
+                  d.comp.threshold.value = wantSt ? -26 : (wantVb ? -18 : 0);
+                  d.comp.knee.value = 14;
+                  d.comp.ratio.value = wantSt ? 5.0 : (wantVb ? 2.5 : 1);
+                  d.comp.attack.value = 0.005;
+                  d.comp.release.value = 0.16;
+                  d.gain.gain.value = Math.pow(10, gainDb / 20);
+                  d.lim.threshold.value = -1.5;
+                  d.lim.knee.value = 2;
+                  d.lim.ratio.value = 20;
+                  d.lim.attack.value = 0.001;
+                  d.lim.release.value = 0.05;
+                  res.dspOn = (wantVb || wantSt);
+                }
+              } catch(_) {}
+              return res;
+            })()
+        """.trimIndent()
+    }
+
     fun setVoiceBoost(enabled: Boolean): Boolean {
         voiceBoostEnabled = enabled
         val pref = if (enabled) 2 else 1
+        val dspJs = buildWebAudioDspJs(voiceBoostEnabled, stableVolumeEnabled)
         webView.evaluateJavascript(
             """
             (function(){
@@ -663,6 +833,7 @@ class NativeWebVideoPlayer(
                 if (p && p.setVoiceBoostUserPreference) {
                   p.setVoiceBoostUserPreference($pref);
                 }
+                $dspJs;
               } catch(_) {}
             })()
             """.trimIndent(),
@@ -674,6 +845,7 @@ class NativeWebVideoPlayer(
     fun setStableVolume(enabled: Boolean): Boolean {
         stableVolumeEnabled = enabled
         val pref = if (enabled) 1 else 0
+        val dspJs = buildWebAudioDspJs(voiceBoostEnabled, stableVolumeEnabled)
         webView.evaluateJavascript(
             """
             (function(){
@@ -682,6 +854,7 @@ class NativeWebVideoPlayer(
                 if (p && p.setDrcUserPreference) {
                   p.setDrcUserPreference($pref);
                 }
+                $dspJs;
               } catch(_) {}
             })()
             """.trimIndent(),
@@ -721,14 +894,17 @@ class NativeWebVideoPlayer(
     private fun applyAudioPreferencesToPlayer() {
         val vbPref = if (voiceBoostEnabled) 2 else 1
         val drcPref = if (stableVolumeEnabled) 1 else 0
+        val dspJs = buildWebAudioDspJs(voiceBoostEnabled, stableVolumeEnabled)
         webView.evaluateJavascript(
             """
             (function(){
               try {
                 var p = document.getElementById('movie_player');
-                if (!p) return;
-                if (p.setDrcUserPreference) p.setDrcUserPreference($drcPref);
-                if (p.setVoiceBoostUserPreference) p.setVoiceBoostUserPreference($vbPref);
+                if (p) {
+                  if (p.setDrcUserPreference) p.setDrcUserPreference($drcPref);
+                  if (p.setVoiceBoostUserPreference) p.setVoiceBoostUserPreference($vbPref);
+                }
+                $dspJs;
               } catch(_) {}
             })()
             """.trimIndent(),
@@ -929,6 +1105,7 @@ class NativeWebVideoPlayer(
         val wantMuted = userExplicitMute || pendingVolume <= 0.01f
         val wantVol = if (wantMuted) 0f else pendingVolume.coerceIn(0f, 1f)
         val kickPlayJs = playActiveVideoJs(wantMuted)
+        val dspJs = buildWebAudioDspJs(voiceBoostEnabled, stableVolumeEnabled)
         webView.evaluateJavascript(
             """
             (function(){
@@ -1099,6 +1276,7 @@ class NativeWebVideoPlayer(
               var drcState = (p && p.getDrcState) ? p.getDrcState() : 1;
               var drcPref = (p && p.getDrcUserPreference) ? p.getDrcUserPreference() : 1;
               var hasDrc = (p && p.hasDrcAudioTrack) ? !!p.hasDrcAudioTrack() : false;
+              var dspInfo = (v.readyState >= 1) ? $dspJs : { dspOn: false, dspGainDb: 0, relLoudDb: 0 };
               return JSON.stringify({
                 domVid: domVid,
                 vw: v.videoWidth || 0,
@@ -1125,7 +1303,10 @@ class NativeWebVideoPlayer(
                 vbPref: vbPref,
                 drcState: drcState,
                 drcPref: drcPref,
-                hasDrc: hasDrc
+                hasDrc: hasDrc,
+                dspOn: !!dspInfo.dspOn,
+                dspGainDb: dspInfo.dspGainDb || 0,
+                relLoudDb: dspInfo.relLoudDb || 0
               });
             })()
             """.trimIndent()
@@ -1189,6 +1370,9 @@ class NativeWebVideoPlayer(
             voiceBoostState = json.optInt("vbState", 1)
             drcState = json.optInt("drcState", 1)
             hasDrcTrack = json.optBoolean("hasDrc", false)
+            audioDspActive = json.optBoolean("dspOn", false)
+            actualAudioBoostDb = json.optDouble("dspGainDb", 0.0).toFloat()
+            videoRelLoudnessDb = json.optDouble("relLoudDb", 0.0).toFloat()
 
             val wasEnded = ended && !isLooping && !isPlaying && durMs > 0L && posMs >= durMs - 800L
             if (playing) {
@@ -1244,6 +1428,20 @@ class NativeWebVideoPlayer(
                 buffering = jsBuffering,
                 holding = prebufferHolding
             )
+            tvBufferSideInfo?.text = formatBufferSideSummary(
+                durMs = durMs,
+                posMs = posMs,
+                bufferedMs = clampedBufEndMs,
+                speedKbps = downloadSpeedKbps,
+                dropped = droppedFrames,
+                total = totalFrames,
+                width = actualVideoWidth,
+                height = actualVideoHeight,
+                audioBoostDb = actualAudioBoostDb,
+                dspActive = audioDspActive,
+                buffering = jsBuffering
+            )
+            refreshBufferInfoDisplay()
             val showCenterPill = (jsBuffering || prebufferHolding) && durMs > 0L
             if (showCenterPill) {
                 val aheadSec = (bufferAheadMs / 1000L)
@@ -1481,6 +1679,59 @@ class NativeWebVideoPlayer(
 
         fun formatPreloadLabel(preloadSec: Int): String =
             if (preloadSec <= 0) "Авто" else "${preloadSec}с"
+
+        fun formatBufferPositionLabel(mode: String): String = when (mode) {
+            "right" -> "Справа от видео (на чёрном поле)"
+            "bar" -> "Под полосой прогресса"
+            "hidden" -> "Скрыть"
+            else -> "Справа от видео (на чёрном поле)"
+        }
+
+        fun computeAdaptiveSeekStepMs(streak: Int, durationMs: Long): Long = when {
+            streak <= 2 -> 5_000L
+            streak <= 5 -> 10_000L
+            streak <= 10 -> 20_000L
+            durationMs >= 1_800_000L -> 45_000L
+            else -> 30_000L
+        }
+
+        fun formatBufferSideSummary(
+            durMs: Long,
+            posMs: Long,
+            bufferedMs: Long,
+            speedKbps: Long,
+            dropped: Long,
+            total: Long,
+            width: Int,
+            height: Int,
+            audioBoostDb: Float,
+            dspActive: Boolean,
+            buffering: Boolean
+        ): String {
+            val aheadSec = ((bufferedMs - posMs).coerceAtLeast(0L) / 1000L)
+            val bufPct = if (durMs > 0L) ((bufferedMs * 100L) / durMs).toInt().coerceIn(0, 100) else 0
+            val line1 = if (buffering) {
+                "⏳ Буфер +${aheadSec}с" + if (durMs > 0L) " ($bufPct%)" else ""
+            } else {
+                "📥 Буфер +${aheadSec}с" + if (durMs > 0L) " ($bufPct%)" else ""
+            }
+            val line2Parts = mutableListOf<String>()
+            if (speedKbps > 0L) line2Parts += "↓ ${formatSpeed(speedKbps)}"
+            val res = formatActualResolutionLabel(width, height)
+            if (res.isNotEmpty()) line2Parts += "📺 $res"
+            val lines = mutableListOf(line1)
+            if (line2Parts.isNotEmpty()) lines += line2Parts.joinToString(" · ")
+            if (dspActive && audioBoostDb >= 0.5f) {
+                lines += String.format(Locale.US, "📢 Речь +%.1f дБ", audioBoostDb)
+            }
+            if (total >= 120L && dropped > 0L) {
+                val dropPct = ((dropped * 100L) / total).toInt().coerceIn(0, 100)
+                if (dropPct >= 5) {
+                    lines += "⚠ Пропуски $dropPct%"
+                }
+            }
+            return lines.joinToString("\n")
+        }
 
         fun formatBufferSummary(
             durMs: Long,

@@ -689,4 +689,32 @@ class NativeYouTubeTest {
         assertEquals("📺 720p", NativeWebVideoPlayer.formatQualityButtonLabel(1280, 720, "auto"))
         assertEquals("📺 1080p", NativeWebVideoPlayer.formatQualityButtonLabel(0, 0, "hd1080"))
     }
+
+    @Test
+    fun adaptiveSeekStepAndSideBufferSummaryBehaveAccurately() {
+        assertEquals(5_000L, NativeWebVideoPlayer.computeAdaptiveSeekStepMs(1, 3_600_000L))
+        assertEquals(5_000L, NativeWebVideoPlayer.computeAdaptiveSeekStepMs(2, 3_600_000L))
+        assertEquals(10_000L, NativeWebVideoPlayer.computeAdaptiveSeekStepMs(3, 3_600_000L))
+        assertEquals(20_000L, NativeWebVideoPlayer.computeAdaptiveSeekStepMs(7, 3_600_000L))
+        assertEquals(45_000L, NativeWebVideoPlayer.computeAdaptiveSeekStepMs(12, 3_600_000L))
+        assertEquals(30_000L, NativeWebVideoPlayer.computeAdaptiveSeekStepMs(12, 600_000L))
+
+        val hud = NativeWebVideoPlayer.formatBufferSideSummary(
+            durMs = 1_000_000L,
+            posMs = 100_000L,
+            bufferedMs = 340_000L,
+            speedKbps = 8_700L,
+            dropped = 30L,
+            total = 2_000L,
+            width = 960,
+            height = 352,
+            audioBoostDb = 11.4f,
+            dspActive = true,
+            buffering = false
+        )
+        assertTrue(hud.contains("📥 Буфер +240с (34%)"))
+        assertTrue(hud.contains("↓ 8.7 Мбит/с"))
+        assertTrue(hud.contains("📺 480p"))
+        assertTrue(hud.contains("📢 Речь +11.4 дБ"))
+    }
 }

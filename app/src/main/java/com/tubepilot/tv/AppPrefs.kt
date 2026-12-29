@@ -285,6 +285,22 @@ class AppPrefs(context: Context) {
         get() = prefs.getInt("buffer_preload_seconds", 10).coerceIn(0, 120)
         set(value) = prefs.edit().putInt("buffer_preload_seconds", value.coerceIn(0, 120)).apply()
 
+    /**
+     * Where live buffering/speed telemetry is placed in Watch UI:
+     * "right" = on the empty black side margin right of 16:9 video,
+     * "bar"   = compact line below the SeekBar,
+     * "hidden" = hidden.
+     */
+    var bufferInfoPosition: String
+        get() = when (prefs.getString("buffer_info_position", "right")) {
+            "bar", "hidden", "right" -> prefs.getString("buffer_info_position", "right") ?: "right"
+            else -> "right"
+        }
+        set(value) {
+            val clean = if (value in setOf("right", "bar", "hidden")) value else "right"
+            prefs.edit().putString("buffer_info_position", clean).apply()
+        }
+
     var youtubeHl: String
         get() = prefs.getString("yt_hl", "ru")?.trim()?.lowercase()?.takeIf { it.isNotBlank() } ?: "ru"
         set(value) = prefs.edit().putString("yt_hl", value.trim().lowercase().ifBlank { "ru" }).apply()

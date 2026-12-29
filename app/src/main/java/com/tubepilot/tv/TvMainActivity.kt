@@ -1331,11 +1331,15 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             if (player.availableAudioTracks.size > 1) "${player.availableAudioTracks.size} дорожек" else "Оригинал"
         }
         val vbTxt = when {
-            player.voiceBoostEnabled -> if (player.voiceBoostState == 0) "Вкл" else "Вкл (если доступно)"
+            player.voiceBoostEnabled && player.audioDspActive ->
+                String.format(Locale.US, "Вкл (DSP +%.1f дБ, речь 3 кГц)", player.actualAudioBoostDb)
+            player.voiceBoostEnabled -> "Вкл (WebAudio DSP)"
+            player.voiceBoostState == 2 -> "Вкл (YouTube)"
             else -> "Выкл"
         }
         val drcTxt = when {
-            player.stableVolumeEnabled -> if (player.hasDrcTrack || player.drcState == 0) "Вкл" else "Вкл (если доступно)"
+            player.stableVolumeEnabled && player.audioDspActive -> "Вкл (WebAudio компрессор)"
+            player.stableVolumeEnabled -> if (player.hasDrcTrack || player.drcState == 0) "Вкл" else "Вкл (компрессор)"
             else -> "Выкл"
         }
         val sleepTxt = wf.sleepTimerSummary()
@@ -1343,6 +1347,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         val autoNextTxt = if (prefs.watchAutoplayNext) "Вкл" else "Выкл"
         val clockTxt = if (prefs.showTvClock) "Вкл" else "Выкл"
         val preloadTxt = NativeWebVideoPlayer.formatPreloadLabel(prefs.bufferPreloadSeconds)
+        val bufPosTxt = NativeWebVideoPlayer.formatBufferPositionLabel(prefs.bufferInfoPosition)
         val aheadSec = (player.bufferAheadMs / 1000L)
         val spdTxt = NativeWebVideoPlayer.formatSpeed(player.downloadSpeedKbps)
 
@@ -1357,8 +1362,9 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
 
         val items = arrayOf(
             "⏳ Предзагрузка буфера: $preloadTxt (+${aheadSec}с · ↓ $spdTxt)",
-            "📊 Статистика плеера (буфер, скорость, пропуски кадров)",
-            "📢 Усиление голоса: $vbTxt",
+            "📊 Положение панели буфера: $bufPosTxt",
+            "📈 Статистика плеера (буфер, скорость, пропуски кадров)",
+            "📢 Усиление и разборчивость речи: $vbTxt",
             "🔉 Постоянный уровень громкости: $drcTxt",
             "🗣 Звуковая дорожка: $audioName",
             "💬 Субтитры: $ccState",
@@ -1382,53 +1388,54 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             .setItems(items) { _, idx ->
                 when (idx) {
                     0 -> showBufferPreloadPicker()
-                    1 -> showPlayerStatsDialog(player)
-                    2 -> {
+                    1 -> showBufferPositionPicker(player)
+                    2 -> showPlayerStatsDialog(player)
+                    3 -> {
                         val next = !prefs.voiceBoostEnabled
                         prefs.voiceBoostEnabled = next
                         player.setVoiceBoost(next)
-                        toast(if (next) "📢 Усиление голоса включено" else "📢 Усиление голоса выключено")
+                        toast(if (next) "📢 Усиление речи (DSP +3 кГц/ФВЧ/гейн) включено" else "📢 Усиление речи выключено")
                     }
-                    3 -> {
+                    4 -> {
                         val next = !prefs.stableVolumeEnabled
                         prefs.stableVolumeEnabled = next
                         player.setStableVolume(next)
-                        toast(if (next) "🔉 Постоянный уровень громкости включён" else "🔉 Постоянный уровень громкости выключен")
+                        toast(if (next) "🔉 Выравнивание громкости (компрессор + автогейн) включено" else "🔉 Выравнивание громкости выключено")
                     }
-                    4 -> showAudioTrackPicker(player)
-                    5 -> {
+                    5 -> showAudioTrackPicker(player)
+                    6 -> {
                         val on = player.toggleCaptions()
                         toast(if (on) "💬 Субтитры включены" else "💬 Субтитры выключены")
                     }
-                    6 -> showCaptionTrackPicker(player)
-                    7 -> showCaptionScalePicker(player)
-                    8 -> showSleepTimerDialog(wf)
-                    9 -> showPlaybackSpeedPicker(player)
-                    10 -> wf.openQualityPickerFromSettings()
-                    11 -> {
+                    7 -> showCaptionTrackPicker(player)
+                    8 -> showCaptionScalePicker(player)
+                    9 -> showSleepTimerDialog(wf)
+                    10 -> showPlaybackSpeedPicker(player)
+                    11 -> wf.openQualityPickerFromSettings()
+                    12 -> {
                         val on = player.toggleLoop()
                         toast(if (on) "🔁 Повтор видео включён" else "🔁 Повтор выключен")
                     }
-                    12 -> {
+                    13 -> {
                         val next = !prefs.watchAutoplayNext
                         prefs.watchAutoplayNext = next
                         player.setAutonavEnabled(next)
                         toast(if (next) "⏭ Автовоспроизведение включено" else "⏭ Автовоспроизведение выключено")
                     }
-                    13 -> showChaptersPicker(wf, player)
-                    14 -> showLikeSubscribeMenu(wf)
-                    15 -> {
+                    14 -> showChaptersPicker(wf, player)
+                    15 -> showLikeSubscribeMenu(wf)
+                    16 -> {
                         toggleOrConfigureLiveTts(wf.activeVideo, wf.activeCues)
                         wf.syncTtsButtonUi()
                     }
-                    16 -> showTtsHubMenu(wf)
-                    17 -> wf.activeVideo?.let { showShareQrDialog(it) }
-                    18 -> {
+                    17 -> showTtsHubMenu(wf)
+                    18 -> wf.activeVideo?.let { showShareQrDialog(it) }
+                    19 -> {
                         prefs.showTvClock = !prefs.showTvClock
                         syncClockVisibility()
                         toast(if (prefs.showTvClock) "🕒 Часы в углу включены" else "🕒 Часы скрыты")
                     }
-                    19 -> player.setFullscreen(!player.isFullscreen)
+                    20 -> player.setFullscreen(!player.isFullscreen)
                 }
             }
             .setNegativeButton("Закрыть", null)
@@ -1459,6 +1466,29 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             .show()
     }
 
+    private fun showBufferPositionPicker(player: NativeWebVideoPlayer? = null, onPicked: (String) -> Unit = {}) {
+        val options = listOf(
+            "right" to "Справа от видео (на чёрном поле)",
+            "bar" to "Под полосой прогресса",
+            "hidden" to "Скрыть"
+        )
+        val cur = prefs.bufferInfoPosition
+        val labels = options.map { (mode, label) ->
+            label + if (cur == mode) " ✓" else ""
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("📊 Положение сведений о буфере")
+            .setItems(labels) { _, idx ->
+                val chosen = options[idx].first
+                prefs.bufferInfoPosition = chosen
+                player?.refreshBufferInfoDisplay()
+                onPicked(chosen)
+                toast("📊 Панель буфера: ${NativeWebVideoPlayer.formatBufferPositionLabel(chosen)}")
+            }
+            .setNegativeButton("Закрыть", null)
+            .show()
+    }
+
     private fun showPlayerStatsDialog(player: NativeWebVideoPlayer) {
         val aheadSec = player.bufferAheadMs / 1000L
         val durSec = player.currentDurationMs / 1000L
@@ -1482,6 +1512,8 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             appendLine("• Скорость загрузки: ${NativeWebVideoPlayer.formatSpeed(player.downloadSpeedKbps)}")
             appendLine("• Настройка предзагрузки: ${NativeWebVideoPlayer.formatPreloadLabel(prefs.bufferPreloadSeconds)}")
             appendLine("• Пропущено кадров: ${player.droppedFrames} / ${player.totalFrames} (${String.format(Locale.US, "%.1f", dropPct)}%)")
+            appendLine("• Громкость ролика YouTube: ${String.format(Locale.US, "%.1f", player.videoRelLoudnessDb)} дБ")
+            appendLine("• Речевой WebAudio DSP: ${if (player.audioDspActive) String.format(Locale.US, "активен (+%.1f дБ)", player.actualAudioBoostDb) else "выкл"}")
             appendLine()
             if (dropPct >= 5.0) {
                 appendLine("⚠ Замечены пропуски кадров (>5%): на ТВ-приставке чаще всего это нагрузка WebView GPU/декодера или фоновых вкладок ИИ. Рекомендуется выбрать качество 480p/360p или закрыть неиспользуемые вкладки ИИ.")
@@ -1578,7 +1610,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             .show()
     }
 
-    private fun showChaptersPicker(wf: TvWatchFragment, player: NativeWebVideoPlayer) {
+    fun showChaptersPicker(wf: TvWatchFragment, player: NativeWebVideoPlayer) {
         val official = wf.activeChaptersList
         val fallback = if (official.isEmpty()) {
             MarkdownFormatter.extractChapters(wf.descriptionText).map {
@@ -1856,6 +1888,14 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                 }
             }
         }
+        val btnBufPos = Button(this).apply {
+            text = "📊 Панель буфера: ${NativeWebVideoPlayer.formatBufferPositionLabel(prefs.bufferInfoPosition)}"
+            setOnClickListener {
+                showBufferPositionPicker { chosen ->
+                    text = "📊 Панель буфера: ${NativeWebVideoPlayer.formatBufferPositionLabel(chosen)}"
+                }
+            }
+        }
         val btnExitApp = Button(this).apply {
             text = "⏻ Закрыть / Перезапустить приложение"
             setOnClickListener {
@@ -1877,6 +1917,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             cbOnDeviceRecs,
             cbAutoRefreshRecs,
             btnPreload,
+            btnBufPos,
             cbAutoTts,
             cbDuck,
             cbClock,

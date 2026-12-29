@@ -76,6 +76,7 @@ class TvWatchFragment : Fragment() {
     private lateinit var sbProgress: YouTubeSeekBar
     private lateinit var tvTime: TextView
     private lateinit var tvBufferInfo: TextView
+    private lateinit var tvBufferSideInfo: TextView
     private lateinit var bufferPill: View
     private lateinit var tvBufferPillText: TextView
     private lateinit var btnRewind: Button
@@ -89,6 +90,7 @@ class TvWatchFragment : Fragment() {
     private lateinit var btnQuality: Button
     private lateinit var btnWatchSettings: Button
     private lateinit var btnFullscreen: Button
+    private lateinit var btnChapters: Button
     private lateinit var btnPlaylist: Button
     private lateinit var btnComments: Button
     private lateinit var btnDesc: Button
@@ -169,6 +171,7 @@ class TvWatchFragment : Fragment() {
         sbProgress = view.findViewById(R.id.sbTvProgress)
         tvTime = view.findViewById(R.id.tvTvTime)
         tvBufferInfo = view.findViewById(R.id.tvTvBufferInfo)
+        tvBufferSideInfo = view.findViewById(R.id.tvWatchBufferSideInfo)
         bufferPill = view.findViewById(R.id.tvWatchBufferPill)
         tvBufferPillText = view.findViewById(R.id.tvWatchBufferText)
         btnRewind = view.findViewById(R.id.btnTvRewind)
@@ -182,6 +185,7 @@ class TvWatchFragment : Fragment() {
         btnQuality = view.findViewById(R.id.btnTvQuality)
         btnWatchSettings = view.findViewById(R.id.btnTvWatchSettings)
         btnFullscreen = view.findViewById(R.id.btnTvFullscreen)
+        btnChapters = view.findViewById(R.id.btnTvChapters)
         btnPlaylist = view.findViewById(R.id.btnTvPlaylist)
         btnComments = view.findViewById(R.id.btnTvComments)
         btnDesc = view.findViewById(R.id.btnTvDesc)
@@ -256,7 +260,10 @@ class TvWatchFragment : Fragment() {
             tvBufferInfo = tvBufferInfo,
             bufferPill = bufferPill,
             tvBufferPillText = tvBufferPillText,
-            preloadSecondsProvider = { act.prefs.bufferPreloadSeconds }
+            preloadSecondsProvider = { act.prefs.bufferPreloadSeconds },
+            tvBufferSideInfo = tvBufferSideInfo,
+            bufferInfoModeProvider = { act.prefs.bufferInfoPosition },
+            onScrubPosition = { posMs, durMs -> updateTimelineMarkersUi(posMs, durMs) }
         )
         webPlayer?.setOnCaptionsChangedListener { enabled, langCode ->
             onCaptionsToggledOrLanguageChanged(enabled, langCode)
@@ -305,6 +312,20 @@ class TvWatchFragment : Fragment() {
         btnPlaylist.setOnClickListener {
             webPlayer?.showControlsAndScheduleHide()
             activeVideo?.let { act.showAddToPlaylistDialog(it) }
+        }
+        btnChapters.setOnClickListener {
+            val wp = webPlayer ?: return@setOnClickListener
+            if (wp.isFullscreen) {
+                act.showChaptersPicker(this, wp)
+            } else if (chaptersSection.visibility == View.VISIBLE && chaptersHolder.childCount > 0) {
+                val offsetPx = (24 * resources.displayMetrics.density).toInt()
+                watchScroll.smoothScrollTo(0, (chaptersSection.top - offsetPx).coerceAtLeast(0))
+                val targetCard = chaptersHolder.getChildAt(lastHighlightedChapterIdx.coerceAtLeast(0))
+                    ?: chaptersHolder.getChildAt(0)
+                targetCard?.post { targetCard.requestFocus() }
+            } else {
+                act.showChaptersPicker(this, wp)
+            }
         }
         btnComments.setOnClickListener { showCommentsDialog() }
         btnDesc.setOnClickListener { act.showTextInfoDialog("Описание ролика", descriptionText) }
@@ -400,6 +421,7 @@ class TvWatchFragment : Fragment() {
         activeChannelId = ""
         isChannelSubscribed = false
         activeChaptersList = emptyList()
+        if (::btnChapters.isInitialized) btnChapters.visibility = View.GONE
         activeHeatmapPoints = emptyList()
         relatedVideosList = emptyList()
         endScreenVideosList = emptyList()
@@ -894,6 +916,8 @@ class TvWatchFragment : Fragment() {
             lp.weight = 0f
         }
         playerBox.layoutParams = lp
+        webPlayer?.setSideDockOpen(rightDockInsetPx > 0)
+        webPlayer?.refreshBufferInfoDisplay()
     }
 
     private fun updateActionRowDownTarget(hasChapters: Boolean) {
@@ -924,10 +948,15 @@ class TvWatchFragment : Fragment() {
         lastHighlightedChapterIdx = -1
         if (chapters.isEmpty()) {
             chaptersSection.visibility = View.GONE
+            if (::btnChapters.isInitialized) btnChapters.visibility = View.GONE
             updateActionRowDownTarget(hasChapters = false)
             return
         }
         chaptersSection.visibility = View.VISIBLE
+        if (::btnChapters.isInitialized) {
+            btnChapters.visibility = View.VISIBLE
+            btnChapters.text = "📑 Разделы (${chapters.size})"
+        }
         val act = host ?: return
         val fallbackThumb = activeVideo?.videoId?.takeIf { it.isNotBlank() }
             ?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }.orEmpty()
