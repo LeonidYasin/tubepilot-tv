@@ -1601,7 +1601,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             "🎨 Цвет текста: ${NativeWebVideoPlayer.formatCaptionColorLabel(prefs.captionTextColor)}",
             "✒ Шрифт: ${NativeWebVideoPlayer.formatCaptionFontLabel(prefs.captionFont)}",
             "⬛ Фон подложки: ${NativeWebVideoPlayer.formatCaptionBgLabel(prefs.captionBackground)}",
-            "↺ Сбросить к мировым стандартам (Внизу · 110% · Белый)"
+            "↺ Сбросить к стандарту YouTube TV (Внизу · 110% · Без фона)"
         )
         AlertDialog.Builder(this)
             .setTitle("📝 Настройка субтитров")
@@ -1617,9 +1617,9 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                         prefs.captionScalePercent = 110
                         prefs.captionTextColor = "white"
                         prefs.captionFont = "sans"
-                        prefs.captionBackground = "translucent"
+                        prefs.captionBackground = "shadow"
                         applyUpdatedSubtitleStyle(wf, player)
-                        toast("📝 Субтитры сброшены к мировым стандартам (внизу экрана)")
+                        toast("📝 Субтитры сброшены к стандарту YouTube TV (внизу без фона)")
                     }
                 }
             }

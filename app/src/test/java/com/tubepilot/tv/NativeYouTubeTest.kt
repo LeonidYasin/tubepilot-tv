@@ -726,9 +726,9 @@ class NativeYouTubeTest {
             controlsVisible = false,
             wantOn = true
         )
-        assertTrue(defaultCss.contains("bottom: 2.5% !important"))
+        assertTrue(defaultCss.contains("bottom: 1.5% !important"))
         assertTrue(defaultCss.contains("color: #FFFFFF !important"))
-        assertTrue(defaultCss.contains("rgba(6,10,18,0.55)"))
+        assertTrue(defaultCss.contains("background-color: transparent !important"))
 
         val yellowShadowTopCss = NativeWebVideoPlayer.buildDomCaptionCss(
             style = NativeWebVideoPlayer.SubtitleStyleSpec(
@@ -742,9 +742,18 @@ class NativeYouTubeTest {
             controlsVisible = true,
             wantOn = true
         )
-        assertTrue(yellowShadowTopCss.contains("top: 10px !important"))
+        assertTrue(yellowShadowTopCss.contains("top: 8px !important"))
         assertTrue(yellowShadowTopCss.contains("#FACC15"))
         assertTrue(yellowShadowTopCss.contains("Roboto Condensed"))
         assertTrue(yellowShadowTopCss.contains("background-color: transparent !important"))
+        assertTrue(yellowShadowTopCss.contains("text-align: left !important"))
+
+        val hiddenDomCss = NativeWebVideoPlayer.buildDomCaptionCss(
+            style = NativeWebVideoPlayer.SubtitleStyleSpec(),
+            isFullscreen = true,
+            controlsVisible = false,
+            wantOn = false
+        )
+        assertTrue(hiddenDomCss.contains("display: none !important"))
     }
 }

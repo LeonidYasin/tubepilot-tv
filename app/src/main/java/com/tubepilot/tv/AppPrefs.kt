@@ -306,15 +306,15 @@ class AppPrefs(context: Context) {
             prefs.edit().putString("caption_font", v).apply()
         }
 
-    /** "translucent" (Netflix/Apple TV standard), "shadow" (borderless drop-shadow), "dark", "cinema". */
+    /** "shadow" (default borderless drop-shadow, YouTube TV clean), "translucent", "dark", "cinema". */
     var captionBackground: String
-        get() = when (prefs.getString("caption_bg", "translucent")) {
-            "translucent", "shadow", "dark", "cinema" -> prefs.getString("caption_bg", "translucent") ?: "translucent"
-            else -> "translucent"
+        get() = when (prefs.getString("caption_bg_v2", "shadow")) {
+            "translucent", "shadow", "dark", "cinema" -> prefs.getString("caption_bg_v2", "shadow") ?: "shadow"
+            else -> "shadow"
         }
         set(value) {
-            val v = if (value in setOf("translucent", "shadow", "dark", "cinema")) value else "translucent"
-            prefs.edit().putString("caption_bg", v).apply()
+            val v = if (value in setOf("translucent", "shadow", "dark", "cinema")) value else "shadow"
+            prefs.edit().putString("caption_bg_v2", v).apply()
         }
 
     fun getSubtitleStyleSpec(): NativeWebVideoPlayer.SubtitleStyleSpec = NativeWebVideoPlayer.SubtitleStyleSpec(

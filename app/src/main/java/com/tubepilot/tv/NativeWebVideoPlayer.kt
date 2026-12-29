@@ -76,7 +76,7 @@ class NativeWebVideoPlayer(
         val scalePercent: Int = 110,
         val textColorKey: String = "white",
         val fontKey: String = "sans",
-        val bgKey: String = "translucent"
+        val bgKey: String = "shadow"
     )
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -104,6 +104,11 @@ class NativeWebVideoPlayer(
         private set
     var domCaptionsVisible: Boolean = false
         private set
+    var domCaptionsLatched: Boolean = false
+        private set
+    var preferNativeOverlayCaptions: Boolean = false
+        private set
+    private var captionsEnabledAtMs: Long = 0L
     var activeCaptionLang: String = ""
         private set
     var captionScalePercent: Int = 110
@@ -189,7 +194,11 @@ class NativeWebVideoPlayer(
         override fun run() {
             if (activeVideoId.isNotBlank() && webView.visibility == View.VISIBLE) {
                 syncPlaybackMetricsFromJs()
-                val nextDelay = if (isBuffering || prebufferHolding || (!isPlaying && currentPositionMs < 3_000L)) 420L else 650L
+                val nextDelay = when {
+                    isBuffering || prebufferHolding || (!isPlaying && currentPositionMs < 3_000L) -> 420L
+                    captionsEnabled && preferNativeOverlayCaptions -> 240L
+                    else -> 650L
+                }
                 mainHandler.postDelayed(this, nextDelay)
             }
         }
@@ -347,6 +356,10 @@ class NativeWebVideoPlayer(
         isPlaying = false
         userExplicitMute = false
         captionsEnabled = false
+        domCaptionsVisible = false
+        domCaptionsLatched = false
+        preferNativeOverlayCaptions = false
+        captionsEnabledAtMs = 0L
         domCaptionsVisible = false
         activeCaptionLang = ""
         availableCaptionTracks = emptyList()
@@ -711,6 +724,9 @@ class NativeWebVideoPlayer(
 
     fun setCaptionsEnabled(enabled: Boolean, langCode: String? = null) {
         captionsEnabled = enabled
+        domCaptionsVisible = false
+        domCaptionsLatched = false
+        captionsEnabledAtMs = if (enabled) System.currentTimeMillis() else 0L
         if (!langCode.isNullOrBlank()) {
             activeCaptionLang = langCode.trim()
         }
@@ -721,6 +737,24 @@ class NativeWebVideoPlayer(
         }
         applyCaptionsCssAndTrack()
         onCaptionsChangedListener?.invoke(captionsEnabled, activeCaptionLang)
+    }
+
+    fun setPreferNativeOverlayCaptions(prefer: Boolean) {
+        if (preferNativeOverlayCaptions != prefer) {
+            preferNativeOverlayCaptions = prefer
+            updateCaptionStyleCssOnly()
+        }
+    }
+
+    /**
+     * Uses pre-laid-out static native CueSegment blocks whenever loaded so words never slide or
+     * jump mid-phrase; if native cues aren't loaded yet, latches YouTube DOM without doubling.
+     */
+    fun shouldShowNativeSubtitleFallback(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (!captionsEnabled) return false
+        if (preferNativeOverlayCaptions) return true
+        if (domCaptionsVisible || domCaptionsLatched) return false
+        return (nowMs - captionsEnabledAtMs) >= 2_500L
     }
 
     fun setCaptionScalePercent(pct: Int) {
@@ -935,7 +969,7 @@ class NativeWebVideoPlayer(
         style = subtitleStyle,
         isFullscreen = isFullscreen,
         controlsVisible = (controlsBar.visibility == View.VISIBLE),
-        wantOn = wantOn
+        wantOn = wantOn && !preferNativeOverlayCaptions
     )
 
     private fun updateCaptionStyleCssOnly() {
@@ -1379,6 +1413,7 @@ class NativeWebVideoPlayer(
             val curAudio = json.optString("curAudio", "").trim()
             if (curAudio.isNotBlank()) activeAudioTrackName = curAudio
             domCaptionsVisible = json.optBoolean("domCapVis", false)
+            if (domCaptionsVisible) domCaptionsLatched = true
             voiceBoostState = json.optInt("vbState", 1)
             drcState = json.optInt("drcState", 1)
             hasDrcTrack = json.optBoolean("hasDrc", false)
@@ -1814,7 +1849,7 @@ class NativeWebVideoPlayer(
         fun formatCaptionPositionLabel(key: String): String = when (key) {
             "low_mid" -> "Чуть выше (над нижней третью)"
             "top" -> "Сверху экрана"
-            else -> "Внизу (ниже — у кромки)"
+            else -> "Внизу (как в YouTube TV)"
         }
 
         fun formatCaptionColorLabel(key: String): String = when (key) {
@@ -1833,10 +1868,10 @@ class NativeWebVideoPlayer(
         }
 
         fun formatCaptionBgLabel(key: String): String = when (key) {
-            "shadow" -> "Без фона (только тень)"
+            "shadow" -> "Без фона (только тень, как в ТВ)"
             "dark" -> "Плотный тёмный (85%)"
             "cinema" -> "Тёмно-синий кинотеатр"
-            else -> "Полупрозрачный (55%, Netflix)"
+            else -> "Полупрозрачный (55%)"
         }
 
         fun buildDomCaptionCss(
@@ -1851,30 +1886,32 @@ class NativeWebVideoPlayer(
             val scale = style.scalePercent.coerceIn(85, 175)
             val effScale = if (isFullscreen) scale else (scale * 0.86f).toInt().coerceAtLeast(78)
             val posCss = when (style.position) {
-                "top" -> "top: 10px !important; bottom: auto !important;"
+                "top" -> "top: 8px !important; bottom: auto !important;"
                 "low_mid" -> when {
-                    !isFullscreen -> "bottom: 28px !important; top: auto !important;"
-                    controlsVisible -> "bottom: 118px !important; top: auto !important;"
-                    else -> "bottom: 8% !important; top: auto !important;"
+                    !isFullscreen -> "bottom: 24px !important; top: auto !important;"
+                    controlsVisible -> "bottom: 112px !important; top: auto !important;"
+                    else -> "bottom: 7% !important; top: auto !important;"
                 }
                 else -> when {
-                    !isFullscreen -> "bottom: 4px !important; top: auto !important;"
-                    controlsVisible -> "bottom: 98px !important; top: auto !important;"
-                    else -> "bottom: 2.5% !important; top: auto !important;"
+                    !isFullscreen -> "bottom: 1px !important; top: auto !important;"
+                    controlsVisible -> "bottom: 92px !important; top: auto !important;"
+                    else -> "bottom: 1.5% !important; top: auto !important;"
                 }
             }
             val txtColor = resolveCaptionTextColorCss(style.textColorKey)
             val bgColor = resolveCaptionBgColorCss(style.bgKey)
             val fontCss = resolveCaptionFontCss(style.fontKey)
+            val padCss = if (style.bgKey == "shadow") "0px 3px" else "2px 7px"
             val shadowCss = if (style.bgKey == "shadow") {
-                "0 2px 6px rgba(0,0,0,0.98), 0 0 3px rgba(0,0,0,0.95)"
+                "0 2px 5px rgba(0,0,0,0.98), 0 0 3px rgba(0,0,0,0.98), 1px 1px 2px rgba(0,0,0,0.95)"
             } else {
                 "0 1px 3px rgba(0,0,0,0.85)"
             }
             return """
-                .ytp-caption-window-container, .caption-window, .captions-text { display: block !important; visibility: visible !important; opacity: 1 !important; z-index: 10050 !important; pointer-events: none !important; }
-                .caption-window { $posCss left: 50% !important; transform: translateX(-50%) !important; max-width: 82% !important; width: auto !important; text-align: center !important; background: transparent !important; font-size: ${effScale}% !important; }
-                .ytp-caption-segment, .captions-text, .caption-visual-line, .caption-window span { color: $txtColor !important; background-color: $bgColor !important; font-family: $fontCss !important; text-shadow: $shadowCss !important; padding: 2px 8px !important; border-radius: 5px !important; line-height: 1.28 !important; font-weight: 500 !important; }
+                .ytp-caption-window-container { display: block !important; visibility: visible !important; opacity: 1 !important; bottom: 0 !important; top: 0 !important; left: 0 !important; right: 0 !important; height: 100% !important; margin: 0 !important; padding: 0 !important; z-index: 10050 !important; pointer-events: none !important; }
+                .caption-window, .ytp-caption-window-bottom { display: block !important; visibility: visible !important; opacity: 1 !important; $posCss left: 50% !important; transform: translateX(-50%) !important; margin: 0 !important; padding: 0 !important; width: 76% !important; max-width: 84% !important; text-align: left !important; animation: none !important; transition: none !important; background: transparent !important; font-size: ${effScale}% !important; z-index: 10050 !important; pointer-events: none !important; }
+                .captions-text, .caption-visual-line { background: transparent !important; background-color: transparent !important; padding: 0 !important; margin: 0 !important; line-height: 1.24 !important; }
+                .ytp-caption-segment { color: $txtColor !important; background-color: $bgColor !important; font-family: $fontCss !important; text-shadow: $shadowCss !important; padding: $padCss !important; border-radius: 4px !important; line-height: 1.24 !important; font-weight: 500 !important; }
             """.trimIndent().replace('\n', ' ')
         }
 
