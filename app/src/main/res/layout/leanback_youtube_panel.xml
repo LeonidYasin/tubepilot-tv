@@ -469,7 +469,10 @@
                         android:layout_weight="1"
                         android:focusable="true"
                         android:max="1000"
-                        android:nextFocusUp="@+id/tbHome" />
+                        android:nextFocusUp="@+id/tbHome"
+                        android:progressDrawable="@drawable/tv_player_seekbar"
+                        android:splitTrack="false"
+                        android:thumb="@drawable/tv_player_seekbar_thumb" />
 
                     <TextView
                         android:id="@+id/tvLbTime"

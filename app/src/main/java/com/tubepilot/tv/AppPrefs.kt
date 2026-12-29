@@ -277,6 +277,14 @@ class AppPrefs(context: Context) {
         get() = prefs.getBoolean("watch_autoplay_next", false)
         set(value) = prefs.edit().putBoolean("watch_autoplay_next", value).apply()
 
+    /**
+     * Target seconds of buffered video ahead when starting or recovering from a stall:
+     * 0 = Авто (YouTube default), 10, 20, 30, 60 seconds.
+     */
+    var bufferPreloadSeconds: Int
+        get() = prefs.getInt("buffer_preload_seconds", 10).coerceIn(0, 120)
+        set(value) = prefs.edit().putInt("buffer_preload_seconds", value.coerceIn(0, 120)).apply()
+
     var youtubeHl: String
         get() = prefs.getString("yt_hl", "ru")?.trim()?.lowercase()?.takeIf { it.isNotBlank() } ?: "ru"
         set(value) = prefs.edit().putString("yt_hl", value.trim().lowercase().ifBlank { "ru" }).apply()

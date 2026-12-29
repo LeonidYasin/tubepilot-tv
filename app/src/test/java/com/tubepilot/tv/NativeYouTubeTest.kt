@@ -608,4 +608,42 @@ class NativeYouTubeTest {
         assertEquals(3, ShownVideosCodec.count(cappedJson))
         assertEquals(listOf("d4", "e5", "c3"), ShownVideosCodec.decodeToVideoItems(cappedJson).map { it.videoId })
     }
+
+    @Test
+    fun formatBufferSummaryFormatsSpeedBufferAheadAndDropRate() {
+        assertEquals("--", NativeWebVideoPlayer.formatSpeed(0))
+        assertEquals("750 кбит/с", NativeWebVideoPlayer.formatSpeed(750))
+        assertEquals("5.7 Мбит/с", NativeWebVideoPlayer.formatSpeed(5700))
+
+        val normal = NativeWebVideoPlayer.formatBufferSummary(
+            durMs = 200_000L,
+            posMs = 50_000L,
+            bufferedMs = 100_000L,
+            speedKbps = 5700L,
+            dropped = 10L,
+            total = 1000L,
+            preloadSec = 10,
+            buffering = false,
+            holding = false
+        )
+        assertTrue(normal.contains("+50с (50%)"))
+        assertTrue(normal.contains("5.7 Мбит/с"))
+        assertTrue(normal.contains("Цель: 10с"))
+        assertFalse(normal.contains("пропуски"))
+
+        val highDrop = NativeWebVideoPlayer.formatBufferSummary(
+            durMs = 200_000L,
+            posMs = 50_000L,
+            bufferedMs = 52_000L,
+            speedKbps = 800L,
+            dropped = 170L,
+            total = 1000L,
+            preloadSec = 30,
+            buffering = true,
+            holding = false
+        )
+        assertTrue(highDrop.contains("⏳ Буферизация"))
+        assertTrue(highDrop.contains("800 кбит/с"))
+        assertTrue(highDrop.contains("пропуски 17%"))
+    }
 }

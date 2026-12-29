@@ -51,7 +51,11 @@ class NativeWebVideoPlayer(
     private val btnCaptions: Button? = null,
     private val isOverlayBlocking: () -> Boolean = { false },
     private val isFullscreenUiActive: () -> Boolean = { true },
-    private val onPlaybackActive: (videoId: String) -> Unit = {}
+    private val onPlaybackActive: (videoId: String) -> Unit = {},
+    private val tvBufferInfo: TextView? = null,
+    private val bufferPill: View? = null,
+    private val tvBufferPillText: TextView? = null,
+    private val preloadSecondsProvider: () -> Int = { 0 }
 ) {
     data class CaptionTrack(
         val languageCode: String,
@@ -107,15 +111,34 @@ class NativeWebVideoPlayer(
         private set
     var isLooping: Boolean = false
         private set
+    var bufferedPositionMs: Long = 0L
+        private set
+    var bufferAheadMs: Long = 0L
+        private set
+    var downloadSpeedKbps: Long = 0L
+        private set
+    var droppedFrames: Long = 0L
+        private set
+    var totalFrames: Long = 0L
+        private set
+    var isBuffering: Boolean = false
+        private set
+    var prebufferHolding: Boolean = false
+        private set
     private var onCaptionsChangedListener: ((enabled: Boolean, langCode: String) -> Unit)? = null
     private var availableQualities: List<String> = emptyList()
     private var userScrubbing = false
     private var pendingVolume: Float = 1.0f
     private var userExplicitMute: Boolean = false
+    private var userExplicitPause: Boolean = false
     private var lastAutoPlayAttemptMs: Long = 0L
     private var userPlayKickUntilMs: Long = 0L
     private var pollTickCount: Int = 0
     private var endedNotifiedForVideoId: String = ""
+    private var initialPrebufferDone: Boolean = false
+    private var prebufferStartMs: Long = 0L
+    private var lastBufferAdvanceCheckMs: Long = 0L
+    private var lastBufferedValueAtHoldMs: Long = 0L
 
     private val hideFlashRunnable = Runnable { tvSeekFlash.visibility = View.GONE }
     private val hideControlsRunnable = Runnable {
@@ -129,7 +152,8 @@ class NativeWebVideoPlayer(
         override fun run() {
             if (activeVideoId.isNotBlank() && webView.visibility == View.VISIBLE) {
                 syncPlaybackMetricsFromJs()
-                mainHandler.postDelayed(this, 450L)
+                val nextDelay = if (isBuffering || prebufferHolding || (!isPlaying && currentPositionMs < 3_000L)) 420L else 650L
+                mainHandler.postDelayed(this, nextDelay)
             }
         }
     }
@@ -306,6 +330,21 @@ class NativeWebVideoPlayer(
         updateSoundButtonUi(muted = false)
         tvTime.text = "00:00 / --:--"
         seekBar.progress = 0
+        seekBar.secondaryProgress = 0
+        bufferedPositionMs = 0L
+        bufferAheadMs = 0L
+        downloadSpeedKbps = 0L
+        droppedFrames = 0L
+        totalFrames = 0L
+        isBuffering = false
+        prebufferHolding = false
+        userExplicitPause = false
+        initialPrebufferDone = false
+        prebufferStartMs = 0L
+        lastBufferAdvanceCheckMs = 0L
+        lastBufferedValueAtHoldMs = 0L
+        tvBufferInfo?.text = "📥 Буфер -- · ↓ -- · Цель: ${formatPreloadLabel(preloadSecondsProvider())}"
+        bufferPill?.visibility = View.GONE
         lastAutoPlayAttemptMs = System.currentTimeMillis()
         userPlayKickUntilMs = 0L
         pollTickCount = 0
@@ -329,7 +368,10 @@ class NativeWebVideoPlayer(
         mainHandler.removeCallbacks(hideControlsRunnable)
         activeVideoId = ""
         isPlaying = false
+        isBuffering = false
+        prebufferHolding = false
         userPlayKickUntilMs = 0L
+        bufferPill?.visibility = View.GONE
         webView.evaluateJavascript("(function(){var v=document.querySelector('video');if(v){v.pause();v.src='';}})()", null)
         webView.loadUrl("about:blank")
     }
@@ -439,8 +481,13 @@ class NativeWebVideoPlayer(
         val wantPlay = !isPlaying
         val wantMuted = userExplicitMute || pendingVolume <= 0.01f
         if (wantPlay) {
+            userExplicitPause = false
+            prebufferHolding = false
+            initialPrebufferDone = true
             userPlayKickUntilMs = System.currentTimeMillis() + 3_500L
         } else {
+            userExplicitPause = true
+            prebufferHolding = false
             userPlayKickUntilMs = 0L
         }
         val playJs = playActiveVideoJs(wantMuted)
@@ -474,6 +521,8 @@ class NativeWebVideoPlayer(
     }
 
     fun pause() {
+        userExplicitPause = true
+        prebufferHolding = false
         userPlayKickUntilMs = 0L
         webView.evaluateJavascript(
             "(function(){var p=document.getElementById('movie_player');if(p&&p.pauseVideo)try{p.pauseVideo();}catch(_){}var v=document.querySelector('video');if(v&&!v.paused)v.pause();})()",
@@ -866,9 +915,11 @@ class NativeWebVideoPlayer(
         if (expectedId.isBlank()) return
         val tick = pollTickCount++
         val fetchTracks = (tick % 8 == 0) || (availableQualities.isEmpty() && availableCaptionTracks.isEmpty())
+        val checkGuard = (tick % 6 == 0)
+        val checkCaptionsDom = captionsEnabled || domCaptionsVisible
         val now = System.currentTimeMillis()
-        val tryInitialKick = (now - lastAutoPlayAttemptMs < 14_000L)
-        val tryUserKick = (now < userPlayKickUntilMs)
+        val tryInitialKick = !prebufferHolding && !userExplicitPause && (now - lastAutoPlayAttemptMs < 14_000L)
+        val tryUserKick = !prebufferHolding && !userExplicitPause && (now < userPlayKickUntilMs)
         val wantMuted = userExplicitMute || pendingVolume <= 0.01f
         val wantVol = if (wantMuted) 0f else pendingVolume.coerceIn(0f, 1f)
         val kickPlayJs = playActiveVideoJs(wantMuted)
@@ -878,12 +929,39 @@ class NativeWebVideoPlayer(
               var v = document.querySelector('video');
               var p = document.getElementById('movie_player');
               if (!v) return '';
-              $OUTER_VIEWPORT_GUARD_JS
-              if (p && p.getVisibilityState && p.getVisibilityState() === 7) {
-                try { window.dispatchEvent(new Event('resize')); } catch(_) {}
+              if ($checkGuard || (p && p.getVisibilityState && p.getVisibilityState() === 7)) {
+                $OUTER_VIEWPORT_GUARD_JS
+                if (p && p.getVisibilityState && p.getVisibilityState() === 7) {
+                  try { window.dispatchEvent(new Event('resize')); } catch(_) {}
+                }
+              }
+              if (!window.__tpBwInstalled && window.PerformanceObserver) {
+                window.__tpBwInstalled = true;
+                window.__tpBwSamples = [];
+                try {
+                  if (performance && performance.setResourceTimingBufferSize) performance.setResourceTimingBufferSize(180);
+                  var po = new PerformanceObserver(function(list){
+                    var entries = list.getEntries();
+                    var nowTs = performance.now();
+                    for (var i = 0; i < entries.length; i++) {
+                      var e = entries[i];
+                      if (e && e.name && e.name.indexOf('googlevideo.com') >= 0) {
+                        var bytes = e.encodedBodySize || e.transferSize || 0;
+                        var dur = (e.responseEnd || 0) - (e.responseStart || 0);
+                        if (bytes > 2000 && dur > 5) {
+                          window.__tpBwSamples.push({ ts: nowTs, b: bytes, d: dur });
+                          if (window.__tpBwSamples.length > 6) window.__tpBwSamples.shift();
+                        }
+                      }
+                    }
+                  });
+                  po.observe({ type: 'resource', buffered: true });
+                } catch(_) {}
               }
               if (!v.__tpMonitored && window.TubePilotPlayerBridge) {
                 v.__tpMonitored = true;
+                try { v.preload = 'auto'; } catch(_) {}
+                if (p && p.setOption) { try { p.setOption('ambient', 'enabled', false); } catch(_) {} }
                 v.addEventListener('pause', function(){
                   try {
                     var mp = document.getElementById('movie_player');
@@ -923,6 +1001,45 @@ class NativeWebVideoPlayer(
                   $kickPlayJs
                 } catch(_) {}
               }
+              var ctSec = v.currentTime || 0;
+              var bufEndSec = ctSec;
+              try {
+                if (v.buffered && v.buffered.length > 0) {
+                  for (var bi = 0; bi < v.buffered.length; bi++) {
+                    var bs = v.buffered.start(bi);
+                    var be = v.buffered.end(bi);
+                    if (bs <= ctSec + 0.6 && be > bufEndSec) bufEndSec = be;
+                  }
+                }
+              } catch(_) {}
+              var pState = (p && p.getPlayerState) ? p.getPlayerState() : -1;
+              var isBuf = (pState === 3) || (!v.paused && !v.ended && v.readyState <= 2);
+              var dlKbps = 0;
+              try {
+                var smp = window.__tpBwSamples || [];
+                var nowPerf = performance.now();
+                var sumB = 0, sumD = 0;
+                for (var si = 0; si < smp.length; si++) {
+                  if (nowPerf - smp[si].ts < 15000) {
+                    sumB += smp[si].b;
+                    sumD += smp[si].d;
+                  }
+                }
+                if (sumD > 10 && sumB > 0) {
+                  dlKbps = Math.round((sumB * 8) / sumD);
+                } else if (p && p.getVideoStats) {
+                  var vs = p.getVideoStats();
+                  var lbwVal = vs && vs.lbw ? Number(vs.lbw) : 0;
+                  if (lbwVal > 0) dlKbps = Math.round((lbwVal * 8) / 1000);
+                }
+              } catch(_) {}
+              var droppedF = -1, totalF = -1;
+              try {
+                if (v.getVideoPlaybackQuality) {
+                  var vq = v.getVideoPlaybackQuality();
+                  if (vq) { droppedF = vq.droppedVideoFrames || 0; totalF = vq.totalVideoFrames || 0; }
+                }
+              } catch(_) {}
               var q = ($fetchTracks && p && p.getAvailableQualityLevels) ? p.getAvailableQualityLevels() : [];
               var curQ = (p && p.getPlaybackQuality) ? p.getPlaybackQuality() : 'auto';
               var capList = [];
@@ -963,8 +1080,11 @@ class NativeWebVideoPlayer(
                   }
                 }
               } catch(_) {}
-              var capEl = document.querySelector('.ytp-caption-segment, .caption-visual-line, .captions-text, .caption-window span');
-              var domCapVis = !!(capEl && capEl.innerText && capEl.innerText.trim().length > 0);
+              var domCapVis = false;
+              if ($checkCaptionsDom) {
+                var capEl = document.querySelector('.ytp-caption-segment, .caption-visual-line, .captions-text, .caption-window span');
+                domCapVis = !!(capEl && capEl.textContent && capEl.textContent.trim().length > 0);
+              }
               var vbState = (p && p.getVoiceBoostState) ? p.getVoiceBoostState() : 1;
               var vbPref = (p && p.getVoiceBoostUserPreference) ? p.getVoiceBoostUserPreference() : 0;
               var drcState = (p && p.getDrcState) ? p.getDrcState() : 1;
@@ -972,8 +1092,13 @@ class NativeWebVideoPlayer(
               var hasDrc = (p && p.hasDrcAudioTrack) ? !!p.hasDrcAudioTrack() : false;
               return JSON.stringify({
                 domVid: domVid,
-                posMs: Math.round((v.currentTime || 0) * 1000),
+                posMs: Math.round(ctSec * 1000),
                 durMs: isFinite(v.duration) ? Math.round(v.duration * 1000) : 0,
+                bufEndMs: Math.round(bufEndSec * 1000),
+                isBuf: isBuf,
+                dlKbps: dlKbps,
+                droppedF: droppedF,
+                totalF: totalF,
                 playing: !v.paused && !v.ended,
                 ended: !!v.ended,
                 muted: !!v.muted,
@@ -1005,6 +1130,12 @@ class NativeWebVideoPlayer(
 
             val posMs = json.optLong("posMs", 0L).coerceAtLeast(0L)
             val durMs = json.optLong("durMs", 0L).coerceAtLeast(0L)
+            val rawBufEndMs = json.optLong("bufEndMs", posMs).coerceAtLeast(posMs)
+            val clampedBufEndMs = if (durMs > 0L) rawBufEndMs.coerceAtMost(durMs) else rawBufEndMs
+            val jsBuffering = json.optBoolean("isBuf", false)
+            val dlKbps = json.optLong("dlKbps", 0L).coerceAtLeast(0L)
+            val dropped = json.optLong("droppedF", -1L)
+            val total = json.optLong("totalF", -1L)
             val playing = json.optBoolean("playing", false)
             val ended = json.optBoolean("ended", false)
             val muted = json.optBoolean("muted", false)
@@ -1053,20 +1184,92 @@ class NativeWebVideoPlayer(
             }
             currentPositionMs = posMs
             currentDurationMs = durMs
+            bufferedPositionMs = clampedBufEndMs
+            bufferAheadMs = (clampedBufEndMs - posMs).coerceAtLeast(0L)
+            if (dlKbps > 0L) downloadSpeedKbps = dlKbps
+            if (dropped >= 0L) droppedFrames = dropped
+            if (total >= 0L) totalFrames = total
+            isBuffering = jsBuffering
             isPlaying = playing
             currentRate = rate
             if (quals.isNotEmpty()) availableQualities = quals
             if (curQ.isNotBlank()) currentQuality = curQ
-            if (!playing && isFullscreen && controlsBar.visibility != View.VISIBLE) {
+
+            // Prebuffer / stall cushion guard (when user configured bufferPreloadSeconds > 0)
+            val preloadSec = preloadSecondsProvider().coerceIn(0, 120)
+            val nowMs = System.currentTimeMillis()
+            if (preloadSec > 0 && !userExplicitPause && !ended && durMs > 5_000L) {
+                val remSec = ((durMs - posMs) / 1000L - 1L).coerceAtLeast(1L)
+                val targetHoldMs = minOf(preloadSec.toLong(), remSec, 20L) * 1000L
+                if (!initialPrebufferDone && bufferAheadMs >= targetHoldMs) {
+                    initialPrebufferDone = true
+                }
+                val needStartHold = !initialPrebufferDone && posMs < 1_500L && bufferAheadMs < targetHoldMs && playing
+                val needStallHold = jsBuffering && bufferAheadMs < 2_500L && remSec > 3L && !prebufferHolding
+                if (!prebufferHolding && (needStartHold || needStallHold)) {
+                    prebufferHolding = true
+                    prebufferStartMs = nowMs
+                    lastBufferAdvanceCheckMs = nowMs
+                    lastBufferedValueAtHoldMs = clampedBufEndMs
+                    webView.evaluateJavascript(
+                        "(function(){var p=document.getElementById('movie_player');if(p&&p.pauseVideo)try{p.pauseVideo();}catch(_){}var v=document.querySelector('video');if(v&&!v.paused)try{v.pause();}catch(_){}})()",
+                        null
+                    )
+                } else if (prebufferHolding) {
+                    if (clampedBufEndMs > lastBufferedValueAtHoldMs + 250L) {
+                        lastBufferedValueAtHoldMs = clampedBufEndMs
+                        lastBufferAdvanceCheckMs = nowMs
+                    }
+                    val goalReached = bufferAheadMs >= targetHoldMs
+                    val timedOut = (nowMs - prebufferStartMs) >= 6_500L
+                    val stalledDownloading = (nowMs - lastBufferAdvanceCheckMs) >= 2_200L
+                    if (goalReached || timedOut || stalledDownloading) {
+                        prebufferHolding = false
+                        initialPrebufferDone = true
+                        userPlayKickUntilMs = nowMs + 2_200L
+                        val kickJs = playActiveVideoJs(wantMuted)
+                        webView.evaluateJavascript("(function(){try{$kickJs}catch(_){}})()", null)
+                    }
+                }
+            } else {
+                prebufferHolding = false
+            }
+
+            if (!playing && !prebufferHolding && isFullscreen && controlsBar.visibility != View.VISIBLE) {
                 mainHandler.removeCallbacks(hideControlsRunnable)
                 controlsBar.visibility = View.VISIBLE
             }
 
-            btnPlayPause.text = if (playing) "⏸ Пауза" else "▶ Пуск"
+            btnPlayPause.text = if (playing || prebufferHolding) "⏸ Пауза" else "▶ Пуск"
             updateSoundButtonUi(userExplicitMute || muted)
             if (!userScrubbing) {
                 seekBar.progress = if (durMs > 0L) ((posMs * 1000L) / durMs).toInt().coerceIn(0, 1000) else 0
+                seekBar.secondaryProgress = if (durMs > 0L) {
+                    ((clampedBufEndMs * 1000L) / durMs).toInt().coerceIn(seekBar.progress, 1000)
+                } else 0
                 tvTime.text = "${formatMs(posMs)} / ${if (durMs > 0L) formatMs(durMs) else "--:--"}"
+            }
+            tvBufferInfo?.text = formatBufferSummary(
+                durMs = durMs,
+                posMs = posMs,
+                bufferedMs = clampedBufEndMs,
+                speedKbps = downloadSpeedKbps,
+                dropped = droppedFrames,
+                total = totalFrames,
+                preloadSec = preloadSec,
+                buffering = jsBuffering,
+                holding = prebufferHolding
+            )
+            val showCenterPill = (jsBuffering || prebufferHolding) && durMs > 0L
+            if (showCenterPill) {
+                val aheadSec = (bufferAheadMs / 1000L)
+                val spd = formatSpeed(downloadSpeedKbps)
+                val goalSuffix = if (preloadSec > 0 && prebufferHolding) " / ${minOf(preloadSec, 20)}с" else ""
+                val spdSuffix = if (downloadSpeedKbps > 0L) " · ↓ $spd" else ""
+                tvBufferPillText?.text = "⏳ Буферизация: +${aheadSec}с$goalSuffix$spdSuffix"
+                bufferPill?.visibility = View.VISIBLE
+            } else {
+                bufferPill?.visibility = View.GONE
             }
             btnQuality.text = "📺 ${formatQualityLabel(currentQuality)}"
             onStateTelemetry(activeVideoId, posMs, durMs, playing, rate)
@@ -1112,9 +1315,11 @@ class NativeWebVideoPlayer(
                   st.id = '__tp_video_only_css';
                   st.textContent =
                     'html, body { background: #000 !important; overflow: hidden !important; width: 100% !important; height: 100% !important; margin: 0 !important; padding: 0 !important; }' +
+                    '*, *::before, *::after { animation: none !important; transition: none !important; box-shadow: none !important; }' +
+                    '#cinematics, #cinematics-canvas, .ytp-cinematics, canvas, .ytp-spinner, .ytp-bezel, .ytp-bezel-text-wrapper, .ytp-paid-content-overlay, .ytp-ce-element-shadow { display: none !important; }' +
                     'ytm-mobile-topbar-renderer, ytm-watch-next-secondary-results-renderer, ytm-item-section-renderer, .related-chips-slot-wrapper, ytm-slim-video-metadata-section-renderer, ytm-engagement-panel-section-list-renderer, #player-control-overlay, .player-controls-content, ytm-pivot-bar-renderer, bottom-sheet-container, .ytp-chrome-top, .ytp-chrome-bottom, .ytp-gradient-top, .ytp-gradient-bottom, .ytp-watermark { display: none !important; }' +
                     '.ytp-unmute { opacity: 0 !important; pointer-events: none !important; }' +
-                    '#player-container-id, #player, #movie_player, .html5-video-player { position: fixed !important; inset: 0 !important; top: 0 !important; left: 0 !important; width: 100% !important; height: 100% !important; max-width: 100% !important; max-height: 100% !important; overflow: hidden !important; z-index: 9990 !important; background: #000 !important; }' +
+                    '#player-container-id, #player, #movie_player, .html5-video-player { position: fixed !important; inset: 0 !important; top: 0 !important; left: 0 !important; width: 100% !important; height: 100% !important; max-width: 100% !important; max-height: 100% !important; overflow: hidden !important; z-index: 9990 !important; background: #000 !important; contain: layout style !important; }' +
                     '.html5-video-container { position: fixed !important; inset: 0 !important; top: 0 !important; left: 0 !important; width: 100% !important; height: 100% !important; transform: none !important; z-index: 9992 !important; }' +
                     'video.html5-main-video { position: fixed !important; inset: 0 !important; top: 0 !important; left: 0 !important; right: 0 !important; bottom: 0 !important; width: 100% !important; height: 100% !important; max-width: 100% !important; max-height: 100% !important; margin: 0 !important; transform: none !important; z-index: 9995 !important; object-fit: contain !important; background: transparent !important; }';
                   host.appendChild(st);
@@ -1255,6 +1460,42 @@ class NativeWebVideoPlayer(
             "small" -> "240p"
             "tiny" -> "144p"
             else -> "Авто"
+        }
+
+        fun formatSpeed(kbps: Long): String = when {
+            kbps <= 0L -> "--"
+            kbps >= 1000L -> String.format(Locale.US, "%.1f Мбит/с", kbps / 1000.0)
+            else -> "$kbps кбит/с"
+        }
+
+        fun formatPreloadLabel(preloadSec: Int): String =
+            if (preloadSec <= 0) "Авто" else "${preloadSec}с"
+
+        fun formatBufferSummary(
+            durMs: Long,
+            posMs: Long,
+            bufferedMs: Long,
+            speedKbps: Long,
+            dropped: Long,
+            total: Long,
+            preloadSec: Int,
+            buffering: Boolean,
+            holding: Boolean
+        ): String {
+            val aheadSec = ((bufferedMs - posMs).coerceAtLeast(0L) / 1000L)
+            val bufPct = if (durMs > 0L) ((bufferedMs * 100L) / durMs).toInt().coerceIn(0, 100) else 0
+            val prefix = if (buffering || holding) "⏳ Буферизация" else "📥 Буфер"
+            val parts = mutableListOf<String>()
+            parts += if (durMs > 0L) "$prefix +${aheadSec}с ($bufPct%)" else "$prefix +${aheadSec}с"
+            if (speedKbps > 0L) parts += "↓ ${formatSpeed(speedKbps)}"
+            parts += "Цель: ${formatPreloadLabel(preloadSec)}"
+            if (total >= 120L && dropped > 0L) {
+                val dropPct = ((dropped * 100L) / total).toInt().coerceIn(0, 100)
+                if (dropPct >= 5) {
+                    parts += "пропуски $dropPct%"
+                }
+            }
+            return parts.joinToString(" · ")
         }
 
         fun formatMs(ms: Long): String {

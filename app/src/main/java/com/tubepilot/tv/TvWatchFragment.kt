@@ -76,6 +76,9 @@ class TvWatchFragment : Fragment() {
     private lateinit var timelineMarkers: TimelineMarkersView
     private lateinit var sbProgress: SeekBar
     private lateinit var tvTime: TextView
+    private lateinit var tvBufferInfo: TextView
+    private lateinit var bufferPill: View
+    private lateinit var tvBufferPillText: TextView
     private lateinit var btnRewind: Button
     private lateinit var btnPlayPause: Button
     private lateinit var btnForward: Button
@@ -166,6 +169,9 @@ class TvWatchFragment : Fragment() {
         timelineMarkers = view.findViewById(R.id.tvTimelineMarkers)
         sbProgress = view.findViewById(R.id.sbTvProgress)
         tvTime = view.findViewById(R.id.tvTvTime)
+        tvBufferInfo = view.findViewById(R.id.tvTvBufferInfo)
+        bufferPill = view.findViewById(R.id.tvWatchBufferPill)
+        tvBufferPillText = view.findViewById(R.id.tvWatchBufferText)
         btnRewind = view.findViewById(R.id.btnTvRewind)
         btnPlayPause = view.findViewById(R.id.btnTvPlayPause)
         btnForward = view.findViewById(R.id.btnTvForward)
@@ -247,7 +253,11 @@ class TvWatchFragment : Fragment() {
                 if (activeVideo?.videoId == vid && ::endScreenBox.isInitialized && endScreenBox.visibility == View.VISIBLE) {
                     hideEndScreen(focusPlayPause = false)
                 }
-            }
+            },
+            tvBufferInfo = tvBufferInfo,
+            bufferPill = bufferPill,
+            tvBufferPillText = tvBufferPillText,
+            preloadSecondsProvider = { act.prefs.bufferPreloadSeconds }
         )
         webPlayer?.setOnCaptionsChangedListener { enabled, langCode ->
             onCaptionsToggledOrLanguageChanged(enabled, langCode)

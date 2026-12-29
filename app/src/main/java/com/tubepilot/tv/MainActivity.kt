@@ -7749,6 +7749,22 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val cbAiPageActions = tvCheckBox("Разрешать ИИ предлагать действия на открытых страницах (по подтверждению)", prefs.aiCanProposePageActions)
         val cbLongPressMenu = tvCheckBox("Открывать меню удержанием кнопки OK (для пультов без ☰)", prefs.longPressMenuEnabled)
         val cbAutoRefreshRecs = tvCheckBox("🔄 Автообновление рекомендаций (иначе — только кнопкой Обновить)", prefs.autoRefreshRecommendationsEnabled)
+        val preloadSteps = listOf(0, 10, 20, 30, 60)
+        var pickedPreload = prefs.bufferPreloadSeconds
+        val btnPreloadBuffer = createModalButton("⏳ Предзагрузка буфера видео: ${NativeWebVideoPlayer.formatPreloadLabel(pickedPreload)}") { }.apply {
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (8 * dp).toInt() }
+        }
+        btnPreloadBuffer.setOnClickListener {
+            val idx = preloadSteps.indexOf(pickedPreload)
+            pickedPreload = preloadSteps[((if (idx >= 0) idx else 0) + 1) % preloadSteps.size]
+            btnPreloadBuffer.text = "⏳ Предзагрузка буфера видео: ${NativeWebVideoPlayer.formatPreloadLabel(pickedPreload)}"
+        }
+        bodyViews += btnPreloadBuffer
+        focusables += btnPreloadBuffer
         val cbStartLeanbackTv = tvCheckBox("📺 Запускать «Leanback ТВ» при старте (рекомендовано для ТВ-приставки)", prefs.startInLeanbackTv)
         val cbStartNativeYt = tvCheckBox("⚡ Запускать «Нативный YouTube» при старте (сетка Kotlin + пульт)", prefs.startInNativeYouTube)
         val cbDebugLan = tvCheckBox("Разрешить LAN + UDP ${LanDiscoveryBeacon.DISCOVERY_PORT} (отладка и Wi-Fi OTA)", prefs.debugAllowLan)
@@ -7776,6 +7792,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             prefs.aiCanProposePageActions = cbAiPageActions.isChecked
             prefs.longPressMenuEnabled = cbLongPressMenu.isChecked
             prefs.autoRefreshRecommendationsEnabled = cbAutoRefreshRecs.isChecked
+            prefs.bufferPreloadSeconds = pickedPreload
             prefs.startInLeanbackTv = cbStartLeanbackTv.isChecked
             prefs.startInNativeYouTube = cbStartNativeYt.isChecked && !cbStartLeanbackTv.isChecked
             prefs.debugAllowLan = cbDebugLan.isChecked

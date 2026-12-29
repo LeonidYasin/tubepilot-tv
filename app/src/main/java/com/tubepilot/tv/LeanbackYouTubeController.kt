@@ -137,7 +137,8 @@ class LeanbackYouTubeController(
         onFullscreenToggleRequested = { full -> applyWatchFullscreenLayout(full) },
         onRequestQualityPicker = onRequestQualityMenu,
         onPlaybackEnded = { },
-        btnSound = btnSound
+        btnSound = btnSound,
+        preloadSecondsProvider = { prefs.bufferPreloadSeconds }
     )
 
     private val videoAdapter = LeanbackVideoAdapter(

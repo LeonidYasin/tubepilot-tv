@@ -50,6 +50,37 @@
                 android:textStyle="bold"
                 android:visibility="gone" />
 
+            <!-- YouTube-style live buffering indicator pill -->
+            <LinearLayout
+                android:id="@+id/tvWatchBufferPill"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:background="#D9090D16"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="14dp"
+                android:paddingTop="8dp"
+                android:paddingEnd="14dp"
+                android:paddingBottom="8dp"
+                android:visibility="gone">
+
+                <ProgressBar
+                    android:layout_width="18dp"
+                    android:layout_height="18dp"
+                    android:layout_marginEnd="8dp"
+                    android:indeterminate="true" />
+
+                <TextView
+                    android:id="@+id/tvWatchBufferText"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="⏳ Буферизация..."
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="12.5sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
             <!-- Native subtitle fallback overlay -->
             <TextView
                 android:id="@+id/tvWatchSubtitles"
@@ -258,7 +289,10 @@
                             android:nextFocusDown="@+id/btnTvPlayPause"
                             android:nextFocusUp="@+id/sbTvProgress"
                             android:paddingStart="12dp"
-                            android:paddingEnd="12dp" />
+                            android:paddingEnd="12dp"
+                            android:progressDrawable="@drawable/tv_player_seekbar"
+                            android:splitTrack="false"
+                            android:thumb="@drawable/tv_player_seekbar_thumb" />
                     </LinearLayout>
 
                     <TextView
@@ -271,6 +305,18 @@
                         android:textColor="@color/tv_text_primary"
                         android:textSize="12.5sp" />
                 </LinearLayout>
+
+                <TextView
+                    android:id="@+id/tvTvBufferInfo"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:text="📥 Буфер -- · ↓ --"
+                    android:textColor="#94A3B8"
+                    android:textSize="11sp" />
 
                 <HorizontalScrollView
                     android:layout_width="match_parent"
