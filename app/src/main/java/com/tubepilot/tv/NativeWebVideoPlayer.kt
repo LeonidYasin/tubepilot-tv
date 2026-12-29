@@ -1455,16 +1455,20 @@ class NativeWebVideoPlayer(
                 controlsBar.visibility = View.VISIBLE
             }
 
-            btnPlayPause.text = if (playing || prebufferHolding) "⏸ Пауза" else "▶ Пуск"
+            val ppLabel = if (playing || prebufferHolding) "⏸ Пауза" else "▶ Пуск"
+            if (btnPlayPause.text != ppLabel) btnPlayPause.text = ppLabel
             updateSoundButtonUi(userExplicitMute || muted)
             if (!userScrubbing) {
-                seekBar.progress = if (durMs > 0L) ((posMs * 1000L) / durMs).toInt().coerceIn(0, 1000) else 0
-                seekBar.secondaryProgress = if (durMs > 0L) {
-                    ((clampedBufEndMs * 1000L) / durMs).toInt().coerceIn(seekBar.progress, 1000)
+                val pProg = if (durMs > 0L) ((posMs * 1000L) / durMs).toInt().coerceIn(0, 1000) else 0
+                val sProg = if (durMs > 0L) {
+                    ((clampedBufEndMs * 1000L) / durMs).toInt().coerceIn(pProg, 1000)
                 } else 0
-                tvTime.text = "${formatMs(posMs)} / ${if (durMs > 0L) formatMs(durMs) else "--:--"}"
+                if (seekBar.progress != pProg) seekBar.progress = pProg
+                if (seekBar.secondaryProgress != sProg) seekBar.secondaryProgress = sProg
+                val timeStr = "${formatMs(posMs)} / ${if (durMs > 0L) formatMs(durMs) else "--:--"}"
+                if (tvTime.text != timeStr) tvTime.text = timeStr
             }
-            tvBufferInfo?.text = formatBufferSummary(
+            val bufSummary = formatBufferSummary(
                 durMs = durMs,
                 posMs = posMs,
                 bufferedMs = clampedBufEndMs,
@@ -1475,7 +1479,8 @@ class NativeWebVideoPlayer(
                 buffering = jsBuffering,
                 holding = prebufferHolding
             )
-            tvBufferSideInfo?.text = formatBufferSideSummary(
+            if (tvBufferInfo != null && tvBufferInfo.text != bufSummary) tvBufferInfo.text = bufSummary
+            val sideSummary = formatBufferSideSummary(
                 durMs = durMs,
                 posMs = posMs,
                 bufferedMs = clampedBufEndMs,
@@ -1488,6 +1493,7 @@ class NativeWebVideoPlayer(
                 dspActive = audioDspActive,
                 buffering = jsBuffering
             )
+            if (tvBufferSideInfo != null && tvBufferSideInfo.text != sideSummary) tvBufferSideInfo.text = sideSummary
             refreshBufferInfoDisplay()
             val showCenterPill = (jsBuffering || prebufferHolding) && durMs > 0L
             if (showCenterPill) {
@@ -1495,12 +1501,14 @@ class NativeWebVideoPlayer(
                 val spd = formatSpeed(downloadSpeedKbps)
                 val goalSuffix = if (preloadSec > 0 && prebufferHolding) " / ${minOf(preloadSec, 20)}с" else ""
                 val spdSuffix = if (downloadSpeedKbps > 0L) " · ↓ $spd" else ""
-                tvBufferPillText?.text = "⏳ Буферизация: +${aheadSec}с$goalSuffix$spdSuffix"
-                bufferPill?.visibility = View.VISIBLE
-            } else {
-                bufferPill?.visibility = View.GONE
+                val pillTxt = "⏳ Буферизация: +${aheadSec}с$goalSuffix$spdSuffix"
+                if (tvBufferPillText != null && tvBufferPillText.text != pillTxt) tvBufferPillText.text = pillTxt
+                if (bufferPill != null && bufferPill.visibility != View.VISIBLE) bufferPill.visibility = View.VISIBLE
+            } else if (bufferPill != null && bufferPill.visibility != View.GONE) {
+                bufferPill.visibility = View.GONE
             }
-            btnQuality.text = formatQualityButtonLabel(actualVideoWidth, actualVideoHeight, currentQuality)
+            val qLabel = formatQualityButtonLabel(actualVideoWidth, actualVideoHeight, currentQuality)
+            if (btnQuality.text != qLabel) btnQuality.text = qLabel
             onStateTelemetry(activeVideoId, posMs, durMs, playing, rate)
             if (wasEnded && endedNotifiedForVideoId != activeVideoId) {
                 endedNotifiedForVideoId = activeVideoId

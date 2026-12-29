@@ -163,6 +163,24 @@ object OpenRouterFreeSelector {
             m.contains("пустой ответ")
     }
 
+    fun getCachedContextLength(modelId: String): Int {
+        val clean = modelId.trim()
+        if (clean.isBlank()) return 0
+        synchronized(cacheLock) {
+            return cachedRanked.firstOrNull { it.id.equals(clean, ignoreCase = true) }?.contextLength ?: 0
+        }
+    }
+
+    fun computeSingleTurnCharLimit(modelId: String, isOpenRouter: Boolean): Int {
+        val knownCtx = getCachedContextLength(modelId)
+        val effCtx = when {
+            knownCtx > 0 -> knownCtx
+            isOpenRouter -> 131_072
+            else -> 96_000
+        }
+        return (effCtx * 1.85).toInt().coerceIn(60_000, 320_000)
+    }
+
     fun fetchRankedFreeModels(
         http: OkHttpClient,
         baseUrl: String,

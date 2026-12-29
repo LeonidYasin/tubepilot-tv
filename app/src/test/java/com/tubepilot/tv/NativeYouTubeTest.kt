@@ -839,4 +839,56 @@ class NativeYouTubeTest {
         val msgFallback = DirectApiClient.parseSseDelta("""data: {"choices":[{"message":{"content":"Итог"}}]}""")!!
         assertEquals("Итог", msgFallback.first)
     }
+
+    @Test
+    fun cloudSttDetectsUncaptionedGapsAndParsesWhisperAndTimestampedReplies() {
+        val cues = listOf(
+            SubtitleCueMatcher.CueSegment(1_000L, 4_000L, "Первая фраза"),
+            SubtitleCueMatcher.CueSegment(35_000L, 38_000L, "После долгой паузы")
+        )
+        val gaps = CloudSttClient.findUncaptionedGaps(cues, durationMs = 40_000L, minGapMs = 12_000L)
+        assertEquals(1, gaps.size)
+        assertEquals(4_000L, gaps[0].startMs)
+        assertEquals(35_000L, gaps[0].endMs)
+
+        val whisperJson = """
+            {"segments":[
+              {"start": 1.2, "end": 4.5, "text": "Professor explains the concept."},
+              {"start": 4.6, "end": 8.0, "text": "Without server captions."}
+            ]}
+        """.trimIndent()
+        val parsedWhisper = CloudSttClient.parseWhisperVerboseJson(whisperJson, offsetMs = 3_180_000L, fallbackEndMs = 3_300_000L)
+        assertEquals(2, parsedWhisper.size)
+        assertEquals(3_181_200L, parsedWhisper[0].startMs)
+        assertTrue(parsedWhisper[1].text.contains("Without server captions"))
+
+        val reply = "[00:05] Добро пожаловать\n[00:12] Продолжаем лекцию"
+        val parsedLines = CloudSttClient.parseTimestampedSttReply(reply, offsetMs = 60_000L, gapDurationMs = 30_000L)
+        assertEquals(2, parsedLines.size)
+        assertEquals(65_000L, parsedLines[0].startMs)
+        assertEquals(72_000L, parsedLines[1].startMs)
+    }
+
+    @Test
+    fun promptBuilderNeverClipsDefaultTranscriptAndExtractsHtmlRenderer() {
+        val longBody = "слово ".repeat(15_000)
+        val prompt = PromptBuilder.buildTranscriptPrompt("Long Lecture", "https://youtu.be/xyz", longBody, PromptBuilder.FULL_SUMMARY_TASK)
+        assertTrue(prompt.length > longBody.length)
+        assertFalse(prompt.contains("текст обрезан"))
+
+        val limit128k = PromptBuilder.computeSingleTurnCharLimit(
+            isApi = true,
+            recommendedMaxChars = 64_000,
+            baseUrl = "https://openrouter.ai/api/v1",
+            model = "auto:free"
+        )
+        assertTrue(limit128k >= 200_000)
+
+        val htmlSample = """<html><script>var ytInitialPlayerResponse = {"playerCaptionsTracklistRenderer":{"captionTracks":[],"translationLanguages":[{"languageCode":"fr","languageName":{"simpleText":"Французский"}}]},"videoDetails":{}};</script></html>"""
+        val extracted = YouTubeTranscriptClient.extractRendererJsonFromHtml(htmlSample)
+        assertNotNull(extracted)
+        val (_, htmlCat) = YouTubeTranscriptClient.parseCatalogFromPlayerJson(extracted!!, "watch_html")
+        assertEquals(1, htmlCat.translationLanguages.size)
+        assertEquals("fr", htmlCat.translationLanguages[0].langCode)
+    }
 }

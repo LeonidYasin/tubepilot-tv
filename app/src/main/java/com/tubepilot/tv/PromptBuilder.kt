@@ -25,6 +25,17 @@ object PromptBuilder {
     const val PAGE_AND_COMMENTS_TASK: String =
         "Проанализируй всю страницу видео YouTube целиком: 1) суть ролика (2–3 предложения); 2) важные факты/ссылки из описания под видео; 3) выжимка комментариев зрителей (главные мнения, критика, частые вопросы и общая тональность). Язык: русский."
 
+    fun computeSingleTurnCharLimit(
+        isApi: Boolean,
+        recommendedMaxChars: Int,
+        baseUrl: String,
+        model: String
+    ): Int {
+        if (!isApi) return (recommendedMaxChars - 4_000).coerceAtLeast(32_000)
+        val isOr = baseUrl.contains("openrouter.ai", ignoreCase = true)
+        return OpenRouterFreeSelector.computeSingleTurnCharLimit(model, isOpenRouter = isOr)
+    }
+
     fun splitTextIntoChunks(text: String, maxChunkChars: Int = 36_000): List<String> {
         val clean = text.trim()
         if (clean.isEmpty()) return emptyList()
@@ -58,24 +69,57 @@ object PromptBuilder {
         url: String,
         transcriptText: String,
         userQuestion: String,
-        maxChars: Int = 45_000
+        maxChars: Int = Int.MAX_VALUE
     ): String {
         val cleanText = transcriptText.trim()
-        val clipped = if (cleanText.length > maxChars) {
-            cleanText.substring(0, maxChars) + "\n\n[...текст обрезан по лимиту символьного окна...]"
+        val bodyText = if (maxChars in 1 until cleanText.length) {
+            cleanText.substring(0, maxChars)
         } else {
             cleanText
         }
         return buildString {
             // Transcript first so KV prefix cache stays valid across follow-up presets/questions
-            appendLine("Ниже приведён транскрипт видео с YouTube.")
+            appendLine("Ниже приведён полный транскрипт видео с YouTube.")
             if (title.isNotBlank()) appendLine("Название: $title")
             if (url.isNotBlank()) appendLine("Ссылка: $url")
             appendLine()
             appendLine("=== ТРАНСКРИПТ ===")
-            appendLine(clipped)
+            appendLine(bodyText)
             appendLine()
             append("Задача: $userQuestion")
+        }
+    }
+
+    fun buildContinuationPartPrompt(
+        partIndex: Int,
+        totalParts: Int,
+        title: String,
+        chunkText: String
+    ): String {
+        return buildString {
+            appendLine("Ниже передаётся часть $partIndex из $totalParts полного транскрипта видео «$title».")
+            appendLine("Просто зафиксируй и запомни эту часть в контексте (остальные части будут следующими сообщениями). Ответь кратко: «Принято $partIndex/$totalParts».")
+            appendLine()
+            appendLine("=== ЧАСТЬ $partIndex/$totalParts ===")
+            append(chunkText.trim())
+        }
+    }
+
+    fun buildContinuationFinalPrompt(
+        partIndex: Int,
+        totalParts: Int,
+        title: String,
+        url: String,
+        chunkText: String,
+        userQuestion: String
+    ): String {
+        return buildString {
+            appendLine("Это заключительная часть $partIndex из $totalParts полного транскрипта видео «$title» ($url).")
+            appendLine()
+            appendLine("=== ЧАСТЬ $partIndex/$totalParts ===")
+            appendLine(chunkText.trim())
+            appendLine()
+            append("Теперь, учитывая ВСЕ $totalParts частей транскрипта целиком от начала до конца без пропусков, выполни задачу: $userQuestion")
         }
     }
 

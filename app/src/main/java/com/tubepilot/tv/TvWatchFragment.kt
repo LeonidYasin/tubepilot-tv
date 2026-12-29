@@ -144,6 +144,10 @@ class TvWatchFragment : Fragment() {
     var serverCaptionCatalog: YouTubeTranscriptClient.CaptionCatalog? = null
         private set
     private var serverCaptionVideoId: String = ""
+    private var subBgDrawable: android.graphics.drawable.GradientDrawable? = null
+    private var lastSubVisible: Boolean = false
+    private var lastSubText: String = ""
+    private var lastSubStyleSig: String = ""
     private lateinit var relatedAdapter: ArrayObjectAdapter
 
     private val host: TvMainActivity? get() = activity as? TvMainActivity
@@ -292,6 +296,11 @@ class TvWatchFragment : Fragment() {
             bufferInfoModeProvider = { act.prefs.bufferInfoPosition },
             onScrubPosition = { posMs, durMs -> updateTimelineMarkersUi(posMs, durMs) }
         )
+        btnCaptions.setOnLongClickListener {
+            val wp = webPlayer ?: return@setOnLongClickListener false
+            act.showCaptionPickerFromPlayer(wp)
+            true
+        }
         webPlayer?.setOnCaptionsChangedListener { enabled, langCode ->
             onCaptionsToggledOrLanguageChanged(enabled, langCode)
         }
@@ -640,6 +649,23 @@ class TvWatchFragment : Fragment() {
     }
 
     fun refreshSubtitleAppearance() {
+        lastSubStyleSig = ""
+        lastSubText = ""
+        syncSubtitleOverlay(webPlayer?.currentPositionMs ?: 0L)
+    }
+
+    fun applyRecoveredSttCues(
+        recovered: List<SubtitleCueMatcher.CueSegment>,
+        langCode: String = host?.prefs?.liveTtsTargetLang ?: "ru"
+    ) {
+        val vid = activeVideo?.videoId.orEmpty()
+        if (!isAdded || vid.isBlank() || recovered.isEmpty()) return
+        activeCues = CloudSttClient.mergeRecoveredCues(activeCues, recovered)
+        captionOverlayCues = SubtitleCueMatcher.buildDisplayCues(activeCues)
+        if (captionOverlayLang.isBlank()) captionOverlayLang = langCode
+        lastSubText = ""
+        webPlayer?.setCaptionsEnabled(true, captionOverlayLang)
+        webPlayer?.setPreferNativeOverlayCaptions(captionOverlayCues.isNotEmpty())
         syncSubtitleOverlay(webPlayer?.currentPositionMs ?: 0L)
     }
 
@@ -647,68 +673,91 @@ class TvWatchFragment : Fragment() {
         if (!::tvSubtitlesOverlay.isInitialized) return
         val player = webPlayer ?: return
         if (!player.shouldShowNativeSubtitleFallback() || endScreenBox.visibility == View.VISIBLE) {
-            tvSubtitlesOverlay.visibility = View.GONE
+            if (lastSubVisible) {
+                lastSubVisible = false
+                tvSubtitlesOverlay.visibility = View.GONE
+            }
             return
         }
         val cues = if (captionOverlayCues.isNotEmpty()) captionOverlayCues else activeCues
         val idx = SubtitleCueMatcher.findActiveCueIndex(cues, posMs)
         if (idx < 0) {
-            tvSubtitlesOverlay.visibility = View.GONE
+            if (lastSubVisible) {
+                lastSubVisible = false
+                tvSubtitlesOverlay.visibility = View.GONE
+            }
             return
         }
-        val dm = resources.displayMetrics
+        val cueText = cues[idx].text
         val style = player.subtitleStyle
-        val baseSp = 15.0f * (style.scalePercent / 100f)
-        tvSubtitlesOverlay.textSize = baseSp.coerceIn(13f, 28f)
-        tvSubtitlesOverlay.setTextColor(NativeWebVideoPlayer.resolveCaptionTextColorInt(style.textColorKey))
-        tvSubtitlesOverlay.typeface = when (style.fontKey) {
-            "condensed" -> android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.NORMAL)
-            "serif" -> android.graphics.Typeface.SERIF
-            "mono" -> android.graphics.Typeface.MONOSPACE
-            else -> android.graphics.Typeface.SANS_SERIF
-        }
-        val bgColor = NativeWebVideoPlayer.resolveCaptionBgColorInt(style.bgKey)
-        val bgDrawable = android.graphics.drawable.GradientDrawable().apply {
-            cornerRadius = 6f * dm.density
-            setColor(bgColor)
-        }
-        tvSubtitlesOverlay.background = bgDrawable
-        val padH = (12 * dm.density).toInt()
-        val padV = if (style.bgKey == "shadow") (2 * dm.density).toInt() else (4 * dm.density).toInt()
-        tvSubtitlesOverlay.setPadding(padH, padV, padH, padV)
-        val boxW = if (::playerBox.isInitialized && playerBox.width > 0) playerBox.width else dm.widthPixels
-        val maxSubW = if (player.isFullscreen) (boxW * 0.82f).toInt() else (boxW * 0.65f).toInt()
-        tvSubtitlesOverlay.maxWidth = maxSubW.coerceAtLeast((240 * dm.density).toInt())
-        tvSubtitlesOverlay.maxLines = 3
-        if (style.bgKey == "shadow") {
-            tvSubtitlesOverlay.setShadowLayer(4.5f * dm.density, 0f, 1.5f * dm.density, 0xFF000000.toInt())
-        } else {
-            tvSubtitlesOverlay.setShadowLayer(2.0f * dm.density, 0f, 1.0f * dm.density, 0xCC000000.toInt())
-        }
+        val isFs = player.isFullscreen
+        val ctrlVis = (controlsBar.visibility == View.VISIBLE)
+        val boxW = if (::playerBox.isInitialized && playerBox.width > 0) playerBox.width else resources.displayMetrics.widthPixels
+        val styleSig = "${style.position}|${style.scalePercent}|${style.textColorKey}|${style.fontKey}|${style.bgKey}|$isFs|$ctrlVis|$boxW"
 
-        val lp = tvSubtitlesOverlay.layoutParams as? FrameLayout.LayoutParams
-        if (lp != null) {
-            val wantGravity = if (style.position == "top") {
-                android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL
+        if (styleSig != lastSubStyleSig) {
+            lastSubStyleSig = styleSig
+            val dm = resources.displayMetrics
+            val baseSp = 15.0f * (style.scalePercent / 100f)
+            tvSubtitlesOverlay.textSize = baseSp.coerceIn(13f, 28f)
+            tvSubtitlesOverlay.setTextColor(NativeWebVideoPlayer.resolveCaptionTextColorInt(style.textColorKey))
+            tvSubtitlesOverlay.typeface = when (style.fontKey) {
+                "condensed" -> android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.NORMAL)
+                "serif" -> android.graphics.Typeface.SERIF
+                "mono" -> android.graphics.Typeface.MONOSPACE
+                else -> android.graphics.Typeface.SANS_SERIF
+            }
+            val bgColor = NativeWebVideoPlayer.resolveCaptionBgColorInt(style.bgKey)
+            val gd = subBgDrawable ?: android.graphics.drawable.GradientDrawable().also {
+                it.cornerRadius = 6f * dm.density
+                subBgDrawable = it
+            }
+            gd.setColor(bgColor)
+            if (tvSubtitlesOverlay.background !== gd) {
+                tvSubtitlesOverlay.background = gd
+            }
+            val padH = (12 * dm.density).toInt()
+            val padV = if (style.bgKey == "shadow") (2 * dm.density).toInt() else (4 * dm.density).toInt()
+            tvSubtitlesOverlay.setPadding(padH, padV, padH, padV)
+            val maxSubW = if (isFs) (boxW * 0.82f).toInt() else (boxW * 0.65f).toInt()
+            tvSubtitlesOverlay.maxWidth = maxSubW.coerceAtLeast((240 * dm.density).toInt())
+            tvSubtitlesOverlay.maxLines = 3
+            if (style.bgKey == "shadow") {
+                tvSubtitlesOverlay.setShadowLayer(4.5f * dm.density, 0f, 1.5f * dm.density, 0xFF000000.toInt())
             } else {
-                android.view.Gravity.BOTTOM or android.view.Gravity.CENTER_HORIZONTAL
+                tvSubtitlesOverlay.setShadowLayer(2.0f * dm.density, 0f, 1.0f * dm.density, 0xCC000000.toInt())
             }
-            val wantTopPx = if (style.position == "top") (8 * dm.density).toInt() else 0
-            val wantBotDp = when (style.position) {
-                "top" -> 0
-                "low_mid" -> if (player.isFullscreen && controlsBar.visibility == View.VISIBLE) 108 else 24
-                else -> if (player.isFullscreen && controlsBar.visibility == View.VISIBLE) 92 else 1
-            }
-            val wantBotPx = (wantBotDp * dm.density).toInt()
-            if (lp.gravity != wantGravity || lp.topMargin != wantTopPx || lp.bottomMargin != wantBotPx) {
-                lp.gravity = wantGravity
-                lp.topMargin = wantTopPx
-                lp.bottomMargin = wantBotPx
-                tvSubtitlesOverlay.layoutParams = lp
+
+            val lp = tvSubtitlesOverlay.layoutParams as? FrameLayout.LayoutParams
+            if (lp != null) {
+                val wantGravity = if (style.position == "top") {
+                    android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL
+                } else {
+                    android.view.Gravity.BOTTOM or android.view.Gravity.CENTER_HORIZONTAL
+                }
+                val wantTopPx = if (style.position == "top") (8 * dm.density).toInt() else 0
+                val wantBotDp = when (style.position) {
+                    "top" -> 0
+                    "low_mid" -> if (isFs && ctrlVis) 108 else 24
+                    else -> if (isFs && ctrlVis) 92 else 1
+                }
+                val wantBotPx = (wantBotDp * dm.density).toInt()
+                if (lp.gravity != wantGravity || lp.topMargin != wantTopPx || lp.bottomMargin != wantBotPx) {
+                    lp.gravity = wantGravity
+                    lp.topMargin = wantTopPx
+                    lp.bottomMargin = wantBotPx
+                    tvSubtitlesOverlay.layoutParams = lp
+                }
             }
         }
-        tvSubtitlesOverlay.text = cues[idx].text
-        tvSubtitlesOverlay.visibility = View.VISIBLE
+        if (cueText != lastSubText) {
+            lastSubText = cueText
+            tvSubtitlesOverlay.text = cueText
+        }
+        if (!lastSubVisible) {
+            lastSubVisible = true
+            tvSubtitlesOverlay.visibility = View.VISIBLE
+        }
     }
 
     fun sleepTimerSummary(): String {

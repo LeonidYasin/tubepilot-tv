@@ -231,6 +231,37 @@ class AppPrefs(context: Context) {
         get() = prefs.getBoolean("openrouter_auto_best_free", true)
         set(value) = prefs.edit().putBoolean("openrouter_auto_best_free", value).apply()
 
+    var sttBaseUrl: String
+        get() = prefs.getString("stt_base_url", "")?.trim() ?: ""
+        set(value) = prefs.edit().putString("stt_base_url", value.trim().trimEnd('/')).apply()
+
+    var sttApiKey: String
+        get() = normalizeBearerToken(prefs.getString("stt_api_key", "") ?: "")
+        set(value) = prefs.edit().putString("stt_api_key", normalizeBearerToken(value)).apply()
+
+    var sttModel: String
+        get() = prefs.getString("stt_model", "")?.trim() ?: ""
+        set(value) = prefs.edit().putString("stt_model", value.trim()).apply()
+
+    fun resolveEffectiveSttConfig(): Triple<String, String, String>? {
+        val base = sttBaseUrl
+        val key = sttApiKey
+        if (base.startsWith("http://") || base.startsWith("https://")) {
+            val isLocal = DirectApiClient.isLocalOrPrivateUrl(base)
+            if (isLocal || key.isNotBlank()) {
+                val model = sttModel.ifBlank {
+                    when {
+                        base.contains("openrouter.ai", ignoreCase = true) -> "google/gemini-2.5-flash"
+                        base.contains("groq.com", ignoreCase = true) -> "whisper-large-v3-turbo"
+                        else -> "whisper-1"
+                    }
+                }
+                return Triple(base, key, model)
+            }
+        }
+        return null
+    }
+
     private val defaultAllowLan: Boolean = run {
         val um = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
         um?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
@@ -380,10 +411,19 @@ class AppPrefs(context: Context) {
     fun getRecentWatchedVideoIds(): List<String> =
         readStringSet("recent_watched_video_ids").toList().reversed()
 
+    @Volatile
+    private var inMemWatchedVideoId: String = ""
+    @Volatile
+    private var inMemProgressMap: MutableMap<String, Int>? = null
+    private val progressLock = Any()
+
     fun recordWatchedVideo(videoId: String) {
         val clean = videoId.trim()
         if (clean.length < 6) return
+        if (inMemWatchedVideoId == clean) return
+        inMemWatchedVideoId = clean
         val next = LinkedHashSet(readStringSet("recent_watched_video_ids"))
+        if (next.lastOrNull() == clean) return
         next.remove(clean)
         next.add(clean)
         writeStringSet("recent_watched_video_ids", next, limit = 16)
@@ -477,27 +517,50 @@ class AppPrefs(context: Context) {
         prefs.edit().putString("bookmarks_json", BookmarksCodec.encode(current)).apply()
     }
 
+    private fun ensureProgressMapLocked(): MutableMap<String, Int> {
+        inMemProgressMap?.let { return it }
+        val map = LinkedHashMap<String, Int>()
+        val raw = prefs.getString("watch_progress_json", "") ?: ""
+        if (raw.isNotBlank()) {
+            runCatching {
+                val obj = org.json.JSONObject(raw)
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = obj.optInt(k, 0).coerceIn(0, 100)
+                    if (v > 0) map[k] = v
+                }
+            }
+        }
+        inMemProgressMap = map
+        return map
+    }
+
     fun getVideoProgressPercent(videoId: String): Int {
         if (videoId.isBlank()) return 0
-        val raw = prefs.getString("watch_progress_json", "") ?: return 0
-        val obj = runCatching { org.json.JSONObject(raw) }.getOrNull() ?: return 0
-        return obj.optInt(videoId, 0).coerceIn(0, 100)
+        synchronized(progressLock) {
+            return ensureProgressMapLocked()[videoId] ?: 0
+        }
     }
 
     fun saveVideoProgress(videoId: String, posMs: Long, durMs: Long) {
         if (videoId.isBlank()) return
         val normalized = NativeWebVideoPlayer.computeWatchProgressPercent(posMs, durMs)
         if (normalized <= 0) return
-        val existing = getVideoProgressPercent(videoId)
-        if (kotlin.math.abs(normalized - existing) < 2 && !(normalized == 100 && existing < 100)) return
-        val raw = prefs.getString("watch_progress_json", "") ?: ""
-        val obj = runCatching { org.json.JSONObject(raw) }.getOrNull() ?: org.json.JSONObject()
-        obj.put(videoId, normalized)
-        while (obj.length() > 250) {
-            val firstKey = obj.keys().asSequence().firstOrNull() ?: break
-            obj.remove(firstKey)
+        synchronized(progressLock) {
+            val map = ensureProgressMapLocked()
+            val existing = map[videoId] ?: 0
+            if (kotlin.math.abs(normalized - existing) < 2 && !(normalized == 100 && existing < 100)) return
+            map.remove(videoId)
+            map[videoId] = normalized
+            while (map.size > 250) {
+                val firstKey = map.keys.firstOrNull() ?: break
+                map.remove(firstKey)
+            }
+            val obj = org.json.JSONObject()
+            map.forEach { (k, v) -> obj.put(k, v) }
+            prefs.edit().putString("watch_progress_json", obj.toString()).apply()
         }
-        prefs.edit().putString("watch_progress_json", obj.toString()).apply()
     }
 
     private val shownJournalLock = Any()

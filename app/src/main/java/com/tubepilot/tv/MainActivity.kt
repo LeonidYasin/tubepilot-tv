@@ -6779,16 +6779,40 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 }
             }
 
-            // 2. Fallback to Direct API or Map-Reduce text chunks when provider has no file input
+            // 2. Fallback to Direct API or multi-part / Map-Reduce chunks when prompt exceeds safe limit
             if (finalResult == null) {
-                val chunkLimit = (provider.recommendedMaxChars - 4_000).coerceAtLeast(16_000)
-                val chunks = PromptBuilder.splitTextIntoChunks(fullText, chunkLimit)
+                val chunkLimit = PromptBuilder.computeSingleTurnCharLimit(
+                    isApi = provider.isApi,
+                    recommendedMaxChars = provider.recommendedMaxChars,
+                    baseUrl = prefs.apiBaseUrl,
+                    model = prefs.apiModel
+                )
+                val chunks = PromptBuilder.splitTextIntoChunks(fullText, (chunkLimit * 0.78).toInt().coerceAtLeast(24_000))
                 finalResult = if (provider.isApi && canReuseThread) {
                     val followPrompt = PromptBuilder.buildFollowUpPrompt(userTask)
                     askSinglePrompt(provider, followPrompt, newChat = false, sessionKey = videoId)
-                } else if (chunks.size == 1) {
-                    val prompt = PromptBuilder.buildTranscriptPrompt(title, url, chunks[0], userTask, chunkLimit)
+                } else if (fullText.length <= chunkLimit) {
+                    val prompt = PromptBuilder.buildTranscriptPrompt(title, url, fullText, userTask)
                     askSinglePrompt(provider, prompt, newChat = true, sessionKey = videoId)
+                } else if (fullText.length <= 280_000 && chunks.size <= 4) {
+                    var failed: WebAiPoolManager.QueryResult? = null
+                    var finalRes: WebAiPoolManager.QueryResult? = null
+                    for (i in chunks.indices) {
+                        val isLast = (i == chunks.lastIndex)
+                        readerStatus.text = "Передаю полный транскрипт: часть ${i + 1} из ${chunks.size}..."
+                        val partPrompt = if (isLast) {
+                            PromptBuilder.buildContinuationFinalPrompt(i + 1, chunks.size, title, url, chunks[i], userTask)
+                        } else {
+                            PromptBuilder.buildContinuationPartPrompt(i + 1, chunks.size, title, chunks[i])
+                        }
+                        val partRes = askSinglePrompt(provider, partPrompt, newChat = (i == 0), sessionKey = videoId)
+                        if (!partRes.ok) {
+                            failed = partRes
+                            break
+                        }
+                        if (isLast) finalRes = partRes
+                    }
+                    failed ?: finalRes ?: WebAiPoolManager.QueryResult(ok = false, error = "Ошибка многочастной передачи")
                 } else {
                     val partials = mutableListOf<String>()
                     var failed: WebAiPoolManager.QueryResult? = null

@@ -26,7 +26,7 @@ class SummaryCacheStore(context: Context) {
     companion object {
         private const val MAX_ENTRIES = 50
         fun makeKey(videoId: String, providerId: String, preset: String = "full"): String =
-            "$videoId|$providerId|$preset"
+            "$videoId|$providerId|$preset|v2"
     }
 
     private val cacheFile = File(context.applicationContext.filesDir, "summary_cache.json")

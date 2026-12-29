@@ -187,6 +187,13 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
 
     private var switchingMode = false
     private var inSyntheticKeyDispatch = false
+    private var dpadActionRunning = false
+    private var dpadPostFrameGate = false
+    private var dpadAcceptAfterEventTimeMs = 0L
+    private var lastDpadRepeatAcceptedAtMs = 0L
+    private val absorbedDpadKeyCodes = HashSet<Int>()
+    private var markdownJob: Job? = null
+    private var lastStreamFormatAtMs: Long = 0L
     private var longBackTriggered = false
     private val longBackRunnable = Runnable {
         longBackTriggered = true
@@ -300,6 +307,58 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
             TelemetryLogBuffer.record("KEY", "TV keyCode=$code (${KeyEvent.keyCodeToString(code)})")
         }
+
+        val isNavGateKey = code == KeyEvent.KEYCODE_DPAD_UP ||
+            code == KeyEvent.KEYCODE_DPAD_DOWN ||
+            code == KeyEvent.KEYCODE_DPAD_LEFT ||
+            code == KeyEvent.KEYCODE_DPAD_RIGHT ||
+            code == KeyEvent.KEYCODE_DPAD_CENTER ||
+            code == KeyEvent.KEYCODE_ENTER ||
+            code == KeyEvent.KEYCODE_NUMPAD_ENTER ||
+            code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE ||
+            code == KeyEvent.KEYCODE_MENU
+
+        if (!inSyntheticKeyDispatch && isNavGateKey) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                val blockedByBusy = dpadActionRunning || dpadPostFrameGate || event.eventTime < dpadAcceptAfterEventTimeMs
+                val throttledRepeat = event.repeatCount > 0 && (event.eventTime - lastDpadRepeatAcceptedAtMs) < 110L
+                if (blockedByBusy || throttledRepeat) {
+                    if (event.repeatCount == 0) absorbedDpadKeyCodes.add(code)
+                    return true
+                }
+                absorbedDpadKeyCodes.remove(code)
+                if (event.repeatCount > 0) {
+                    lastDpadRepeatAcceptedAtMs = event.eventTime
+                }
+                dpadActionRunning = true
+                dpadPostFrameGate = true
+                return try {
+                    dispatchKeyBody(event)
+                } finally {
+                    dpadActionRunning = false
+                    val doneAt = SystemClock.uptimeMillis()
+                    dpadAcceptAfterEventTimeMs = doneAt + 32L
+                    val decor = window?.decorView
+                    if (decor != null) {
+                        decor.post {
+                            dpadPostFrameGate = false
+                            dpadAcceptAfterEventTimeMs = maxOf(dpadAcceptAfterEventTimeMs, SystemClock.uptimeMillis())
+                        }
+                    } else {
+                        dpadPostFrameGate = false
+                    }
+                }
+            } else if (event.action == KeyEvent.ACTION_UP) {
+                if (absorbedDpadKeyCodes.remove(code) || dpadActionRunning) {
+                    return true
+                }
+            }
+        }
+        return dispatchKeyBody(event)
+    }
+
+    private fun dispatchKeyBody(event: KeyEvent): Boolean {
+        val code = event.keyCode
 
         if (code == KeyEvent.KEYCODE_VOLUME_UP && event.action == KeyEvent.ACTION_DOWN) {
             watchFragment()?.webPlayer?.ensureUnmuted()
@@ -1013,11 +1072,12 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
 
             var transcriptText = ""
             var transcriptTitle = item.title
+            var transcriptLang = prefs.youtubeHl
             val useNewChat = !reuseSameChat
             if (!reuseSameChat) {
                 val wantTs = prefs.includeTimestamps || preset == "chapters"
                 val cached = getCachedTranscript(item.videoId)
-                val tr = if (cached != null) {
+                var tr = if (cached != null) {
                     appendLog("Кэш субтитров найден (${cached.cues.size} фраз, ${cached.language}, источник: ${cached.source})")
                     cached.copy(
                         text = YouTubeTranscriptClient.formatCuesAsText(cached.cues, wantTs)
@@ -1042,6 +1102,55 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                         )
                     }.also { cacheTranscript(it) }
                 }
+                val watchDurMs = watchFragment()?.takeIf { it.activeVideo?.videoId == item.videoId }
+                    ?.webPlayer?.currentDurationMs ?: 0L
+                val sttCfg = prefs.resolveEffectiveSttConfig()
+                val rawCues = if (tr.ok) tr.cues else emptyList()
+                val gaps = CloudSttClient.findUncaptionedGaps(rawCues, watchDurMs, minGapMs = 15_000L)
+                if (gaps.isNotEmpty() && sttCfg != null) {
+                    val (sttUrl, sttKey, sttModel) = sttCfg
+                    val recoveredAll = mutableListOf<SubtitleCueMatcher.CueSegment>()
+                    for (g in gaps.take(4)) {
+                        val rangeTxt = "${CloudSttClient.formatTimeMs(g.startMs)}–${CloudSttClient.formatTimeMs(g.endMs)}"
+                        stageHeaderRef.set("[1/3] STT речи ($rangeTxt)")
+                        appendLog("Пропуск субтитров ($rangeTxt) → облачный STT ($sttModel)...")
+                        CloudSttClient.transcribeGap(
+                            http = streamHttpClient,
+                            cacheDir = cacheDir,
+                            videoId = item.videoId,
+                            gap = g,
+                            sttBaseUrl = sttUrl,
+                            sttApiKey = sttKey,
+                            sttModel = sttModel,
+                            langHint = prefs.youtubeHl,
+                            onStatus = { st -> stageHeaderRef.set("[1/3] $st") }
+                        ).onSuccess { segs ->
+                            recoveredAll += segs
+                            appendLog("STT ($rangeTxt): распознано ${segs.size} фраз")
+                        }.onFailure { err ->
+                            appendLog("STT ($rangeTxt) пропущен: ${err.message}")
+                        }
+                    }
+                    if (recoveredAll.isNotEmpty()) {
+                        val mergedCues = CloudSttClient.mergeRecoveredCues(rawCues, recoveredAll)
+                        val mergedText = YouTubeTranscriptClient.formatCuesAsText(mergedCues, wantTs)
+                        tr = tr.copy(
+                            ok = true,
+                            source = if (tr.source.isBlank()) "cloud_stt" else "${tr.source}+stt",
+                            language = tr.language.ifBlank { prefs.youtubeHl },
+                            text = mergedText,
+                            cues = mergedCues
+                        )
+                        cacheTranscript(tr)
+                        withContext(Dispatchers.Main) {
+                            watchFragment()?.onBackgroundTranscriptLoaded(tr)
+                        }
+                    }
+                } else if (gaps.isNotEmpty()) {
+                    val g0 = gaps.first()
+                    appendLog("ℹ Участок без субтитров YouTube (${CloudSttClient.formatTimeMs(g0.startMs)}–${CloudSttClient.formatTimeMs(g0.endMs)}); для его расшифровки настройте Cloud STT.")
+                }
+
                 if (!tr.ok || tr.text.isBlank()) {
                     tickerJob.cancel()
                     setDockStatus("Субтитры недоступны")
@@ -1051,8 +1160,9 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                 }
                 transcriptText = tr.text
                 transcriptTitle = tr.title.ifBlank { item.title }
+                transcriptLang = tr.language.ifBlank { prefs.youtubeHl }
                 watchFragment()?.updateServerCaptionCatalog(tr.catalog, item.videoId)
-                appendLog("[2/3] Субтитры готовы: ${tr.cues.size} фраз, ${transcriptText.length} симв. (язык ${tr.language}, ${tr.source})")
+                appendLog("[2/3] Полный транскрипт: ${tr.cues.size} фраз, ${transcriptText.length} симв. (100%, ${transcriptLang}, ${tr.source})")
             }
 
             stageHeaderRef.set(if (useNewChat) "[2/3] Отправка → ${activeModelRef.get()}" else "Чат → ${activeModelRef.get()}")
@@ -1081,25 +1191,21 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                 }
             }
             var apiMeta: DirectApiClient.CompletionMeta? = null
-            val res: WebAiPoolManager.QueryResult = if (provider.isApi) {
-                val prompt = if (reuseSameChat) {
-                    PromptBuilder.buildFollowUpPrompt(taskPrompt)
-                } else {
-                    PromptBuilder.buildTranscriptPrompt(
-                        title = transcriptTitle,
-                        url = item.watchUrl,
-                        transcriptText = transcriptText,
-                        userQuestion = taskPrompt
-                    )
-                }
-                appendLog("[3/3] Отправляю запрос (${prompt.length} симв.) → ${effBaseUrl.ifBlank { "(не задан URL)" }}...")
-                directApiClient.streamSession(
+            val singleTurnLimit = PromptBuilder.computeSingleTurnCharLimit(
+                isApi = provider.isApi,
+                recommendedMaxChars = provider.recommendedMaxChars,
+                baseUrl = effBaseUrl,
+                model = effModel
+            )
+
+            suspend fun queryApiTurn(promptBody: String, startNewChat: Boolean): WebAiPoolManager.QueryResult {
+                return directApiClient.streamSession(
                     threadKey = item.videoId,
                     baseUrl = effBaseUrl,
                     apiKey = prefs.apiKey,
                     model = effModel,
-                    prompt = prompt,
-                    newChat = useNewChat,
+                    prompt = promptBody,
+                    newChat = startNewChat,
                     autoBestFreeOpenRouter = autoBestFree,
                     onStatus = { st ->
                         stageHeaderRef.set("[3/3] $st")
@@ -1108,7 +1214,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                     onPartialText = { partial ->
                         if (partial.isNotBlank()) {
                             streamCharsRef.set(partial.length)
-                            mainHandler.post { renderSummaryBody(partial) }
+                            mainHandler.post { renderSummaryBody(partial, isStreaming = true) }
                         }
                     }
                 ).fold(
@@ -1123,23 +1229,102 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                         WebAiPoolManager.QueryResult(ok = false, error = msg)
                     }
                 )
-            } else if (reuseSameChat) {
-                val followPrompt = PromptBuilder.buildFollowUpPrompt(taskPrompt)
-                appendLog("[3/3] Отправка follow-up (${followPrompt.length} симв.) в ${provider.name}...")
-                webAiPool.queryProvider(
+            }
+
+            suspend fun queryWebTurn(promptBody: String, startNewChat: Boolean): WebAiPoolManager.QueryResult {
+                return webAiPool.queryProvider(
                     provider = provider,
-                    promptText = followPrompt,
-                    newChat = false,
+                    promptText = promptBody,
+                    newChat = startNewChat,
                     onStatus = { msg -> stageHeaderRef.set(msg); appendLog(msg); mainHandler.post { setDockStatus(msg) } },
                     onPartialText = { part ->
                         if (part.isNotBlank()) {
                             streamCharsRef.set(part.length)
-                            mainHandler.post { renderSummaryBody(part) }
+                            mainHandler.post { renderSummaryBody(part, isStreaming = true) }
                         }
                     }
                 )
+            }
+
+            val res: WebAiPoolManager.QueryResult = if (provider.isApi) {
+                if (reuseSameChat) {
+                    val prompt = PromptBuilder.buildFollowUpPrompt(taskPrompt)
+                    appendLog("[3/3] Доп. запрос (${prompt.length} симв.) → ${effBaseUrl.ifBlank { "(не задан URL)" }}...")
+                    queryApiTurn(prompt, false)
+                } else if (transcriptText.length <= singleTurnLimit) {
+                    val prompt = PromptBuilder.buildTranscriptPrompt(
+                        title = transcriptTitle,
+                        url = item.watchUrl,
+                        transcriptText = transcriptText,
+                        userQuestion = taskPrompt
+                    )
+                    appendLog("[3/3] Отправляю 100% транскрипта (${transcriptText.length} симв., 1 сообщение) → ${activeModelRef.get()}...")
+                    val singleRes = queryApiTurn(prompt, true)
+                    if (!singleRes.ok && (singleRes.error.contains("context", true) || singleRes.error.contains("413") || singleRes.error.contains("too long", true))) {
+                        val parts = PromptBuilder.splitTextIntoChunks(transcriptText, 50_000)
+                        appendLog("Контекст модели меньше → переключаюсь на передачу частями (${parts.size} ч.)...")
+                        var accFail: WebAiPoolManager.QueryResult? = null
+                        var accOk: WebAiPoolManager.QueryResult? = null
+                        for (i in parts.indices) {
+                            val isLast = (i == parts.lastIndex)
+                            appendLog("Передача части ${i + 1}/${parts.size} (${parts[i].length} симв.)...")
+                            val pPrompt = if (isLast) {
+                                PromptBuilder.buildContinuationFinalPrompt(i + 1, parts.size, transcriptTitle, item.watchUrl, parts[i], taskPrompt)
+                            } else {
+                                PromptBuilder.buildContinuationPartPrompt(i + 1, parts.size, transcriptTitle, parts[i])
+                            }
+                            val r = queryApiTurn(pPrompt, i == 0)
+                            if (!r.ok) { accFail = r; break }
+                            if (isLast) accOk = r
+                        }
+                        accFail ?: accOk ?: singleRes
+                    } else {
+                        singleRes
+                    }
+                } else {
+                    val safeChunkChars = (singleTurnLimit * 0.72).toInt().coerceIn(32_000, 140_000)
+                    val chunks = PromptBuilder.splitTextIntoChunks(transcriptText, safeChunkChars)
+                    if (transcriptText.length <= 280_000 && chunks.size <= 4) {
+                        appendLog("[3/3] Полный транскрипт (${transcriptText.length} симв.) → последовательно ${chunks.size} частями в одном чате...")
+                        var failRes: WebAiPoolManager.QueryResult? = null
+                        var lastOk: WebAiPoolManager.QueryResult? = null
+                        for (i in chunks.indices) {
+                            val isLast = (i == chunks.lastIndex)
+                            appendLog("Передаю часть ${i + 1}/${chunks.size} (${chunks[i].length} симв.)...")
+                            val partPrompt = if (isLast) {
+                                PromptBuilder.buildContinuationFinalPrompt(i + 1, chunks.size, transcriptTitle, item.watchUrl, chunks[i], taskPrompt)
+                            } else {
+                                PromptBuilder.buildContinuationPartPrompt(i + 1, chunks.size, transcriptTitle, chunks[i])
+                            }
+                            val turnRes = queryApiTurn(partPrompt, i == 0)
+                            if (!turnRes.ok) { failRes = turnRes; break }
+                            if (isLast) lastOk = turnRes
+                        }
+                        failRes ?: lastOk ?: WebAiPoolManager.QueryResult(ok = false, error = "Ошибка многочастной передачи")
+                    } else {
+                        appendLog("[3/3] Длинный транскрипт (${transcriptText.length} симв.) → Map-Reduce по ${chunks.size} частям (100% текста)...")
+                        val partials = mutableListOf<String>()
+                        var failRes: WebAiPoolManager.QueryResult? = null
+                        for (i in chunks.indices) {
+                            appendLog("Map ${i + 1}/${chunks.size} (${chunks[i].length} симв.)...")
+                            val mp = PromptBuilder.buildMapPrompt(transcriptTitle, item.watchUrl, i, chunks.size, chunks[i])
+                            val r = queryApiTurn(mp, true)
+                            if (!r.ok) { failRes = r; break }
+                            partials += r.text
+                        }
+                        if (failRes != null) failRes else {
+                            appendLog("Reduce: объединяю все ${partials.size} частей...")
+                            val rp = PromptBuilder.buildReducePrompt(transcriptTitle, item.watchUrl, partials, taskPrompt)
+                            queryApiTurn(rp, true)
+                        }
+                    }
+                }
+            } else if (reuseSameChat) {
+                val followPrompt = PromptBuilder.buildFollowUpPrompt(taskPrompt)
+                appendLog("[3/3] Отправка follow-up (${followPrompt.length} симв.) в ${provider.name}...")
+                queryWebTurn(followPrompt, false)
             } else {
-                val inlineThreshold = (provider.recommendedMaxChars - 4_000).coerceAtLeast(36_000)
+                val inlineThreshold = singleTurnLimit
                 var webRes: WebAiPoolManager.QueryResult? = null
                 if (transcriptText.length > inlineThreshold) {
                     val fileContent = buildString {
@@ -1148,8 +1333,8 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                         appendLine()
                         append(transcriptText)
                     }
-                    val filePrompt = "Изучи прикреплённый файл транскрипта видео YouTube («$transcriptTitle», ${item.watchUrl}) целиком.\nЗадача: $taskPrompt"
-                    appendLog("[3/3] Отправка файлом (${fileContent.length} симв.) → ${provider.name}...")
+                    val filePrompt = "Изучи прикреплённый файл полного транскрипта видео YouTube («$transcriptTitle», ${item.watchUrl}) целиком.\nЗадача: $taskPrompt"
+                    appendLog("[3/3] Отправка полным файлом (${fileContent.length} симв.) → ${provider.name}...")
                     val attRes = webAiPool.queryProvider(
                         provider = provider,
                         promptText = filePrompt,
@@ -1160,7 +1345,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                         onPartialText = { part ->
                             if (part.isNotBlank()) {
                                 streamCharsRef.set(part.length)
-                                mainHandler.post { renderSummaryBody(part) }
+                                mainHandler.post { renderSummaryBody(part, isStreaming = true) }
                             }
                         }
                     )
@@ -1169,25 +1354,34 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                     }
                 }
                 webRes ?: run {
-                    val inlinePrompt = PromptBuilder.buildTranscriptPrompt(
-                        title = transcriptTitle,
-                        url = item.watchUrl,
-                        transcriptText = transcriptText,
-                        userQuestion = taskPrompt
-                    )
-                    appendLog("[3/3] Отправка текстом (${inlinePrompt.length} симв.) → ${provider.name}...")
-                    webAiPool.queryProvider(
-                        provider = provider,
-                        promptText = inlinePrompt,
-                        newChat = true,
-                        onStatus = { msg -> stageHeaderRef.set(msg); appendLog(msg); mainHandler.post { setDockStatus(msg) } },
-                        onPartialText = { part ->
-                            if (part.isNotBlank()) {
-                                streamCharsRef.set(part.length)
-                                mainHandler.post { renderSummaryBody(part) }
+                    val chunks = PromptBuilder.splitTextIntoChunks(transcriptText, inlineThreshold)
+                    if (chunks.size == 1) {
+                        val inlinePrompt = PromptBuilder.buildTranscriptPrompt(
+                            title = transcriptTitle,
+                            url = item.watchUrl,
+                            transcriptText = transcriptText,
+                            userQuestion = taskPrompt
+                        )
+                        appendLog("[3/3] Отправка 100% текстом (${inlinePrompt.length} симв.) → ${provider.name}...")
+                        queryWebTurn(inlinePrompt, true)
+                    } else {
+                        appendLog("[3/3] Разбиваю транскрипт (${transcriptText.length} симв.) на ${chunks.size} частей для ${provider.name}...")
+                        var failRes: WebAiPoolManager.QueryResult? = null
+                        var lastOk: WebAiPoolManager.QueryResult? = null
+                        for (i in chunks.indices) {
+                            val isLast = (i == chunks.lastIndex)
+                            appendLog("Часть ${i + 1}/${chunks.size} (${chunks[i].length} симв.)...")
+                            val partPrompt = if (isLast) {
+                                PromptBuilder.buildContinuationFinalPrompt(i + 1, chunks.size, transcriptTitle, item.watchUrl, chunks[i], taskPrompt)
+                            } else {
+                                PromptBuilder.buildContinuationPartPrompt(i + 1, chunks.size, transcriptTitle, chunks[i])
                             }
+                            val r = queryWebTurn(partPrompt, i == 0)
+                            if (!r.ok) { failRes = r; break }
+                            if (isLast) lastOk = r
                         }
-                    )
+                        failRes ?: lastOk ?: WebAiPoolManager.QueryResult(ok = false, error = "Ошибка передачи частей")
+                    }
                 }
             }
 
@@ -1296,21 +1490,38 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun renderSummaryBody(raw: String) {
-        tvSumBody.text = MarkdownFormatter.format(
-            markdown = raw,
-            onTimestampClick = { sec ->
-                val wf = watchFragment()
-                if (wf != null && wf.activeVideo?.videoId == summaryVideo?.videoId) {
-                    wf.webPlayer?.seekToMs(sec * 1000L)
-                    toast("Перемотка к ${sec / 60}:${"%02d".format(sec % 60)}")
-                } else {
-                    summaryVideo?.let { vid -> openWatch(vid, startSec = sec.toLong()) }
-                }
-            },
-            onUrlClick = { _ -> }
-        )
-        svSumBody.post { updateSumScrollStatus() }
+    private fun renderSummaryBody(raw: String, isStreaming: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (isStreaming && (now - lastStreamFormatAtMs) < 550L) {
+            tvSumBody.text = raw
+            return
+        }
+        lastStreamFormatAtMs = now
+        val targetVid = summaryVideo?.videoId
+        markdownJob?.cancel()
+        markdownJob = lifecycleScope.launch {
+            val formatted = withContext(Dispatchers.Default) {
+                MarkdownFormatter.format(
+                    markdown = raw,
+                    onTimestampClick = { sec ->
+                        mainHandler.post {
+                            val wf = watchFragment()
+                            if (wf != null && wf.activeVideo?.videoId == targetVid) {
+                                wf.webPlayer?.seekToMs(sec * 1000L)
+                                toast("Перемотка к ${sec / 60}:${"%02d".format(sec % 60)}")
+                            } else {
+                                summaryVideo?.let { vid -> openWatch(vid, startSec = sec.toLong()) }
+                            }
+                        }
+                    },
+                    onUrlClick = { _ -> }
+                )
+            }
+            if (isActive && !isFinishing && !isDestroyed) {
+                tvSumBody.text = formatted
+                svSumBody.post { updateSumScrollStatus() }
+            }
+        }
     }
 
     private fun updatePresetChips(preset: String) {
@@ -1590,6 +1801,21 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             NativeWebVideoPlayer.formatQualityLabel(player.currentQuality)
         }
 
+        val curVid = wf.activeVideo?.videoId.orEmpty()
+        val serverCat = wf.serverCaptionCatalogFor(curVid)
+        val subTrackInfo = if (serverCat != null && (serverCat.tracks.isNotEmpty() || serverCat.translationLanguages.isNotEmpty())) {
+            "${serverCat.tracks.size} дост. · ${serverCat.translationLanguages.size} переводов"
+        } else {
+            "${player.availableCaptionTracks.size} в плеере + все с сервера"
+        }
+        val gaps = CloudSttClient.findUncaptionedGaps(wf.activeCues, player.currentDurationMs, minGapMs = 12_000L)
+        val curGap = CloudSttClient.pickGapForPosition(gaps, player.currentPositionMs)
+        val sttRowLabel = if (curGap != null) {
+            "🎙 Распознать пропуск субтитров (${CloudSttClient.formatTimeMs(curGap.startMs)}–${CloudSttClient.formatTimeMs(curGap.endMs)} · облако STT)"
+        } else {
+            "🎙 Облачный STT для субтитров (настроить / запустить)"
+        }
+
         val items = arrayOf(
             "⏳ Предзагрузка буфера: $preloadTxt (+${aheadSec}с · ↓ $spdTxt)",
             "📊 Положение панели буфера: $bufPosTxt",
@@ -1598,7 +1824,8 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             "🔉 Постоянный уровень громкости: $drcTxt",
             "🗣 Звуковая дорожка: $audioName",
             "💬 Субтитры: $ccState",
-            "🌐 Язык субтитров (${player.availableCaptionTracks.size} дост.)",
+            "🌐 Язык субтитров ($subTrackInfo)",
+            sttRowLabel,
             "📝 Стиль и положение субтитров (${prefs.captionScalePercent}% · ${NativeWebVideoPlayer.formatCaptionPositionLabel(prefs.captionPosition)})",
             "⏱ Автовыключение: $sleepTxt",
             "⚡ Скорость воспроизведения: ${String.format(Locale.US, "%.2gx", player.currentRate).replace(".00x", "x")}",
@@ -1638,34 +1865,35 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                         toast(if (on) "💬 Субтитры включены" else "💬 Субтитры выключены")
                     }
                     7 -> showCaptionTrackPicker(player)
-                    8 -> showSubtitleCustomizationMenu(wf, player)
-                    9 -> showSleepTimerDialog(wf)
-                    10 -> showPlaybackSpeedPicker(player)
-                    11 -> wf.openQualityPickerFromSettings()
-                    12 -> {
+                    8 -> runCloudSttForWatchVideo(wf, player)
+                    9 -> showSubtitleCustomizationMenu(wf, player)
+                    10 -> showSleepTimerDialog(wf)
+                    11 -> showPlaybackSpeedPicker(player)
+                    12 -> wf.openQualityPickerFromSettings()
+                    13 -> {
                         val on = player.toggleLoop()
                         toast(if (on) "🔁 Повтор видео включён" else "🔁 Повтор выключен")
                     }
-                    13 -> {
+                    14 -> {
                         val next = !prefs.watchAutoplayNext
                         prefs.watchAutoplayNext = next
                         player.setAutonavEnabled(next)
                         toast(if (next) "⏭ Автовоспроизведение включено" else "⏭ Автовоспроизведение выключено")
                     }
-                    14 -> showChaptersPicker(wf, player)
-                    15 -> showLikeSubscribeMenu(wf)
-                    16 -> {
+                    15 -> showChaptersPicker(wf, player)
+                    16 -> showLikeSubscribeMenu(wf)
+                    17 -> {
                         toggleOrConfigureLiveTts(wf.activeVideo, wf.activeCues)
                         wf.syncTtsButtonUi()
                     }
-                    17 -> showTtsHubMenu(wf)
-                    18 -> wf.activeVideo?.let { showShareQrDialog(it) }
-                    19 -> {
+                    18 -> showTtsHubMenu(wf)
+                    19 -> wf.activeVideo?.let { showShareQrDialog(it) }
+                    20 -> {
                         prefs.showTvClock = !prefs.showTvClock
                         syncClockVisibility()
                         toast(if (prefs.showTvClock) "🕒 Часы в углу включены" else "🕒 Часы скрыты")
                     }
-                    20 -> player.setFullscreen(!player.isFullscreen)
+                    21 -> player.setFullscreen(!player.isFullscreen)
                 }
             }
             .setNegativeButton("Закрыть", null)
@@ -2045,6 +2273,10 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             .show()
     }
 
+    fun showCaptionPickerFromPlayer(player: NativeWebVideoPlayer) {
+        showCaptionTrackPicker(player)
+    }
+
     private fun showCaptionTrackPicker(player: NativeWebVideoPlayer) {
         val wf = watchFragment()
         val vid = wf?.activeVideo?.videoId.orEmpty()
@@ -2155,9 +2387,152 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         } else {
             "Субтитры плеера (выбор языка)"
         }
+        val wfCur = watchFragment()
+        if (wfCur != null) {
+            val gaps = CloudSttClient.findUncaptionedGaps(wfCur.activeCues, player.currentDurationMs, minGapMs = 12_000L)
+            val gapHere = CloudSttClient.pickGapForPosition(gaps, player.currentPositionMs)
+            labels += if (gapHere != null) {
+                "🎙 Распознать пропуск субтитров (${CloudSttClient.formatTimeMs(gapHere.startMs)}–${CloudSttClient.formatTimeMs(gapHere.endMs)} · облачный STT)"
+            } else {
+                "🎙 Распознать речь ролика облачным STT..."
+            }
+            actions += { runCloudSttForWatchVideo(wfCur, player) }
+        }
         AlertDialog.Builder(this)
             .setTitle(titleCount)
             .setItems(labels.toTypedArray()) { _, idx -> actions.getOrNull(idx)?.invoke() }
+            .show()
+    }
+
+    private fun runCloudSttForWatchVideo(wf: TvWatchFragment, player: NativeWebVideoPlayer) {
+        val vid = wf.activeVideo?.videoId.orEmpty()
+        if (vid.isBlank()) {
+            toast("Видео не выбрано")
+            return
+        }
+        val cfg = prefs.resolveEffectiveSttConfig()
+        if (cfg == null) {
+            showCloudSttSetupDialog {
+                runCloudSttForWatchVideo(wf, player)
+            }
+            return
+        }
+        val gaps = CloudSttClient.findUncaptionedGaps(wf.activeCues, player.currentDurationMs, minGapMs = 12_000L)
+        val pickedGap = CloudSttClient.pickGapForPosition(gaps, player.currentPositionMs)
+            ?: CloudSttClient.TimeGap(
+                startMs = (player.currentPositionMs - 10_000L).coerceAtLeast(0L),
+                endMs = minOf(
+                    (player.currentPositionMs + 80_000L),
+                    if (player.currentDurationMs > 0L) player.currentDurationMs else player.currentPositionMs + 80_000L
+                )
+            )
+        val (sttBase, sttKey, sttModel) = cfg
+        val rangeTxt = "${CloudSttClient.formatTimeMs(pickedGap.startMs)}–${CloudSttClient.formatTimeMs(pickedGap.endMs)}"
+        toast("🎙 Запускаю облачный STT для фрагмента $rangeTxt...")
+        lifecycleScope.launch {
+            val sttRes = CloudSttClient.transcribeGap(
+                http = streamHttpClient,
+                cacheDir = cacheDir,
+                videoId = vid,
+                gap = pickedGap,
+                sttBaseUrl = sttBase,
+                sttApiKey = sttKey,
+                sttModel = sttModel,
+                langHint = prefs.liveTtsTargetLang.ifBlank { prefs.youtubeHl },
+                onStatus = { msg -> mainHandler.post { TelemetryLogBuffer.record("STT", msg) } }
+            )
+            if (isFinishing || isDestroyed) return@launch
+            sttRes.onSuccess { segs ->
+                if (segs.isEmpty()) {
+                    toast("🎙 Речь в фрагменте $rangeTxt не обнаружена")
+                    return@onSuccess
+                }
+                wf.applyRecoveredSttCues(segs, prefs.liveTtsTargetLang.ifBlank { "ru" })
+                val updatedCues = wf.activeCues
+                val existingCache = getCachedTranscript(vid)
+                cacheTranscript(
+                    (existingCache ?: YouTubeTranscriptClient.TranscriptResult(
+                        ok = true,
+                        videoId = vid,
+                        title = wf.activeVideo?.title.orEmpty(),
+                        source = "cloud_stt",
+                        language = prefs.liveTtsTargetLang.ifBlank { "ru" },
+                        text = "",
+                        cues = updatedCues
+                    )).copy(
+                        ok = true,
+                        source = if (existingCache != null && !existingCache.source.contains("stt")) "${existingCache.source}+stt" else existingCache?.source ?: "cloud_stt",
+                        cues = updatedCues,
+                        text = YouTubeTranscriptClient.formatCuesAsText(updatedCues, prefs.includeTimestamps)
+                    )
+                )
+                toast("✅ Распознано ${segs.size} фраз ($rangeTxt) — добавлено в субтитры!")
+            }.onFailure { err ->
+                AlertDialog.Builder(this@TvMainActivity)
+                    .setTitle("Ошибка облачного STT")
+                    .setMessage(err.message ?: "Неизвестная ошибка")
+                    .setPositiveButton("Настроить STT") { _, _ -> showCloudSttSetupDialog() }
+                    .setNegativeButton("Закрыть", null)
+                    .show()
+            }
+        }
+    }
+
+    private fun showCloudSttSetupDialog(onConfigured: () -> Unit = {}) {
+        val dp = resources.displayMetrics.density
+        val pad = (16 * dp).toInt()
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, pad)
+        }
+        val info = TextView(this).apply {
+            text = "Для распознавания кусков речи без встроенных субтитров выберите облачный STT (Groq Whisper бесплатно по ключу, OpenAI Whisper или OpenRouter Audio):"
+            textSize = 13f
+        }
+        val etUrl = EditText(this).apply { hint = "STT Base URL"; setText(prefs.sttBaseUrl) }
+        val etKey = EditText(this).apply { hint = "STT API Key"; setText(prefs.sttApiKey) }
+        val etModel = EditText(this).apply { hint = "STT Model"; setText(prefs.sttModel) }
+        val btnGroq = Button(this).apply {
+            text = "⚡ Groq Whisper Free (whisper-large-v3-turbo)"
+            setOnClickListener {
+                etUrl.setText("https://api.groq.com/openai/v1")
+                etModel.setText("whisper-large-v3-turbo")
+                toast("Укажите бесплатный ключ console.groq.com")
+            }
+        }
+        val btnOpenAi = Button(this).apply {
+            text = "🎙 OpenAI Whisper (whisper-1)"
+            setOnClickListener {
+                etUrl.setText("https://api.openai.com/v1")
+                etModel.setText("whisper-1")
+            }
+        }
+        val btnOpenRouterAudio = Button(this).apply {
+            text = "☁ OpenRouter Audio (взять ваш OpenRouter Key)"
+            setOnClickListener {
+                etUrl.setText("https://openrouter.ai/api/v1")
+                if (prefs.apiKey.isNotBlank() && prefs.apiBaseUrl.contains("openrouter.ai", true)) {
+                    etKey.setText(prefs.apiKey)
+                }
+                etModel.setText("google/gemini-2.5-flash")
+                toast("OpenRouter аудио-модель (нужен положительный баланс центы/мин)")
+            }
+        }
+        listOf(info, btnGroq, btnOpenAi, btnOpenRouterAudio, etUrl, etKey, etModel).forEach { box.addView(it) }
+        AlertDialog.Builder(this)
+            .setTitle("🎙 Настройка облачного распознавания речи")
+            .setView(ScrollView(this).apply { addView(box) })
+            .setPositiveButton("Сохранить и запустить") { _, _ ->
+                prefs.sttBaseUrl = etUrl.text.toString()
+                prefs.sttApiKey = etKey.text.toString()
+                prefs.sttModel = etModel.text.toString()
+                if (prefs.resolveEffectiveSttConfig() != null) {
+                    onConfigured()
+                } else {
+                    toast("Укажите URL и API-ключ STT")
+                }
+            }
+            .setNegativeButton("Отмена", null)
             .show()
     }
 
@@ -2310,6 +2685,17 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                 )
             }
         }
+        val etSttUrl = EditText(this).apply { hint = "Cloud STT URL (Groq / OpenAI / OpenRouter)"; setText(prefs.sttBaseUrl) }
+        val etSttKey = EditText(this).apply { hint = "Cloud STT API Key"; setText(prefs.sttApiKey) }
+        val etSttModel = EditText(this).apply { hint = "Cloud STT Model (whisper-large-v3-turbo / gemini-2.5-flash)"; setText(prefs.sttModel) }
+        val btnSttGroqPreset = Button(this).apply {
+            text = "🎙 Шаблон STT: Groq Whisper Free"
+            setOnClickListener {
+                etSttUrl.setText("https://api.groq.com/openai/v1")
+                etSttModel.setText("whisper-large-v3-turbo")
+                toast("Подставлен Groq Whisper Free — введите ключ Groq и сохраните")
+            }
+        }
         val etYtHl = EditText(this).apply { hint = "YouTube язык hl (ru, en, uk...)"; setText(prefs.youtubeHl) }
         val etYtGl = EditText(this).apply { hint = "YouTube регион gl (RU, US, DE, TR...)"; setText(prefs.youtubeGl) }
         val cbOnDeviceRecs = CheckBox(this).apply {
@@ -2370,6 +2756,10 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             btnOpenRouterPreset,
             btnOpenRouterRanking,
             cbOpenRouterAutoFree,
+            btnSttGroqPreset,
+            etSttUrl,
+            etSttKey,
+            etSttModel,
             etYtHl,
             etYtGl,
             cbOnDeviceRecs,
@@ -2397,6 +2787,9 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                 prefs.apiKey = etApiKey.text.toString()
                 prefs.apiModel = etApiModel.text.toString()
                 prefs.openRouterAutoBestFree = cbOpenRouterAutoFree.isChecked
+                prefs.sttBaseUrl = etSttUrl.text.toString()
+                prefs.sttApiKey = etSttKey.text.toString()
+                prefs.sttModel = etSttModel.text.toString()
                 val oldHl = prefs.youtubeHl
                 val oldGl = prefs.youtubeGl
                 val oldOnDeviceRecs = prefs.onDeviceRecommendationsEnabled
@@ -2738,6 +3131,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
     private fun startLiveSubtitleLoop() {
         if (liveSubJob?.isActive == true) return
         liveSubJob = lifecycleScope.launch {
+            var lastAppliedVol = -1f
             while (prefs.liveSubtitleTtsEnabled) {
                 delay(260L)
                 if (isReadingAloud) continue
@@ -2752,16 +3146,23 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                         liveSubVideoId = vid
                         liveSubLastIdx = -1
                         liveSubLastPosMs = -1L
+                        lastAppliedVol = -1f
                     } else {
                         loadCuesAsync(vid, wf.activeVideo?.title.orEmpty())
                     }
                 }
                 if (!player.isPlaying) {
-                    player.setVolume(1.0f)
+                    if (lastAppliedVol != 1.0f) {
+                        lastAppliedVol = 1.0f
+                        player.setVolume(1.0f)
+                    }
                     continue
                 }
                 val wantVol = (prefs.liveTtsOrigVolumePercent / 100f).coerceIn(0f, 1f)
-                player.setVolume(wantVol)
+                if (kotlin.math.abs(wantVol - lastAppliedVol) > 0.01f) {
+                    lastAppliedVol = wantVol
+                    player.setVolume(wantVol)
+                }
                 val plan = SubtitleCueMatcher.planSequentialDispatch(
                     cues = liveSubCues,
                     lastSpokenIdx = liveSubLastIdx,
