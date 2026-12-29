@@ -270,8 +270,60 @@ class AppPrefs(context: Context) {
         set(value) = prefs.edit().putBoolean("yt_stable_volume", value).apply()
 
     var captionScalePercent: Int
-        get() = prefs.getInt("caption_scale_pct", 115).coerceIn(85, 180)
-        set(value) = prefs.edit().putInt("caption_scale_pct", value.coerceIn(85, 180)).apply()
+        get() = prefs.getInt("caption_scale_pct", 110).coerceIn(85, 175)
+        set(value) = prefs.edit().putInt("caption_scale_pct", value.coerceIn(85, 175)).apply()
+
+    /** "bottom" (4dp safe lower edge), "low_mid", or "top". */
+    var captionPosition: String
+        get() = when (prefs.getString("caption_position", "bottom")) {
+            "low_mid", "top", "bottom" -> prefs.getString("caption_position", "bottom") ?: "bottom"
+            else -> "bottom"
+        }
+        set(value) {
+            val v = if (value in setOf("bottom", "low_mid", "top")) value else "bottom"
+            prefs.edit().putString("caption_position", v).apply()
+        }
+
+    /** "white", "yellow", "cream", "cyan", "green". */
+    var captionTextColor: String
+        get() = when (prefs.getString("caption_text_color", "white")) {
+            "white", "yellow", "cream", "cyan", "green" -> prefs.getString("caption_text_color", "white") ?: "white"
+            else -> "white"
+        }
+        set(value) {
+            val v = if (value in setOf("white", "yellow", "cream", "cyan", "green")) value else "white"
+            prefs.edit().putString("caption_text_color", v).apply()
+        }
+
+    /** "sans", "condensed", "serif", "mono". */
+    var captionFont: String
+        get() = when (prefs.getString("caption_font", "sans")) {
+            "sans", "condensed", "serif", "mono" -> prefs.getString("caption_font", "sans") ?: "sans"
+            else -> "sans"
+        }
+        set(value) {
+            val v = if (value in setOf("sans", "condensed", "serif", "mono")) value else "sans"
+            prefs.edit().putString("caption_font", v).apply()
+        }
+
+    /** "translucent" (Netflix/Apple TV standard), "shadow" (borderless drop-shadow), "dark", "cinema". */
+    var captionBackground: String
+        get() = when (prefs.getString("caption_bg", "translucent")) {
+            "translucent", "shadow", "dark", "cinema" -> prefs.getString("caption_bg", "translucent") ?: "translucent"
+            else -> "translucent"
+        }
+        set(value) {
+            val v = if (value in setOf("translucent", "shadow", "dark", "cinema")) value else "translucent"
+            prefs.edit().putString("caption_bg", v).apply()
+        }
+
+    fun getSubtitleStyleSpec(): NativeWebVideoPlayer.SubtitleStyleSpec = NativeWebVideoPlayer.SubtitleStyleSpec(
+        position = captionPosition,
+        scalePercent = captionScalePercent,
+        textColorKey = captionTextColor,
+        fontKey = captionFont,
+        bgKey = captionBackground
+    )
 
     var watchAutoplayNext: Boolean
         get() = prefs.getBoolean("watch_autoplay_next", false)

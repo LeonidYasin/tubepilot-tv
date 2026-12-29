@@ -635,7 +635,7 @@ class NativeYouTubeTest {
             buffering = false,
             holding = false
         )
-        assertTrue(normal.contains("+50с (50%)"))
+        assertTrue(normal.contains("+50с (25% вперёд)"))
         assertTrue(normal.contains("5.7 Мбит/с"))
         assertTrue(normal.contains("Цель: 10с"))
         assertFalse(normal.contains("пропуски"))
@@ -712,9 +712,39 @@ class NativeYouTubeTest {
             dspActive = true,
             buffering = false
         )
-        assertTrue(hud.contains("📥 Буфер +240с (34%)"))
+        assertTrue(hud.contains("📥 Буфер +240с (24%)"))
         assertTrue(hud.contains("↓ 8.7 Мбит/с"))
         assertTrue(hud.contains("📺 480p"))
         assertTrue(hud.contains("📢 Речь +11.4 дБ"))
+    }
+
+    @Test
+    fun subtitleCustomizationBuildsAccurateWorldStandardCssAndColors() {
+        val defaultCss = NativeWebVideoPlayer.buildDomCaptionCss(
+            style = NativeWebVideoPlayer.SubtitleStyleSpec(),
+            isFullscreen = true,
+            controlsVisible = false,
+            wantOn = true
+        )
+        assertTrue(defaultCss.contains("bottom: 2.5% !important"))
+        assertTrue(defaultCss.contains("color: #FFFFFF !important"))
+        assertTrue(defaultCss.contains("rgba(6,10,18,0.55)"))
+
+        val yellowShadowTopCss = NativeWebVideoPlayer.buildDomCaptionCss(
+            style = NativeWebVideoPlayer.SubtitleStyleSpec(
+                position = "top",
+                scalePercent = 145,
+                textColorKey = "yellow",
+                fontKey = "condensed",
+                bgKey = "shadow"
+            ),
+            isFullscreen = false,
+            controlsVisible = true,
+            wantOn = true
+        )
+        assertTrue(yellowShadowTopCss.contains("top: 10px !important"))
+        assertTrue(yellowShadowTopCss.contains("#FACC15"))
+        assertTrue(yellowShadowTopCss.contains("Roboto Condensed"))
+        assertTrue(yellowShadowTopCss.contains("background-color: transparent !important"))
     }
 }

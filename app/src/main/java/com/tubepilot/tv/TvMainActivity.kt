@@ -1369,7 +1369,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             "🗣 Звуковая дорожка: $audioName",
             "💬 Субтитры: $ccState",
             "🌐 Язык субтитров (${player.availableCaptionTracks.size} дост.)",
-            "📝 Параметры субтитров (размер: ${player.captionScalePercent}%)",
+            "📝 Стиль и положение субтитров (${prefs.captionScalePercent}% · ${NativeWebVideoPlayer.formatCaptionPositionLabel(prefs.captionPosition)})",
             "⏱ Автовыключение: $sleepTxt",
             "⚡ Скорость воспроизведения: ${String.format(Locale.US, "%.2gx", player.currentRate).replace(".00x", "x")}",
             "📺 Качество: $qualityRowLabel",
@@ -1408,7 +1408,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                         toast(if (on) "💬 Субтитры включены" else "💬 Субтитры выключены")
                     }
                     7 -> showCaptionTrackPicker(player)
-                    8 -> showCaptionScalePicker(player)
+                    8 -> showSubtitleCustomizationMenu(wf, player)
                     9 -> showSleepTimerDialog(wf)
                     10 -> showPlaybackSpeedPicker(player)
                     11 -> wf.openQualityPickerFromSettings()
@@ -1493,8 +1493,8 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         val aheadSec = player.bufferAheadMs / 1000L
         val durSec = player.currentDurationMs / 1000L
         val bufSec = player.bufferedPositionMs / 1000L
-        val bufPct = if (player.currentDurationMs > 0L) {
-            ((player.bufferedPositionMs * 100L) / player.currentDurationMs).toInt().coerceIn(0, 100)
+        val aheadPct = if (player.currentDurationMs > 0L) {
+            ((player.bufferAheadMs * 100L) / player.currentDurationMs).toInt().coerceIn(0, 100)
         } else 0
         val dropPct = if (player.totalFrames > 0L) {
             ((player.droppedFrames * 1000L) / player.totalFrames) / 10.0
@@ -1508,7 +1508,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         val msg = buildString {
             appendLine("• Качество (фактически): $resLine")
             appendLine("• Позиция: ${NativeWebVideoPlayer.formatMs(player.currentPositionMs)} / ${NativeWebVideoPlayer.formatMs(player.currentDurationMs)}")
-            appendLine("• Скачано вперёд: +${aheadSec}с (всего буфер ${bufSec}с / ${durSec}с = $bufPct%)")
+            appendLine("• Скачано вперёд: +${aheadSec}с ($aheadPct% вперёд · край буфера на ${bufSec}с / ${durSec}с)")
             appendLine("• Скорость загрузки: ${NativeWebVideoPlayer.formatSpeed(player.downloadSpeedKbps)}")
             appendLine("• Настройка предзагрузки: ${NativeWebVideoPlayer.formatPreloadLabel(prefs.bufferPreloadSeconds)}")
             appendLine("• Пропущено кадров: ${player.droppedFrames} / ${player.totalFrames} (${String.format(Locale.US, "%.1f", dropPct)}%)")
@@ -1588,24 +1588,128 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             .show()
     }
 
-    private fun showCaptionScalePicker(player: NativeWebVideoPlayer) {
-        val scales = listOf(85, 100, 115, 140, 165)
+    private fun applyUpdatedSubtitleStyle(wf: TvWatchFragment?, player: NativeWebVideoPlayer?) {
+        val spec = prefs.getSubtitleStyleSpec()
+        player?.setSubtitleStyle(spec)
+        wf?.refreshSubtitleAppearance()
+    }
+
+    private fun showSubtitleCustomizationMenu(wf: TvWatchFragment?, player: NativeWebVideoPlayer?) {
+        val items = arrayOf(
+            "↕ Положение: ${NativeWebVideoPlayer.formatCaptionPositionLabel(prefs.captionPosition)}",
+            "🔠 Размер шрифта: ${prefs.captionScalePercent}%",
+            "🎨 Цвет текста: ${NativeWebVideoPlayer.formatCaptionColorLabel(prefs.captionTextColor)}",
+            "✒ Шрифт: ${NativeWebVideoPlayer.formatCaptionFontLabel(prefs.captionFont)}",
+            "⬛ Фон подложки: ${NativeWebVideoPlayer.formatCaptionBgLabel(prefs.captionBackground)}",
+            "↺ Сбросить к мировым стандартам (Внизу · 110% · Белый)"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("📝 Настройка субтитров")
+            .setItems(items) { _, idx ->
+                when (idx) {
+                    0 -> showCaptionPositionPicker(wf, player)
+                    1 -> showCaptionScalePicker(wf, player)
+                    2 -> showCaptionColorPicker(wf, player)
+                    3 -> showCaptionFontPicker(wf, player)
+                    4 -> showCaptionBgPicker(wf, player)
+                    5 -> {
+                        prefs.captionPosition = "bottom"
+                        prefs.captionScalePercent = 110
+                        prefs.captionTextColor = "white"
+                        prefs.captionFont = "sans"
+                        prefs.captionBackground = "translucent"
+                        applyUpdatedSubtitleStyle(wf, player)
+                        toast("📝 Субтитры сброшены к мировым стандартам (внизу экрана)")
+                    }
+                }
+            }
+            .setNegativeButton("Закрыть", null)
+            .show()
+    }
+
+    private fun showCaptionPositionPicker(wf: TvWatchFragment?, player: NativeWebVideoPlayer?) {
+        val keys = listOf("bottom", "low_mid", "top")
+        val cur = prefs.captionPosition
+        val labels = keys.map { k ->
+            NativeWebVideoPlayer.formatCaptionPositionLabel(k) + if (k == cur) " ✓" else ""
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("↕ Положение субтитров")
+            .setItems(labels) { _, idx ->
+                prefs.captionPosition = keys[idx]
+                applyUpdatedSubtitleStyle(wf, player)
+                showSubtitleCustomizationMenu(wf, player)
+            }
+            .show()
+    }
+
+    private fun showCaptionScalePicker(wf: TvWatchFragment?, player: NativeWebVideoPlayer?) {
+        val scales = listOf(85, 100, 110, 125, 145, 170)
+        val cur = prefs.captionScalePercent
         val labels = scales.map { s ->
             when (s) {
                 85 -> "Мелкий (85%)"
                 100 -> "Обычный (100%)"
-                115 -> "Крупный ТВ (115%)"
-                140 -> "Очень крупный (140%)"
-                else -> "Максимальный (165%)"
-            } + if (s == player.captionScalePercent) " ✓" else ""
+                110 -> "Стандарт ТВ (110%)"
+                125 -> "Крупный (125%)"
+                145 -> "Очень крупный (145%)"
+                else -> "Максимальный (170%)"
+            } + if (s == cur) " ✓" else ""
         }.toTypedArray()
         AlertDialog.Builder(this)
-            .setTitle("📝 Размер субтитров")
+            .setTitle("🔠 Размер субтитров")
             .setItems(labels) { _, idx ->
-                val sc = scales[idx]
-                prefs.captionScalePercent = sc
-                player.setCaptionScalePercent(sc)
-                toast("📝 Размер субтитров: $sc%")
+                prefs.captionScalePercent = scales[idx]
+                applyUpdatedSubtitleStyle(wf, player)
+                showSubtitleCustomizationMenu(wf, player)
+            }
+            .show()
+    }
+
+    private fun showCaptionColorPicker(wf: TvWatchFragment?, player: NativeWebVideoPlayer?) {
+        val keys = listOf("white", "yellow", "cream", "cyan", "green")
+        val cur = prefs.captionTextColor
+        val labels = keys.map { k ->
+            NativeWebVideoPlayer.formatCaptionColorLabel(k) + if (k == cur) " ✓" else ""
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("🎨 Цвет текста субтитров")
+            .setItems(labels) { _, idx ->
+                prefs.captionTextColor = keys[idx]
+                applyUpdatedSubtitleStyle(wf, player)
+                showSubtitleCustomizationMenu(wf, player)
+            }
+            .show()
+    }
+
+    private fun showCaptionFontPicker(wf: TvWatchFragment?, player: NativeWebVideoPlayer?) {
+        val keys = listOf("sans", "condensed", "serif", "mono")
+        val cur = prefs.captionFont
+        val labels = keys.map { k ->
+            NativeWebVideoPlayer.formatCaptionFontLabel(k) + if (k == cur) " ✓" else ""
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("✒ Шрифт субтитров")
+            .setItems(labels) { _, idx ->
+                prefs.captionFont = keys[idx]
+                applyUpdatedSubtitleStyle(wf, player)
+                showSubtitleCustomizationMenu(wf, player)
+            }
+            .show()
+    }
+
+    private fun showCaptionBgPicker(wf: TvWatchFragment?, player: NativeWebVideoPlayer?) {
+        val keys = listOf("translucent", "shadow", "dark", "cinema")
+        val cur = prefs.captionBackground
+        val labels = keys.map { k ->
+            NativeWebVideoPlayer.formatCaptionBgLabel(k) + if (k == cur) " ✓" else ""
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("⬛ Фон подложки субтитров")
+            .setItems(labels) { _, idx ->
+                prefs.captionBackground = keys[idx]
+                applyUpdatedSubtitleStyle(wf, player)
+                showSubtitleCustomizationMenu(wf, player)
             }
             .show()
     }
@@ -1891,9 +1995,16 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         val btnBufPos = Button(this).apply {
             text = "📊 Панель буфера: ${NativeWebVideoPlayer.formatBufferPositionLabel(prefs.bufferInfoPosition)}"
             setOnClickListener {
-                showBufferPositionPicker { chosen ->
+                showBufferPositionPicker(watchFragment()?.webPlayer) { chosen ->
                     text = "📊 Панель буфера: ${NativeWebVideoPlayer.formatBufferPositionLabel(chosen)}"
                 }
+            }
+        }
+        val btnSubStyle = Button(this).apply {
+            text = "📝 Субтитры: ${prefs.captionScalePercent}% · ${NativeWebVideoPlayer.formatCaptionPositionLabel(prefs.captionPosition)}"
+            setOnClickListener {
+                val wf = watchFragment()
+                showSubtitleCustomizationMenu(wf, wf?.webPlayer)
             }
         }
         val btnExitApp = Button(this).apply {
@@ -1918,6 +2029,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             cbAutoRefreshRecs,
             btnPreload,
             btnBufPos,
+            btnSubStyle,
             cbAutoTts,
             cbDuck,
             cbClock,

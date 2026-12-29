@@ -71,6 +71,14 @@ class NativeWebVideoPlayer(
         val isActive: Boolean
     )
 
+    data class SubtitleStyleSpec(
+        val position: String = "bottom",
+        val scalePercent: Int = 110,
+        val textColorKey: String = "white",
+        val fontKey: String = "sans",
+        val bgKey: String = "translucent"
+    )
+
     private val mainHandler = Handler(Looper.getMainLooper())
     private val speeds = floatArrayOf(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
 
@@ -98,7 +106,9 @@ class NativeWebVideoPlayer(
         private set
     var activeCaptionLang: String = ""
         private set
-    var captionScalePercent: Int = 115
+    var captionScalePercent: Int = 110
+        private set
+    var subtitleStyle: SubtitleStyleSpec = SubtitleStyleSpec()
         private set
     var availableCaptionTracks: List<CaptionTrack> = emptyList()
         private set
@@ -714,8 +724,17 @@ class NativeWebVideoPlayer(
     }
 
     fun setCaptionScalePercent(pct: Int) {
-        captionScalePercent = pct.coerceIn(85, 180)
-        applyCaptionsCssAndTrack()
+        setSubtitleStyle(subtitleStyle.copy(scalePercent = pct.coerceIn(85, 175)))
+    }
+
+    fun setSubtitleStyle(style: SubtitleStyleSpec) {
+        subtitleStyle = style.copy(scalePercent = style.scalePercent.coerceIn(85, 175))
+        captionScalePercent = subtitleStyle.scalePercent
+        if (captionsEnabled) {
+            applyCaptionsCssAndTrack()
+        } else {
+            updateCaptionStyleCssOnly()
+        }
     }
 
     fun setAudioTrack(index: Int) {
@@ -912,19 +931,12 @@ class NativeWebVideoPlayer(
         )
     }
 
-    private fun captionCssText(wantOn: Boolean): String {
-        if (!wantOn) {
-            return ".ytp-caption-window-container, .caption-window, .captions-text { display: none !important; }"
-        }
-        val scale = captionScalePercent.coerceIn(85, 180)
-        val effScale = if (isFullscreen) scale else (scale * 0.84f).toInt().coerceAtLeast(78)
-        val bottomCss = when {
-            !isFullscreen -> "12px"
-            controlsBar.visibility == View.VISIBLE -> "108px"
-            else -> "5%"
-        }
-        return ".ytp-caption-window-container, .caption-window, .captions-text { display: block !important; visibility: visible !important; opacity: 1 !important; z-index: 10050 !important; pointer-events: none !important; } .caption-window { bottom: $bottomCss !important; top: auto !important; font-size: ${effScale}% !important; }"
-    }
+    private fun captionCssText(wantOn: Boolean): String = buildDomCaptionCss(
+        style = subtitleStyle,
+        isFullscreen = isFullscreen,
+        controlsVisible = (controlsBar.visibility == View.VISIBLE),
+        wantOn = wantOn
+    )
 
     private fun updateCaptionStyleCssOnly() {
         val cssQuoted = JSONObject.quote(captionCssText(captionsEnabled))
@@ -1708,12 +1720,13 @@ class NativeWebVideoPlayer(
             dspActive: Boolean,
             buffering: Boolean
         ): String {
-            val aheadSec = ((bufferedMs - posMs).coerceAtLeast(0L) / 1000L)
-            val bufPct = if (durMs > 0L) ((bufferedMs * 100L) / durMs).toInt().coerceIn(0, 100) else 0
+            val aheadMs = (bufferedMs - posMs).coerceAtLeast(0L)
+            val aheadSec = aheadMs / 1000L
+            val aheadPct = if (durMs > 0L) ((aheadMs * 100L) / durMs).toInt().coerceIn(0, 100) else 0
             val line1 = if (buffering) {
-                "⏳ Буфер +${aheadSec}с" + if (durMs > 0L) " ($bufPct%)" else ""
+                "⏳ Буфер +${aheadSec}с" + if (durMs > 0L) " ($aheadPct%)" else ""
             } else {
-                "📥 Буфер +${aheadSec}с" + if (durMs > 0L) " ($bufPct%)" else ""
+                "📥 Буфер +${aheadSec}с" + if (durMs > 0L) " ($aheadPct%)" else ""
             }
             val line2Parts = mutableListOf<String>()
             if (speedKbps > 0L) line2Parts += "↓ ${formatSpeed(speedKbps)}"
@@ -1744,11 +1757,12 @@ class NativeWebVideoPlayer(
             buffering: Boolean,
             holding: Boolean
         ): String {
-            val aheadSec = ((bufferedMs - posMs).coerceAtLeast(0L) / 1000L)
-            val bufPct = if (durMs > 0L) ((bufferedMs * 100L) / durMs).toInt().coerceIn(0, 100) else 0
+            val aheadMs = (bufferedMs - posMs).coerceAtLeast(0L)
+            val aheadSec = aheadMs / 1000L
+            val aheadPct = if (durMs > 0L) ((aheadMs * 100L) / durMs).toInt().coerceIn(0, 100) else 0
             val prefix = if (buffering || holding) "⏳ Буферизация" else "📥 Буфер"
             val parts = mutableListOf<String>()
-            parts += if (durMs > 0L) "$prefix +${aheadSec}с ($bufPct%)" else "$prefix +${aheadSec}с"
+            parts += if (durMs > 0L) "$prefix +${aheadSec}с ($aheadPct% вперёд)" else "$prefix +${aheadSec}с"
             if (speedKbps > 0L) parts += "↓ ${formatSpeed(speedKbps)}"
             parts += "Цель: ${formatPreloadLabel(preloadSec)}"
             if (total >= 120L && dropped > 0L) {
@@ -1758,6 +1772,110 @@ class NativeWebVideoPlayer(
                 }
             }
             return parts.joinToString(" · ")
+        }
+
+        fun resolveCaptionTextColorInt(key: String): Int = when (key) {
+            "yellow" -> 0xFFFACC15.toInt()
+            "cream" -> 0xFFFEF3C7.toInt()
+            "cyan" -> 0xFF38BDF8.toInt()
+            "green" -> 0xFF4ADE80.toInt()
+            else -> 0xFFFFFFFF.toInt()
+        }
+
+        fun resolveCaptionTextColorCss(key: String): String = when (key) {
+            "yellow" -> "#FACC15"
+            "cream" -> "#FEF3C7"
+            "cyan" -> "#38BDF8"
+            "green" -> "#4ADE80"
+            else -> "#FFFFFF"
+        }
+
+        fun resolveCaptionBgColorInt(key: String): Int = when (key) {
+            "shadow" -> 0x00000000
+            "dark" -> 0xD9000000.toInt()
+            "cinema" -> 0xB80F172A.toInt()
+            else -> 0x8C060A12.toInt()
+        }
+
+        fun resolveCaptionBgColorCss(key: String): String = when (key) {
+            "shadow" -> "transparent"
+            "dark" -> "rgba(0,0,0,0.85)"
+            "cinema" -> "rgba(15,23,42,0.72)"
+            else -> "rgba(6,10,18,0.55)"
+        }
+
+        fun resolveCaptionFontCss(key: String): String = when (key) {
+            "condensed" -> "\"Roboto Condensed\", \"Arial Narrow\", sans-serif"
+            "serif" -> "Georgia, \"Times New Roman\", serif"
+            "mono" -> "\"Roboto Mono\", monospace"
+            else -> "Roboto, \"Segoe UI\", Arial, sans-serif"
+        }
+
+        fun formatCaptionPositionLabel(key: String): String = when (key) {
+            "low_mid" -> "Чуть выше (над нижней третью)"
+            "top" -> "Сверху экрана"
+            else -> "Внизу (ниже — у кромки)"
+        }
+
+        fun formatCaptionColorLabel(key: String): String = when (key) {
+            "yellow" -> "Жёлтый (кино/ТВ)"
+            "cream" -> "Кремовый (мягкий)"
+            "cyan" -> "Голубой"
+            "green" -> "Зелёный"
+            else -> "Белый (стандарт)"
+        }
+
+        fun formatCaptionFontLabel(key: String): String = when (key) {
+            "condensed" -> "Компактный ТВ (Condensed)"
+            "serif" -> "С засечками (Serif)"
+            "mono" -> "Моноширинный"
+            else -> "Современный (Sans-Serif)"
+        }
+
+        fun formatCaptionBgLabel(key: String): String = when (key) {
+            "shadow" -> "Без фона (только тень)"
+            "dark" -> "Плотный тёмный (85%)"
+            "cinema" -> "Тёмно-синий кинотеатр"
+            else -> "Полупрозрачный (55%, Netflix)"
+        }
+
+        fun buildDomCaptionCss(
+            style: SubtitleStyleSpec,
+            isFullscreen: Boolean,
+            controlsVisible: Boolean,
+            wantOn: Boolean
+        ): String {
+            if (!wantOn) {
+                return ".ytp-caption-window-container, .caption-window, .captions-text { display: none !important; }"
+            }
+            val scale = style.scalePercent.coerceIn(85, 175)
+            val effScale = if (isFullscreen) scale else (scale * 0.86f).toInt().coerceAtLeast(78)
+            val posCss = when (style.position) {
+                "top" -> "top: 10px !important; bottom: auto !important;"
+                "low_mid" -> when {
+                    !isFullscreen -> "bottom: 28px !important; top: auto !important;"
+                    controlsVisible -> "bottom: 118px !important; top: auto !important;"
+                    else -> "bottom: 8% !important; top: auto !important;"
+                }
+                else -> when {
+                    !isFullscreen -> "bottom: 4px !important; top: auto !important;"
+                    controlsVisible -> "bottom: 98px !important; top: auto !important;"
+                    else -> "bottom: 2.5% !important; top: auto !important;"
+                }
+            }
+            val txtColor = resolveCaptionTextColorCss(style.textColorKey)
+            val bgColor = resolveCaptionBgColorCss(style.bgKey)
+            val fontCss = resolveCaptionFontCss(style.fontKey)
+            val shadowCss = if (style.bgKey == "shadow") {
+                "0 2px 6px rgba(0,0,0,0.98), 0 0 3px rgba(0,0,0,0.95)"
+            } else {
+                "0 1px 3px rgba(0,0,0,0.85)"
+            }
+            return """
+                .ytp-caption-window-container, .caption-window, .captions-text { display: block !important; visibility: visible !important; opacity: 1 !important; z-index: 10050 !important; pointer-events: none !important; }
+                .caption-window { $posCss left: 50% !important; transform: translateX(-50%) !important; max-width: 82% !important; width: auto !important; text-align: center !important; background: transparent !important; font-size: ${effScale}% !important; }
+                .ytp-caption-segment, .captions-text, .caption-visual-line, .caption-window span { color: $txtColor !important; background-color: $bgColor !important; font-family: $fontCss !important; text-shadow: $shadowCss !important; padding: 2px 8px !important; border-radius: 5px !important; line-height: 1.28 !important; font-weight: 500 !important; }
+            """.trimIndent().replace('\n', ' ')
         }
 
         fun formatMs(ms: Long): String {

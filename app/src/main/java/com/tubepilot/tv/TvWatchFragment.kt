@@ -445,7 +445,7 @@ class TvWatchFragment : Fragment() {
         watchScroll.scrollTo(0, 0)
 
         webPlayer?.apply {
-            setCaptionScalePercent(act.prefs.captionScalePercent)
+            setSubtitleStyle(act.prefs.getSubtitleStyleSpec())
             setVoiceBoost(act.prefs.voiceBoostEnabled)
             setStableVolume(act.prefs.stableVolumeEnabled)
             setAutonavEnabled(act.prefs.watchAutoplayNext)
@@ -592,6 +592,10 @@ class TvWatchFragment : Fragment() {
         }
     }
 
+    fun refreshSubtitleAppearance() {
+        syncSubtitleOverlay(webPlayer?.currentPositionMs ?: 0L)
+    }
+
     private fun syncSubtitleOverlay(posMs: Long) {
         if (!::tvSubtitlesOverlay.isInitialized) return
         val player = webPlayer ?: return
@@ -606,14 +610,49 @@ class TvWatchFragment : Fragment() {
             return
         }
         val dm = resources.displayMetrics
-        val baseSp = 15.5f * (player.captionScalePercent / 100f)
+        val style = player.subtitleStyle
+        val baseSp = 15.0f * (style.scalePercent / 100f)
         tvSubtitlesOverlay.textSize = baseSp.coerceIn(13f, 28f)
-        val wantBottomDp = if (player.isFullscreen && controlsBar.visibility == View.VISIBLE) 92 else 14
-        val lp = tvSubtitlesOverlay.layoutParams as? android.widget.FrameLayout.LayoutParams
+        tvSubtitlesOverlay.setTextColor(NativeWebVideoPlayer.resolveCaptionTextColorInt(style.textColorKey))
+        tvSubtitlesOverlay.typeface = when (style.fontKey) {
+            "condensed" -> android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.NORMAL)
+            "serif" -> android.graphics.Typeface.SERIF
+            "mono" -> android.graphics.Typeface.MONOSPACE
+            else -> android.graphics.Typeface.SANS_SERIF
+        }
+        val bgColor = NativeWebVideoPlayer.resolveCaptionBgColorInt(style.bgKey)
+        val bgDrawable = android.graphics.drawable.GradientDrawable().apply {
+            cornerRadius = 6f * dm.density
+            setColor(bgColor)
+        }
+        tvSubtitlesOverlay.background = bgDrawable
+        val padH = (12 * dm.density).toInt()
+        val padV = (4 * dm.density).toInt()
+        tvSubtitlesOverlay.setPadding(padH, padV, padH, padV)
+        if (style.bgKey == "shadow") {
+            tvSubtitlesOverlay.setShadowLayer(4.5f * dm.density, 0f, 1.5f * dm.density, 0xFF000000.toInt())
+        } else {
+            tvSubtitlesOverlay.setShadowLayer(2.0f * dm.density, 0f, 1.0f * dm.density, 0xCC000000.toInt())
+        }
+
+        val lp = tvSubtitlesOverlay.layoutParams as? FrameLayout.LayoutParams
         if (lp != null) {
-            val targetPx = (wantBottomDp * dm.density).toInt()
-            if (lp.bottomMargin != targetPx) {
-                lp.bottomMargin = targetPx
+            val wantGravity = if (style.position == "top") {
+                android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL
+            } else {
+                android.view.Gravity.BOTTOM or android.view.Gravity.CENTER_HORIZONTAL
+            }
+            val wantTopPx = if (style.position == "top") (8 * dm.density).toInt() else 0
+            val wantBotDp = when (style.position) {
+                "top" -> 0
+                "low_mid" -> if (player.isFullscreen && controlsBar.visibility == View.VISIBLE) 108 else 26
+                else -> if (player.isFullscreen && controlsBar.visibility == View.VISIBLE) 92 else 4
+            }
+            val wantBotPx = (wantBotDp * dm.density).toInt()
+            if (lp.gravity != wantGravity || lp.topMargin != wantTopPx || lp.bottomMargin != wantBotPx) {
+                lp.gravity = wantGravity
+                lp.topMargin = wantTopPx
+                lp.bottomMargin = wantBotPx
                 tvSubtitlesOverlay.layoutParams = lp
             }
         }
