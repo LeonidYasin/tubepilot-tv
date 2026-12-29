@@ -131,10 +131,11 @@ object TvActiveCardTracker {
         val grid = findOwningGrid(cardContainer) ?: return
         val activeGrid = activeGridRef?.get()
         val cols = activeGridCols.coerceAtLeast(1)
+        val effPos = if (position >= 0) position else (grid as? RecyclerView)?.getChildAdapterPosition(cardContainer) ?: -1
         val isActive = when {
             activeGrid !== grid -> false
             grid is HorizontalGridView -> true
-            grid is RecyclerView -> activeGridRowIndex >= 0 && position >= 0 && (position / cols) == activeGridRowIndex
+            grid is RecyclerView -> activeGridRowIndex >= 0 && effPos >= 0 && (effPos / cols) == activeGridRowIndex
             else -> false
         }
         setCardStripActive(cardContainer, isActive)
@@ -239,6 +240,7 @@ class TvVideoCardPresenter(
         if (showTopEssenceStrip) {
             val pos = (root.parent as? androidx.recyclerview.widget.RecyclerView)?.getChildAdapterPosition(root) ?: -1
             TvActiveCardTracker.syncNewlyBoundCard(root, pos)
+            root.post { TvActiveCardTracker.syncNewlyBoundCard(root, -1) }
         }
     }
 

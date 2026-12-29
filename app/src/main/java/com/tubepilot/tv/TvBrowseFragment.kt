@@ -17,6 +17,7 @@ import androidx.leanback.widget.ClassPresenterSelector
 import androidx.leanback.widget.FocusHighlight
 import androidx.leanback.widget.HeaderItem
 import androidx.leanback.widget.HorizontalGridView
+import androidx.leanback.widget.ItemBridgeAdapter
 import androidx.leanback.widget.ListRow
 import androidx.leanback.widget.ListRowPresenter
 import androidx.leanback.widget.OnItemViewClickedListener
@@ -221,11 +222,10 @@ class TvBrowseFragment : BrowseSupportFragment() {
             rowItem.setOnClickListener {
                 when {
                     spec.actionId == ACT_REFRESH -> {
-                        setRailExpanded(false)
                         handleAction(ACT_REFRESH)
                         activeRowId = ROW_HOME
                         selectRowById(ROW_HOME)
-                        focusRightRowsArea()
+                        focusRightRowsArea(collapseRail = true)
                     }
                     spec.actionId != null -> {
                         setRailExpanded(false)
@@ -235,8 +235,7 @@ class TvBrowseFragment : BrowseSupportFragment() {
                         activeRowId = spec.rowId
                         selectRowById(spec.rowId)
                         refreshRowOnEnter(spec.rowId)
-                        setRailExpanded(false)
-                        focusRightRowsArea()
+                        focusRightRowsArea(collapseRail = true)
                     }
                 }
             }
@@ -262,7 +261,13 @@ class TvBrowseFragment : BrowseSupportFragment() {
     }
 
     private fun setRailExpanded(expanded: Boolean) {
-        if (!::leftRailPanel.isInitialized || isRailExpanded == expanded) return
+        if (!::leftRailPanel.isInitialized) return
+        leftRailPanel.descendantFocusability = if (expanded) {
+            ViewGroup.FOCUS_AFTER_DESCENDANTS
+        } else {
+            ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        }
+        if (isRailExpanded == expanded) return
         isRailExpanded = expanded
         val dp = resources.displayMetrics.density
         val lp = leftRailPanel.layoutParams
@@ -316,16 +321,68 @@ class TvBrowseFragment : BrowseSupportFragment() {
         railItemViews.getOrNull(idx)?.requestFocus()
     }
 
-    private fun focusRightRowsArea() {
-        val vGrid = rowsSupportFragment?.verticalGridView
-        vGrid?.post {
-            val selPos = vGrid.selectedPosition.coerceAtLeast(0)
-            val vh = vGrid.findViewHolderForAdapterPosition(selPos) as? ListRowPresenter.ViewHolder
-            val rowGrid = vh?.gridView
-            if (rowGrid != null && (rowGrid.adapter?.itemCount ?: 0) > 0) {
+    private fun resolveRowGridAndCol(focused: View?): Pair<HorizontalGridView?, Int> {
+        var cur: Any? = focused
+        var directRowGrid: HorizontalGridView? = null
+        while (cur is View) {
+            if (cur is HorizontalGridView) {
+                directRowGrid = cur
+                break
+            }
+            cur = cur.parent
+        }
+        if (directRowGrid != null) {
+            var itemChild: View? = focused
+            while (itemChild != null && itemChild.parent !== directRowGrid) {
+                itemChild = itemChild.parent as? View
+            }
+            val pos = if (itemChild != null) directRowGrid.getChildAdapterPosition(itemChild) else -1
+            val effectivePos = if (pos >= 0) pos else directRowGrid.selectedPosition
+            return directRowGrid to effectivePos
+        }
+
+        val vGrid = rowsSupportFragment?.verticalGridView ?: return null to -1
+        val selPos = vGrid.selectedPosition
+        if (selPos < 0) return null to -1
+        val bridgeVh = vGrid.findViewHolderForAdapterPosition(selPos) as? ItemBridgeAdapter.ViewHolder
+        val rowVh = bridgeVh?.viewHolder as? ListRowPresenter.ViewHolder
+        val rowGrid = rowVh?.gridView as? HorizontalGridView
+        return rowGrid to (rowGrid?.selectedPosition ?: -1)
+    }
+
+    private fun focusRightRowsAreaNow(collapseRail: Boolean): Boolean {
+        val vGrid = rowsSupportFragment?.verticalGridView ?: run {
+            if (collapseRail) setRailExpanded(false)
+            return false
+        }
+        val selPos = vGrid.selectedPosition.coerceAtLeast(0)
+        val bridgeVh = vGrid.findViewHolderForAdapterPosition(selPos) as? ItemBridgeAdapter.ViewHolder
+        val rowVh = bridgeVh?.viewHolder as? ListRowPresenter.ViewHolder
+        val rowGrid = rowVh?.gridView
+        val focusedOk = if (rowGrid != null && (rowGrid.adapter?.itemCount ?: 0) > 0) {
+            val colPos = rowGrid.selectedPosition.coerceAtLeast(0)
+            val cardView = rowGrid.findViewHolderForAdapterPosition(colPos)?.itemView
+            val cardMain = cardView?.findViewById<View>(R.id.tvVideoCardMain)
+            (cardMain != null && cardMain.isFocusable && cardMain.requestFocus()) ||
+                (cardView != null && cardView.requestFocus()) ||
                 rowGrid.requestFocus()
-            } else {
-                vGrid.requestFocus()
+        } else {
+            vGrid.requestFocus()
+        }
+        if (collapseRail) setRailExpanded(false)
+        return focusedOk
+    }
+
+    private fun focusRightRowsArea(collapseRail: Boolean = false) {
+        val vGrid = rowsSupportFragment?.verticalGridView
+        if (vGrid == null) {
+            if (collapseRail) setRailExpanded(false)
+            return
+        }
+        if (focusRightRowsAreaNow(collapseRail)) return
+        vGrid.post {
+            if (isAdded) {
+                focusRightRowsAreaNow(collapseRail)
             }
         }
     }
@@ -337,8 +394,7 @@ class TvBrowseFragment : BrowseSupportFragment() {
             val idx = railItemViews.indexOf(focused)
             return when (event.keyCode) {
                 KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    setRailExpanded(false)
-                    focusRightRowsArea()
+                    focusRightRowsArea(collapseRail = true)
                     true
                 }
                 KeyEvent.KEYCODE_DPAD_LEFT -> true
@@ -354,24 +410,20 @@ class TvBrowseFragment : BrowseSupportFragment() {
             }
         }
         if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
-            val vGrid = rowsSupportFragment?.verticalGridView
-            val selPos = vGrid?.selectedPosition ?: -1
-            val vh = if (selPos >= 0) vGrid?.findViewHolderForAdapterPosition(selPos) as? ListRowPresenter.ViewHolder else null
-            val rowGrid = vh?.gridView as? HorizontalGridView
+            val (rowGrid, colPos) = resolveRowGridAndCol(focused)
             val itemCount = rowGrid?.adapter?.itemCount ?: 0
-            val colPos = rowGrid?.selectedPosition ?: -1
-            if (itemCount == 0 || colPos <= 0) {
+            if (rowGrid == null || itemCount == 0 || colPos <= 0) {
                 expandAndFocusRail()
                 return true
             }
+            return false
         }
         return false
     }
 
     fun handleBack(): Boolean {
         if (isRailExpanded || isFocusInsideRail()) {
-            setRailExpanded(false)
-            focusRightRowsArea()
+            focusRightRowsArea(collapseRail = true)
             return true
         }
         return false
