@@ -512,10 +512,10 @@ class TvWatchFragment : Fragment() {
                         if (activeVideo?.videoId == item.videoId) {
                             activeCues = tr.cues
                             if (captionOverlayCues.isEmpty()) {
-                                captionOverlayCues = tr.cues
+                                captionOverlayCues = SubtitleCueMatcher.buildDisplayCues(tr.cues)
                                 captionOverlayLang = tr.language.ifBlank { act.prefs.liveTtsTargetLang }
                             }
-                            webPlayer?.setPreferNativeOverlayCaptions(captionOverlayCues.isNotEmpty() || activeCues.isNotEmpty())
+                            webPlayer?.setPreferNativeOverlayCaptions(captionOverlayCues.isNotEmpty())
                             syncSubtitleOverlay(webPlayer?.currentPositionMs ?: 0L)
                         }
                     }
@@ -561,9 +561,9 @@ class TvWatchFragment : Fragment() {
         }
         val targetLang = langCode.ifBlank { act.prefs.liveTtsTargetLang }.lowercase()
         if (targetLang == act.prefs.liveTtsTargetLang.lowercase() && activeCues.isNotEmpty()) {
-            captionOverlayCues = activeCues
+            captionOverlayCues = SubtitleCueMatcher.buildDisplayCues(activeCues)
             captionOverlayLang = targetLang
-            webPlayer?.setPreferNativeOverlayCaptions(true)
+            webPlayer?.setPreferNativeOverlayCaptions(captionOverlayCues.isNotEmpty())
             syncSubtitleOverlay(webPlayer?.currentPositionMs ?: 0L)
             return
         }
@@ -588,9 +588,9 @@ class TvWatchFragment : Fragment() {
                 )
             }
             if (tr.ok && activeVideo?.videoId == vid.videoId) {
-                captionOverlayCues = tr.cues
+                captionOverlayCues = SubtitleCueMatcher.buildDisplayCues(tr.cues)
                 captionOverlayLang = targetLang
-                webPlayer?.setPreferNativeOverlayCaptions(tr.cues.isNotEmpty())
+                webPlayer?.setPreferNativeOverlayCaptions(captionOverlayCues.isNotEmpty())
                 syncSubtitleOverlay(webPlayer?.currentPositionMs ?: 0L)
             }
         }
@@ -634,9 +634,9 @@ class TvWatchFragment : Fragment() {
         val padV = if (style.bgKey == "shadow") (2 * dm.density).toInt() else (4 * dm.density).toInt()
         tvSubtitlesOverlay.setPadding(padH, padV, padH, padV)
         val boxW = if (::playerBox.isInitialized && playerBox.width > 0) playerBox.width else dm.widthPixels
-        val maxSubW = if (player.isFullscreen) (boxW * 0.78f).toInt() else (boxW * 0.60f).toInt()
+        val maxSubW = if (player.isFullscreen) (boxW * 0.82f).toInt() else (boxW * 0.65f).toInt()
         tvSubtitlesOverlay.maxWidth = maxSubW.coerceAtLeast((240 * dm.density).toInt())
-        tvSubtitlesOverlay.maxLines = 2
+        tvSubtitlesOverlay.maxLines = 3
         if (style.bgKey == "shadow") {
             tvSubtitlesOverlay.setShadowLayer(4.5f * dm.density, 0f, 1.5f * dm.density, 0xFF000000.toInt())
         } else {

@@ -756,4 +756,20 @@ class NativeYouTubeTest {
         )
         assertTrue(hiddenDomCss.contains("display: none !important"))
     }
+
+    @Test
+    fun displaySubtitleCuesKeepWholeSentencesInBalancedTwoLines() {
+        val raw = listOf(
+            SubtitleCueMatcher.CueSegment(1000L, 4200L, "стоит проверять. Если вы, как скот в стойле, будете принимать всё на веру, то проиграете.")
+        )
+        val display = SubtitleCueMatcher.buildDisplayCues(raw, maxBlockChars = 112)
+        assertEquals(2, display.size)
+        assertEquals("стоит проверять.", display[0].text)
+        assertTrue(display[1].text.startsWith("Если вы, как скот"))
+        assertTrue(display[1].text.contains("\n"))
+        assertTrue(display[1].text.endsWith("то проиграете."))
+        // Ensure first line does not end with a dangling preposition like " в"
+        val line1 = display[1].text.substringBefore("\n")
+        assertFalse(line1.endsWith(" в"))
+    }
 }

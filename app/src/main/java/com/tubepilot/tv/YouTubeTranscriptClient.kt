@@ -75,17 +75,52 @@ object YouTubeTranscriptClient {
         val rawCues = mutableListOf<SubtitleCueMatcher.CueSegment>()
         for (i in 0 until events.length()) {
             val ev = events.optJSONObject(i) ?: continue
-            val startMs = ev.optLong("tStartMs", -1L)
-            if (startMs < 0L) continue
+            val evStartMs = ev.optLong("tStartMs", -1L)
+            if (evStartMs < 0L) continue
             val durMs = ev.optLong("dDurationMs", 2400L).coerceAtLeast(600L)
+            val evEndMs = evStartMs + durMs
             val segs = ev.optJSONArray("segs") ?: continue
+
+            var curStartMs = evStartMs
             val sb = StringBuilder()
             for (j in 0 until segs.length()) {
-                sb.append(segs.optJSONObject(j)?.optString("utf8").orEmpty())
+                val segObj = segs.optJSONObject(j) ?: continue
+                val utf8 = segObj.optString("utf8").replace('\n', ' ').replace('\r', ' ')
+                if (utf8.isEmpty()) continue
+                val offMs = segObj.optLong("tOffsetMs", -1L)
+                val segTimeMs = if (offMs >= 0L) (evStartMs + offMs).coerceIn(evStartMs, evEndMs) else curStartMs
+
+                val trimmedSoFar = sb.toString().trim()
+                val endsWithSentence = trimmedSoFar.isNotEmpty() &&
+                    (trimmedSoFar.endsWith(".") || trimmedSoFar.endsWith("!") || trimmedSoFar.endsWith("?")) &&
+                    !trimmedSoFar.endsWith("т.е.") && !trimmedSoFar.endsWith("т.д.") &&
+                    !(trimmedSoFar.length >= 2 && trimmedSoFar[trimmedSoFar.length - 2].isDigit())
+                if (endsWithSentence && utf8.trim().isNotEmpty()) {
+                    val cleanPart = SubtitleCueMatcher.cleanCueText(sb.toString())
+                    if (cleanPart.isNotBlank()) {
+                        val partEnd = segTimeMs.coerceAtLeast(curStartMs + 500L)
+                        rawCues += SubtitleCueMatcher.CueSegment(curStartMs, partEnd, cleanPart)
+                    }
+                    sb.setLength(0)
+                    curStartMs = segTimeMs
+                }
+
+                if (sb.isNotEmpty() && !sb.last().isWhitespace() && !utf8.first().isWhitespace()) {
+                    val prevCh = sb.last()
+                    val nextCh = utf8.first()
+                    if ((prevCh in charArrayOf('.', ',', '!', '?', ':', ';') || offMs > 0L) && nextCh.isLetterOrDigit()) {
+                        sb.append(' ')
+                    }
+                }
+                sb.append(utf8)
             }
-            val clean = SubtitleCueMatcher.cleanCueText(sb.toString())
-            if (clean.isNotBlank()) {
-                rawCues += SubtitleCueMatcher.CueSegment(startMs, startMs + durMs, clean)
+            val tailClean = SubtitleCueMatcher.cleanCueText(sb.toString())
+            if (tailClean.isNotBlank()) {
+                rawCues += SubtitleCueMatcher.CueSegment(
+                    curStartMs,
+                    evEndMs.coerceAtLeast(curStartMs + 600L),
+                    tailClean
+                )
             }
         }
         return SubtitleCueMatcher.mergeSegments(rawCues, alreadyCleaned = true)
