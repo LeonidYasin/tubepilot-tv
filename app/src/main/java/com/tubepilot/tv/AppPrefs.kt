@@ -195,24 +195,35 @@ class AppPrefs(context: Context) {
         set(value) = prefs.edit().putString("tunxbox_url", value.trim().trimEnd('/')).apply()
 
     var tunXboxToken: String
-        get() = normalizeBearerToken(prefs.getString("tunxbox_token", "") ?: "")
-        set(value) = prefs.edit().putString("tunxbox_token", normalizeBearerToken(value)).apply()
+        get() = normalizeTunXboxToken(prefs.getString("tunxbox_token", "") ?: "")
+        set(value) = prefs.edit().putString("tunxbox_token", normalizeTunXboxToken(value)).apply()
 
     companion object {
-        private val HEX_64_TOKEN_RE = Regex("\\b([0-9a-fA-F]{64})\\b")
+        private val HEX_64_TOKEN_RE = Regex("(?<![a-zA-Z0-9_-])([0-9a-fA-F]{64})(?![a-zA-Z0-9_-])")
 
-        fun normalizeBearerToken(raw: String): String {
-            val trimmed = raw.trim()
-            HEX_64_TOKEN_RE.find(trimmed)?.groupValues?.getOrNull(1)?.let { hex ->
-                return hex.lowercase()
-            }
-            return trimmed
+        /** Normalizes LLM/STT API keys (`sk-or-v1-...`, `gsk_...`, `sk-...`) while preserving prefixes intact. */
+        fun normalizeApiKey(raw: String): String {
+            return raw
+                .replace(Regex("[\\r\\n]+"), "")
+                .trim()
                 .removePrefix("Authorization:")
                 .trim()
                 .replace(Regex("^Bearer\\s+", RegexOption.IGNORE_CASE), "")
                 .trim()
                 .trim('"', '\'')
         }
+
+        /** Normalizes TunXBox / OTA 64-hex tokens (safe for extracting hex from Remote Diagnostics text). */
+        fun normalizeTunXboxToken(raw: String): String {
+            val cleaned = normalizeApiKey(raw)
+            HEX_64_TOKEN_RE.find(cleaned)?.groupValues?.getOrNull(1)?.let { hex ->
+                return hex.lowercase()
+            }
+            return cleaned
+        }
+
+        /** Preserves `sk-or-v1-...` prefixes (because `-` fails lookbehind) while supporting TunXBox JSON clipboard snippets. */
+        fun normalizeBearerToken(raw: String): String = normalizeTunXboxToken(raw)
     }
 
     var apiBaseUrl: String
@@ -220,8 +231,8 @@ class AppPrefs(context: Context) {
         set(value) = prefs.edit().putString("api_base_url", value.trim().trimEnd('/')).apply()
 
     var apiKey: String
-        get() = prefs.getString("api_key", "") ?: ""
-        set(value) = prefs.edit().putString("api_key", value.trim()).apply()
+        get() = normalizeApiKey(prefs.getString("api_key", "") ?: "")
+        set(value) = prefs.edit().putString("api_key", normalizeApiKey(value)).apply()
 
     var apiModel: String
         get() = prefs.getString("api_model", "gpt-4o-mini") ?: "gpt-4o-mini"
@@ -236,8 +247,8 @@ class AppPrefs(context: Context) {
         set(value) = prefs.edit().putString("stt_base_url", value.trim().trimEnd('/')).apply()
 
     var sttApiKey: String
-        get() = normalizeBearerToken(prefs.getString("stt_api_key", "") ?: "")
-        set(value) = prefs.edit().putString("stt_api_key", normalizeBearerToken(value)).apply()
+        get() = normalizeApiKey(prefs.getString("stt_api_key", "") ?: "")
+        set(value) = prefs.edit().putString("stt_api_key", normalizeApiKey(value)).apply()
 
     var sttModel: String
         get() = prefs.getString("stt_model", "")?.trim() ?: ""
@@ -482,18 +493,18 @@ class AppPrefs(context: Context) {
 
     var debugToken: String
         get() = ensureDebugToken()
-        set(value) = prefs.edit().putString("debug_token", normalizeBearerToken(value)).apply()
+        set(value) = prefs.edit().putString("debug_token", normalizeTunXboxToken(value)).apply()
 
     var lastTvPeerUrl: String
         get() = prefs.getString("last_tv_peer_url", "") ?: ""
         set(value) = prefs.edit().putString("last_tv_peer_url", value.trim().trimEnd('/')).apply()
 
     var lastTvPeerToken: String
-        get() = normalizeBearerToken(prefs.getString("last_tv_peer_token", "") ?: "")
-        set(value) = prefs.edit().putString("last_tv_peer_token", normalizeBearerToken(value)).apply()
+        get() = normalizeTunXboxToken(prefs.getString("last_tv_peer_token", "") ?: "")
+        set(value) = prefs.edit().putString("last_tv_peer_token", normalizeTunXboxToken(value)).apply()
 
     fun ensureDebugToken(): String {
-        val existing = normalizeBearerToken(prefs.getString("debug_token", "") ?: "")
+        val existing = normalizeTunXboxToken(prefs.getString("debug_token", "") ?: "")
         if (existing.isNotBlank()) return existing
         val bytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
         val generated = bytes.joinToString("") { "%02x".format(it.toInt() and 255) }

@@ -1680,7 +1680,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         targetEt: EditText? = activeDialogEditText?.get(),
         title: String = "📱 Ввести / надиктовать с телефона",
         message: String = "Отсканируйте QR телефоном — текст с клавиатуры, буфера обмена или микрофона смартфона сразу вставится в поле ввода.",
-        normalizeAsToken: Boolean = false,
+        normalizeMode: String = "text",
         onReceived: () -> Unit = {}
     ) {
         if (!prefs.debugAllowLan) {
@@ -1697,12 +1697,16 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         var qrDlg: AlertDialog? = null
         activeDialogEditText = targetEt?.let { java.lang.ref.WeakReference(it) }
         activeDialogTextCallback = { raw ->
-            val clean = if (normalizeAsToken) AppPrefs.normalizeBearerToken(raw) else raw.trim()
+            val clean = when (normalizeMode) {
+                "tun" -> AppPrefs.normalizeTunXboxToken(raw)
+                "apikey" -> AppPrefs.normalizeApiKey(raw)
+                else -> raw.trim()
+            }
             if (clean.isNotBlank()) {
                 targetEt?.setText(clean)
                 targetEt?.setSelection(clean.length)
                 onReceived()
-                toast("✅ Получено с телефона (${clean.take(6)}…)")
+                toast("✅ Получено с телефона (${clean.take(10)}… · ${clean.length} симв.)")
                 qrDlg?.dismiss()
             }
         }
@@ -1721,22 +1725,24 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
     private fun buildKeyEntryButtons(
         targetEt: EditText,
         label: String,
+        isTunToken: Boolean = false,
         onAfterPaste: () -> Unit = {}
     ): List<Button> {
+        val normMode = if (isTunToken) "tun" else "apikey"
         val btnPaste = Button(this).apply {
             text = "📋 Вставить $label из буфера ТВ"
             isFocusable = true
             setOnClickListener {
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                 val raw = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString().orEmpty()
-                val parsed = AppPrefs.normalizeBearerToken(raw)
+                val parsed = if (isTunToken) AppPrefs.normalizeTunXboxToken(raw) else AppPrefs.normalizeApiKey(raw)
                 if (parsed.isBlank()) {
                     toast("Буфер обмена ТВ пуст — скопируйте ключ или используйте кнопку QR ниже")
                 } else {
                     targetEt.setText(parsed)
                     targetEt.setSelection(parsed.length)
                     onAfterPaste()
-                    toast("✅ $label вставлен (${parsed.take(6)}…)")
+                    toast("✅ $label вставлен (${parsed.take(10)}… · ${parsed.length} симв.)")
                 }
             }
         }
@@ -1748,7 +1754,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                     targetEt = targetEt,
                     title = "📱 $label с телефона",
                     message = "Отсканируйте QR телефоном, вставьте ключ из буфера смартфона и нажмите «Вставить ключ на ТВ» — окно закроется само и ключ появится в настройках.",
-                    normalizeAsToken = true,
+                    normalizeMode = normMode,
                     onReceived = onAfterPaste
                 )
             }
@@ -2529,6 +2535,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                 )
                 toast("✅ Распознано ${segs.size} фраз ($rangeTxt) — добавлено в субтитры!")
             }.onFailure { err ->
+                TelemetryLogBuffer.record("STT", "Ошибка STT: ${err.message}", isError = true)
                 AlertDialog.Builder(this@TvMainActivity)
                     .setTitle("Ошибка облачного STT")
                     .setMessage(err.message ?: "Неизвестная ошибка")
@@ -2695,7 +2702,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             isFocusable = true
             isFocusableInTouchMode = true
         }
-        val tunKeyButtons = buildKeyEntryButtons(etTunToken, "TunXBox токен") {
+        val tunKeyButtons = buildKeyEntryButtons(etTunToken, "TunXBox токен", isTunToken = true) {
             if (etTunUrl.text.toString().isBlank()) etTunUrl.setText("http://127.0.0.1:8766")
         }
         val etApiUrl = EditText(this).apply { hint = "API Base URL"; setText(prefs.apiBaseUrl) }

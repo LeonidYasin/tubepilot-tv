@@ -891,4 +891,15 @@ class NativeYouTubeTest {
         assertEquals(1, htmlCat.translationLanguages.size)
         assertEquals("fr", htmlCat.translationLanguages[0].langCode)
     }
+
+    @Test
+    fun apiKeyNormalizationNeverTruncatesOpenRouterPrefixAndSidxParsesSegment() {
+        val openRouterKey = "sk-or-v1-" + "a1b2c3d4".repeat(8)
+        assertEquals(openRouterKey, AppPrefs.normalizeApiKey("  Bearer $openRouterKey \n"))
+        assertEquals(openRouterKey, AppPrefs.normalizeBearerToken(openRouterKey))
+
+        val hex64 = "deadbeef".repeat(8)
+        assertEquals(hex64, AppPrefs.normalizeTunXboxToken("Token: $hex64"))
+        assertEquals(openRouterKey, AppPrefs.normalizeTunXboxToken(openRouterKey))
+    }
 }

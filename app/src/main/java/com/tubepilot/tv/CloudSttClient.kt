@@ -197,6 +197,7 @@ object CloudSttClient {
         langHint: String = "ru",
         onStatus: (String) -> Unit = {}
     ): Result<List<SubtitleCueMatcher.CueSegment>> = withContext(Dispatchers.IO) {
+        val rawSrcFile = File(cacheDir, "stt_raw_${videoId}_${gap.startMs / 1000L}.m4a")
         val m4aFile = File(cacheDir, "stt_${videoId}_${gap.startMs / 1000L}.m4a")
         val wavFile = File(cacheDir, "stt_${videoId}_${gap.startMs / 1000L}.wav")
         try {
@@ -204,7 +205,7 @@ object CloudSttClient {
             require(cleanBase.startsWith("http://") || cleanBase.startsWith("https://")) {
                 "Укажите корректный STT Base URL в Настройках."
             }
-            val cleanKey = AppPrefs.normalizeBearerToken(sttApiKey)
+            val cleanKey = AppPrefs.normalizeApiKey(sttApiKey)
             val isLocal = DirectApiClient.isLocalOrPrivateUrl(cleanBase)
             if (!isLocal) {
                 require(cleanKey.isNotBlank()) {
@@ -213,42 +214,46 @@ object CloudSttClient {
             }
             val isOpenRouter = cleanBase.contains("openrouter.ai", ignoreCase = true)
 
+            val sttHttp = http.newBuilder()
+                .connectTimeout(25, TimeUnit.SECONDS)
+                .readTimeout(90, TimeUnit.SECONDS)
+                .writeTimeout(60, TimeUnit.SECONDS)
+                .build()
+
             onStatus("🎵 Получаю аудиопоток (${formatTimeMs(gap.startMs)}–${formatTimeMs(gap.endMs)})...")
-            val resolved = YouTubeStreamResolver.fetchFromInnertube(http, videoId).getOrElse {
+            val resolved = YouTubeStreamResolver.fetchFromInnertube(sttHttp, videoId).getOrElse {
                 error("Не удалось получить аудиопоток YouTube для $videoId: ${it.message}")
             }
             val audioUrl = resolved.audio?.url?.takeIf { it.startsWith("http") }
                 ?: resolved.progressiveUrl?.takeIf { it.startsWith("http") }
                 ?: error("Прямая аудиодорожка (m4a) недоступна.")
 
-            onStatus("✂ Извлекаю фрагмент речи ${formatTimeMs(gap.startMs)}–${formatTimeMs(gap.endMs)}...")
-            extractM4aSlice(audioUrl, gap.startMs, gap.endMs, m4aFile)
-            require(m4aFile.exists() && m4aFile.length() > 512L) {
-                "Фрагмент аудио получился пустым."
+            onStatus("✂ Скачиваю фрагмент речи ${formatTimeMs(gap.startMs)}–${formatTimeMs(gap.endMs)}...")
+            val isSidxClip = downloadAudioClipToLocalFile(sttHttp, audioUrl, gap.startMs, gap.endMs, rawSrcFile)
+            require(rawSrcFile.exists() && rawSrcFile.length() > 1024L) {
+                "Не удалось скачать фрагмент аудио с сервера YouTube."
             }
+
+            onStatus("🎞 Готовлю аудиофайл (${rawSrcFile.length() / 1024L} КБ)...")
+            extractM4aSliceFromLocalFile(rawSrcFile, isSidxClip, gap.startMs, gap.endMs, m4aFile)
+            val preparedM4a = if (m4aFile.exists() && m4aFile.length() > 512L) m4aFile else rawSrcFile
 
             val uploadFile: File
             val audioExt: String
             if (isOpenRouter) {
                 onStatus("🔄 Декодирую аудио в WAV (16 кГц) для облачного STT...")
-                val decoded = runCatching { decodeAudioFileTo16kMonoWav(m4aFile, wavFile) }.getOrDefault(false)
+                val decoded = runCatching { decodeAudioFileTo16kMonoWav(preparedM4a, wavFile) }.getOrDefault(false)
                 if (decoded && wavFile.exists() && wavFile.length() > 1024L) {
                     uploadFile = wavFile
                     audioExt = "wav"
                 } else {
-                    uploadFile = m4aFile
+                    uploadFile = preparedM4a
                     audioExt = "mp3"
                 }
             } else {
-                uploadFile = m4aFile
+                uploadFile = preparedM4a
                 audioExt = "m4a"
             }
-
-            val sttHttp = http.newBuilder()
-                .connectTimeout(25, TimeUnit.SECONDS)
-                .readTimeout(90, TimeUnit.SECONDS)
-                .writeTimeout(60, TimeUnit.SECONDS)
-                .build()
 
             val sizeKb = uploadFile.length() / 1024L
             val effModel = sttModel.trim().ifBlank {
@@ -284,19 +289,166 @@ object CloudSttClient {
             }
             Result.success(cues)
         } catch (t: Throwable) {
+            onStatus("Ошибка STT: ${t.message ?: t.javaClass.simpleName}")
             Result.failure(t)
         } finally {
+            runCatching { rawSrcFile.delete() }
             runCatching { m4aFile.delete() }
             runCatching { wavFile.delete() }
         }
     }
 
-    private fun extractM4aSlice(audioUrl: String, startMs: Long, endMs: Long, outFile: File) {
+    data class SidxSlice(
+        val moovEnd: Int,
+        val rangeStart: Long,
+        val rangeEnd: Long
+    )
+
+    private fun readUInt16BE(b: ByteArray, off: Int): Int =
+        ((b[off].toInt() and 0xFF) shl 8) or (b[off + 1].toInt() and 0xFF)
+
+    private fun readUInt32BE(b: ByteArray, off: Int): Long =
+        ((b[off].toLong() and 0xFFL) shl 24) or
+            ((b[off + 1].toLong() and 0xFFL) shl 16) or
+            ((b[off + 2].toLong() and 0xFFL) shl 8) or
+            (b[off + 3].toLong() and 0xFFL)
+
+    private fun readUInt64BE(b: ByteArray, off: Int): Long =
+        (readUInt32BE(b, off) shl 32) or readUInt32BE(b, off + 4)
+
+    fun parseSidxByteRange(headerBytes: ByteArray, startMs: Long, endMs: Long): SidxSlice? {
+        var sidxTypeIdx = -1
+        for (i in 4..(headerBytes.size - 32)) {
+            if (headerBytes[i] == 's'.code.toByte() &&
+                headerBytes[i + 1] == 'i'.code.toByte() &&
+                headerBytes[i + 2] == 'd'.code.toByte() &&
+                headerBytes[i + 3] == 'x'.code.toByte()
+            ) {
+                sidxTypeIdx = i
+                break
+            }
+        }
+        if (sidxTypeIdx < 4) return null
+        val boxStart = sidxTypeIdx - 4
+        val boxSize = readUInt32BE(headerBytes, boxStart)
+        val version = headerBytes[sidxTypeIdx + 4].toInt() and 0xFF
+        val timescale = readUInt32BE(headerBytes, sidxTypeIdx + 12)
+        if (timescale <= 0L) return null
+
+        var t: Long
+        val firstOffset: Long
+        val refCount: Int
+        var cur: Int
+        if (version == 0) {
+            if (sidxTypeIdx + 28 > headerBytes.size) return null
+            t = readUInt32BE(headerBytes, sidxTypeIdx + 16)
+            firstOffset = readUInt32BE(headerBytes, sidxTypeIdx + 20)
+            refCount = readUInt16BE(headerBytes, sidxTypeIdx + 26)
+            cur = sidxTypeIdx + 28
+        } else {
+            if (sidxTypeIdx + 36 > headerBytes.size) return null
+            t = readUInt64BE(headerBytes, sidxTypeIdx + 16)
+            firstOffset = readUInt64BE(headerBytes, sidxTypeIdx + 24)
+            refCount = readUInt16BE(headerBytes, sidxTypeIdx + 34)
+            cur = sidxTypeIdx + 36
+        }
+
+        var byteCursor = boxStart.toLong() + boxSize + firstOffset
+        var minByte = Long.MAX_VALUE
+        var maxByte = -1L
+        val winStartMs = (startMs - 1_500L).coerceAtLeast(0L)
+        val winEndMs = (endMs + 1_500L).coerceAtLeast(winStartMs + 5_000L)
+
+        for (k in 0 until refCount) {
+            if (cur + 12 > headerBytes.size) break
+            val w0 = readUInt32BE(headerBytes, cur)
+            val refSize = w0 and 0x7FFF_FFFFL
+            val dur = readUInt32BE(headerBytes, cur + 4)
+            val segStartMs = (t * 1000L) / timescale
+            val segEndMs = ((t + dur) * 1000L) / timescale
+            if (segEndMs >= winStartMs && segStartMs <= winEndMs) {
+                if (byteCursor < minByte) minByte = byteCursor
+                val segEndByte = byteCursor + refSize - 1L
+                if (segEndByte > maxByte) maxByte = segEndByte
+            }
+            t += dur
+            byteCursor += refSize
+            cur += 12
+        }
+        if (minByte == Long.MAX_VALUE || maxByte < minByte) return null
+        return SidxSlice(moovEnd = boxStart, rangeStart = minByte, rangeEnd = maxByte)
+    }
+
+    private fun downloadAudioClipToLocalFile(
+        http: OkHttpClient,
+        audioUrl: String,
+        startMs: Long,
+        endMs: Long,
+        outFile: File
+    ): Boolean {
+        val hdrReq = Request.Builder()
+            .url(audioUrl)
+            .header("User-Agent", YouTubeStreamResolver.IOS_USER_AGENT)
+            .header("Range", "bytes=0-65535")
+            .build()
+        val headerBytes = http.newCall(hdrReq).execute().use { resp ->
+            if (!resp.isSuccessful && resp.code != 206) error("HTTP ${resp.code} при загрузке заголовка аудио")
+            resp.body?.bytes() ?: ByteArray(0)
+        }
+        val slice = parseSidxByteRange(headerBytes, startMs, endMs)
+        if (slice != null) {
+            val segReq = Request.Builder()
+                .url(audioUrl)
+                .header("User-Agent", YouTubeStreamResolver.IOS_USER_AGENT)
+                .header("Range", "bytes=${slice.rangeStart}-${slice.rangeEnd}")
+                .build()
+            http.newCall(segReq).execute().use { resp ->
+                if (!resp.isSuccessful && resp.code != 206) error("HTTP ${resp.code} при загрузке фрагмента аудио")
+                val body = resp.body ?: error("Пустой ответ при загрузке фрагмента")
+                FileOutputStream(outFile).use { fos ->
+                    fos.write(headerBytes, 0, slice.moovEnd)
+                    body.byteStream().use { ins -> ins.copyTo(fos) }
+                }
+            }
+            return true
+        }
+
+        // Fallback if stream has no sidx: download stream (up to 28 MB) locally so MediaExtractor reads a local file.
+        val fullReq = Request.Builder()
+            .url(audioUrl)
+            .header("User-Agent", YouTubeStreamResolver.IOS_USER_AGENT)
+            .build()
+        http.newCall(fullReq).execute().use { resp ->
+            if (!resp.isSuccessful) error("HTTP ${resp.code} при загрузке аудиопотока")
+            val body = resp.body ?: error("Пустой ответ аудиопотока")
+            FileOutputStream(outFile).use { fos ->
+                val buf = ByteArray(16 * 1024)
+                var total = 0L
+                val maxBytes = 28L * 1024L * 1024L
+                body.byteStream().use { ins ->
+                    while (total < maxBytes) {
+                        val n = ins.read(buf)
+                        if (n <= 0) break
+                        fos.write(buf, 0, n)
+                        total += n
+                    }
+                }
+            }
+        }
+        return false
+    }
+
+    private fun extractM4aSliceFromLocalFile(
+        localSrc: File,
+        isSidxClip: Boolean,
+        startMs: Long,
+        endMs: Long,
+        outFile: File
+    ) {
         val extractor = MediaExtractor()
         var muxer: MediaMuxer? = null
         try {
-            val headers = mapOf("User-Agent" to YouTubeStreamResolver.IOS_USER_AGENT)
-            extractor.setDataSource(audioUrl, headers)
+            extractor.setDataSource(localSrc.absolutePath)
             var trackIdx = -1
             var trackFmt: MediaFormat? = null
             for (i in 0 until extractor.trackCount) {
@@ -308,12 +460,14 @@ object CloudSttClient {
                     break
                 }
             }
-            require(trackIdx >= 0 && trackFmt != null) { "Аудиотрек в потоке не найден." }
+            require(trackIdx >= 0 && trackFmt != null) { "Аудиотрек в файле не найден." }
             extractor.selectTrack(trackIdx)
 
             val startUs = (startMs * 1000L).coerceAtLeast(0L)
             val endUs = (endMs * 1000L).coerceAtLeast(startUs + 2_000_000L)
-            extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            if (!isSidxClip) {
+                extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            }
 
             if (outFile.exists()) outFile.delete()
             muxer = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
@@ -324,22 +478,29 @@ object CloudSttClient {
             val buf = ByteBuffer.allocate(maxOf(maxInput, 65_536))
             val info = MediaCodec.BufferInfo()
             var basePtsUs = -1L
+            val clipSpanUs = ((endMs - startMs) * 1000L + 5_000_000L).coerceAtLeast(10_000_000L)
 
             while (true) {
                 val sampleSize = extractor.readSampleData(buf, 0)
                 if (sampleSize < 0) break
                 val sampleTimeUs = extractor.sampleTime
-                if (sampleTimeUs > endUs) break
-                if (sampleTimeUs >= startUs - 500_000L) {
-                    if (basePtsUs < 0L) basePtsUs = sampleTimeUs
-                    info.offset = 0
-                    info.size = sampleSize
-                    info.presentationTimeUs = (sampleTimeUs - basePtsUs).coerceAtLeast(0L)
-                    info.flags = if ((extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
-                        MediaCodec.BUFFER_FLAG_KEY_FRAME
-                    } else 0
-                    muxer.writeSampleData(dstTrack, buf, info)
+                if (!isSidxClip) {
+                    if (sampleTimeUs > endUs) break
+                    if (sampleTimeUs < startUs - 500_000L) {
+                        extractor.advance()
+                        continue
+                    }
                 }
+                if (basePtsUs < 0L) basePtsUs = sampleTimeUs
+                val relPts = (sampleTimeUs - basePtsUs).coerceAtLeast(0L)
+                if (isSidxClip && relPts > clipSpanUs) break
+                info.offset = 0
+                info.size = sampleSize
+                info.presentationTimeUs = relPts
+                info.flags = if ((extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+                    MediaCodec.BUFFER_FLAG_KEY_FRAME
+                } else 0
+                muxer.writeSampleData(dstTrack, buf, info)
                 extractor.advance()
             }
         } finally {
