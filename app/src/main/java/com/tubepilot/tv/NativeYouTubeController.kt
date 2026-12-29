@@ -378,6 +378,9 @@ class NativeYouTubeController(
             } else if (itemView.bottom > rv.height) {
                 rv.scrollBy(0, itemView.bottom - rv.height + pad)
             }
+            if (existing is NativeVideoCardAdapter.VH && focusEssence) {
+                TvActiveCardTracker.onCardOrStripFocused(existing.itemView)
+            }
             val target = if (existing is NativeVideoCardAdapter.VH) {
                 if (focusEssence) existing.btnEssence else existing.mainFocus
             } else {
@@ -396,6 +399,9 @@ class NativeYouTubeController(
                     rv.scrollBy(0, itemView.top - pad)
                 } else if (itemView.bottom > rv.height) {
                     rv.scrollBy(0, itemView.bottom - rv.height + pad)
+                }
+                if (vh is NativeVideoCardAdapter.VH && focusEssence) {
+                    TvActiveCardTracker.onCardOrStripFocused(vh.itemView)
                 }
                 val target = if (vh is NativeVideoCardAdapter.VH) {
                     if (focusEssence) vh.btnEssence else vh.mainFocus
@@ -430,34 +436,37 @@ class NativeYouTubeController(
             val onEssence = (focused === vh.btnEssence)
             return when (keyCode) {
                 KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    if (!onEssence) {
-                        requestFocusRobust(vh.btnEssence, "card_${pos}_essence")
-                    } else if (col + 1 < span && pos + 1 < count) {
-                        ensureGridItemVisibleAndFocus(rv, pos + 1, focusEssence = false)
+                    if (col + 1 < span && pos + 1 < count) {
+                        ensureGridItemVisibleAndFocus(rv, pos + 1, focusEssence = onEssence)
                     }
                     true
                 }
                 KeyEvent.KEYCODE_DPAD_LEFT -> {
-                    if (onEssence) {
-                        requestFocusRobust(vh.mainFocus, "card_${pos}_main")
-                    } else if (col > 0) {
-                        ensureGridItemVisibleAndFocus(rv, pos - 1, focusEssence = true)
+                    if (col > 0) {
+                        ensureGridItemVisibleAndFocus(rv, pos - 1, focusEssence = onEssence)
                     }
                     true
                 }
                 KeyEvent.KEYCODE_DPAD_DOWN -> {
-                    val nextPos = when {
-                        pos + span < count -> pos + span
-                        row < lastRow -> count - 1
-                        else -> -1
-                    }
-                    if (nextPos >= 0) {
-                        ensureGridItemVisibleAndFocus(rv, nextPos, focusEssence = false)
+                    if (onEssence) {
+                        requestFocusRobust(vh.mainFocus, "card_${pos}_main")
+                    } else {
+                        val nextPos = when {
+                            pos + span < count -> pos + span
+                            row < lastRow -> count - 1
+                            else -> -1
+                        }
+                        if (nextPos >= 0) {
+                            ensureGridItemVisibleAndFocus(rv, nextPos, focusEssence = false)
+                        }
                     }
                     true
                 }
                 KeyEvent.KEYCODE_DPAD_UP -> {
-                    if (pos - span >= 0) {
+                    if (!onEssence) {
+                        TvActiveCardTracker.onCardOrStripFocused(vh.itemView, colsHint = span)
+                        requestFocusRobust(vh.btnEssence, "card_${pos}_essence")
+                    } else if (pos - span >= 0) {
                         ensureGridItemVisibleAndFocus(rv, pos - span, focusEssence = false)
                     } else {
                         requestFocusRobust(upExitTarget(), "grid_up_exit")
@@ -698,6 +707,7 @@ class NativeYouTubeController(
         val strip = visibleTopStripButtons()
         val sIdx = strip.indexOf(focused)
         if (sIdx >= 0) {
+            TvActiveCardTracker.clear()
             when (code) {
                 KeyEvent.KEYCODE_DPAD_LEFT -> if (sIdx > 0) requestFocusRobust(strip[sIdx - 1], "strip_l")
                 KeyEvent.KEYCODE_DPAD_RIGHT -> if (sIdx < strip.size - 1) requestFocusRobust(strip[sIdx + 1], "strip_r")

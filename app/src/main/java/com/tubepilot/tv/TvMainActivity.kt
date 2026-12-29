@@ -363,6 +363,10 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         if (wf != null && wf.handleKeyEvent(event)) {
             return true
         }
+        val bfActive = currentFragment() as? TvBrowseFragment
+        if (bfActive != null && bfActive.handleBrowseKey(event)) {
+            return true
+        }
 
         if (code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE && event.action == KeyEvent.ACTION_UP) {
             if (wf != null) {
@@ -420,6 +424,10 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         if (wf != null) {
             if (wf.handleBack()) return true
             exitWatchToPrevious()
+            return true
+        }
+        val bfActive = currentFragment() as? TvBrowseFragment
+        if (bfActive != null && bfActive.handleBack()) {
             return true
         }
         if (supportFragmentManager.backStackEntryCount > 0) {

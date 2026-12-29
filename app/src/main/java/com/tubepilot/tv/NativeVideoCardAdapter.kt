@@ -42,6 +42,7 @@ class NativeVideoCardAdapter(
     override fun onBindViewHolder(holder: VH, position: Int) {
         val item = items[position]
         holder.bind(item, thumbLoader, onOpenVideo, onSummarizeVideo)
+        TvActiveCardTracker.syncNewlyBoundCard(holder.itemView, position)
         if (position >= items.size - 6) {
             holder.itemView.post { onNearEnd() }
         }
@@ -81,6 +82,17 @@ class NativeVideoCardAdapter(
                 true
             }
             btnEssence.setOnClickListener { onSummarize(item) }
+
+            val focusSync: () -> Unit = {
+                itemView.post {
+                    val hasInside = mainFocus.isFocused || btnEssence.isFocused || itemView.hasFocus()
+                    val scale = if (hasInside) 1.015f else 1.0f
+                    itemView.animate().scaleX(scale).scaleY(scale).setDuration(100L).start()
+                    if (hasInside) TvActiveCardTracker.onCardOrStripFocused(itemView)
+                }
+            }
+            mainFocus.setOnFocusChangeListener { _, _ -> focusSync() }
+            btnEssence.setOnFocusChangeListener { _, _ -> focusSync() }
         }
     }
 }

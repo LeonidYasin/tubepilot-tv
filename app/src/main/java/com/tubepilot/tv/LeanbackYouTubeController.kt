@@ -436,7 +436,19 @@ class LeanbackYouTubeController(
             val atWatchTop = isWatchOpen() && (focused === sbProgress || (isDescendant(focused, controlsBar) && sbProgress.visibility != View.VISIBLE))
             val atRailTop = !isWatchOpen() && focused === btnHome
             val atSearchTop = !isWatchOpen() && searchRow.visibility == View.VISIBLE && isDescendant(focused, searchRow)
-            val atGridTop = !isWatchOpen() && searchRow.visibility != View.VISIBLE && findGridCardPosition(focused, feedGrid) in 0..2
+            val topGridPos = if (!isWatchOpen()) findGridCardPosition(focused, feedGrid) else -1
+            // From card main in top row: first UP steps onto its top `✨ Суть` strip;
+            // second UP from `btnLbCardEssence` in top row moves up to Search or Top Bar.
+            if (!isWatchOpen() && topGridPos in 0..2 && focused?.id == R.id.btnLbCardEssence) {
+                if (searchRow.visibility == View.VISIBLE) {
+                    etQuery.requestFocus()
+                } else {
+                    onRestoreTopBarRequested()
+                }
+                return true
+            }
+            val atGridTop = !isWatchOpen() && searchRow.visibility != View.VISIBLE &&
+                topGridPos in 0..2 && focused?.id != R.id.lbCardMain
             if (atWatchTop || atRailTop || atSearchTop || atGridTop) {
                 onRestoreTopBarRequested()
                 return true
@@ -1003,6 +1015,7 @@ private class LeanbackVideoAdapter(
 
     override fun onBindViewHolder(holder: VH, position: Int) {
         holder.bind(items[position], thumbLoader, onClick, onEssenceClick, onLongClick, onFocused)
+        TvActiveCardTracker.syncNewlyBoundCard(holder.itemView, position)
         if (position >= items.size - 6) {
             holder.itemView.post { onNearEnd() }
         }
@@ -1048,9 +1061,12 @@ private class LeanbackVideoAdapter(
             val syncFocusScale: () -> Unit = {
                 itemView.post {
                     val focusedInside = cardMain.isFocused || btnEssence.isFocused || itemView.hasFocus()
-                    val scale = if (focusedInside) 1.04f else 1.0f
-                    itemView.animate().scaleX(scale).scaleY(scale).setDuration(110L).start()
-                    if (focusedInside) onFocused(item)
+                    val scale = if (focusedInside) 1.02f else 1.0f
+                    itemView.animate().scaleX(scale).scaleY(scale).setDuration(100L).start()
+                    if (focusedInside) {
+                        TvActiveCardTracker.onCardOrStripFocused(itemView, colsHint = 3)
+                        onFocused(item)
+                    }
                 }
             }
             cardMain.setOnFocusChangeListener { _, _ -> syncFocusScale() }

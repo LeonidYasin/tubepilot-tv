@@ -1,15 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/tvActionCardRoot"
-    android:layout_width="216dp"
-    android:layout_height="122dp"
-    android:layout_margin="6dp"
+    android:layout_width="210dp"
+    android:layout_height="88dp"
+    android:layout_margin="5dp"
     android:background="@drawable/tv_leanback_card_bg"
     android:clickable="true"
     android:focusable="true"
     android:gravity="center_vertical"
     android:orientation="vertical"
-    android:padding="14dp">
+    android:paddingStart="12dp"
+    android:paddingTop="8dp"
+    android:paddingEnd="12dp"
+    android:paddingBottom="8dp">
 
     <TextView
         android:id="@+id/tvTvActionTitle"

@@ -7971,7 +7971,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             when (code) {
                 KeyEvent.KEYCODE_DPAD_DOWN -> {
                     if (event.action == KeyEvent.ACTION_DOWN) {
-                        returnFocusToWebView()
+                        if (!inAddressBar && addressBar.visibility == View.VISIBLE && ::btnIpBadge.isInitialized && btnIpBadge.visibility == View.VISIBLE && btnIpBadge.isFocusable) {
+                            btnIpBadge.requestFocus()
+                        } else {
+                            returnFocusToWebView()
+                        }
                     }
                     return true
                 }

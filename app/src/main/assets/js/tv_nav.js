@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  if (window.__tubePilotNav && window.__tubePilotNav.version >= 48) return;
+  if (window.__tubePilotNav && window.__tubePilotNav.version >= 49) return;
 
   if (!document.getElementById("__tp_tv_focus_reset")) {
     try {
@@ -12,6 +12,7 @@
   }
 
   const RING_ID = "__tubepilot_focus_ring";
+  const STRIP_ID = "__tp_active_essence_strip";
   let currentEl = null;
   let lastWakeTs = 0;
   let lastTvWatchWakeTs = 0;
@@ -20,6 +21,9 @@
   let lastNavHref = location.href;
   let settleTimer = 0;
   let tvTopCheckTimer = 0;
+  let activeEssenceCard = null;
+  let activeEssenceCardTarget = null;
+  let tvEssenceFocused = false;
 
   function ensureRing() {
     let ring = document.getElementById(RING_ID);
@@ -46,6 +50,8 @@
   function clearFocusRing() {
     if (settleTimer) { clearTimeout(settleTimer); settleTimer = 0; }
     if (tvTopCheckTimer) { clearTimeout(tvTopCheckTimer); tvTopCheckTimer = 0; }
+    tvEssenceFocused = false;
+    hideActiveEssenceStrip();
     const ring = document.getElementById(RING_ID);
     if (ring) ring.style.display = "none";
   }
@@ -114,6 +120,9 @@
       return;
     }
     const target = resolveRingTarget(el);
+    if (!target || target.id !== STRIP_ID) {
+      updateActiveEssenceStrip(target);
+    }
     const r = target.getBoundingClientRect();
     if (r.width <= 0 || r.height <= 0) {
       clearFocusRing();
@@ -746,6 +755,31 @@
       tvWatchUpStreak = 0;
     }
 
+    // Separate "✨ Суть" strip directly above active YouTube TV tile
+    if (!hasOpenTvDialog && !onTvWatch) {
+      if (tvEssenceFocused) {
+        if (dir === "down" && activeEssenceCard && activeEssenceCard.isConnected) {
+          tvEssenceFocused = false;
+          currentEl = activeEssenceCard;
+          drawRingFor(activeEssenceCard);
+          return JSON.stringify({ ok: true, hitTopEdge: false, leanback: true });
+        }
+        tvEssenceFocused = false;
+      } else if (dir === "up" && beforeEl && beforeEl.tagName === "YTLR-TILE-RENDERER") {
+        const info = extractFeedVideoInfo(beforeEl);
+        if (info && info.vid) {
+          updateActiveEssenceStrip(beforeEl);
+          const strip = document.getElementById(STRIP_ID);
+          if (strip && strip.style.display !== "none") {
+            tvEssenceFocused = true;
+            currentEl = strip;
+            drawRingFor(strip);
+            return JSON.stringify({ ok: true, hitTopEdge: false, leanback: true, essenceFocused: true });
+          }
+        }
+      }
+    }
+
     dispatchTvKey(pair[0], pair[1]);
 
     if (tvTopCheckTimer) clearTimeout(tvTopCheckTimer);
@@ -1271,30 +1305,39 @@
       } else if (dir === "up" || dir === "left") {
         currentEl = items[Math.max(0, idx - 1)].el;
       }
-    } else if (!currentEl || !currentEl.isConnected || !isSingleElInteractive(currentEl)) {
+    } else if (!currentEl || !currentEl.isConnected || (currentEl.id !== STRIP_ID && !isSingleElInteractive(currentEl))) {
       currentEl = pickInitial(items);
-    } else if (dir === "up" && !openPopup &&
+    } else if (currentEl.id === STRIP_ID && dir === "down" && activeEssenceCardTarget && activeEssenceCardTarget.isConnected) {
+      currentEl = activeEssenceCardTarget;
+    } else if (dir === "up" && currentEl.id !== STRIP_ID && activeEssenceCard &&
+      (currentEl === activeEssenceCard || currentEl === activeEssenceCardTarget || (currentEl.closest && activeEssenceCard.contains(currentEl))) &&
+      !(currentEl.closest && currentEl.closest("#masthead-container, ytd-masthead, ytm-mobile-topbar-renderer, yt-searchbox"))) {
+      updateActiveEssenceStrip(activeEssenceCard);
+      const strip = document.getElementById(STRIP_ID);
+      if (strip && strip.style.display !== "none") {
+        currentEl = strip;
+        drawRingFor(strip);
+        return JSON.stringify({ ok: true, hitTopEdge: false, tag: "button", isInput: false, label: "✨ Суть" });
+      }
+      hitTopEdge = currentEl.getBoundingClientRect().top <= 64;
+    } else if (dir === "up" &&
       currentEl.getBoundingClientRect().top <= 64 &&
-      currentEl.closest && currentEl.closest("#masthead-container, ytd-masthead, ytm-mobile-topbar-renderer")) {
+      currentEl.closest && currentEl.closest("#masthead-container, ytd-masthead, ytm-mobile-topbar-renderer, yt-searchbox")) {
       hitTopEdge = true;
     } else {
-      const curRect = currentEl.getBoundingClientRect();
-      const cardSelForCur = "ytd-rich-item-renderer, yt-lockup-view-model, ytd-grid-video-renderer, ytd-compact-video-renderer, ytd-video-renderer, ytm-rich-item-renderer, ytm-video-with-context-renderer, ytm-compact-video-renderer, ytm-shorts-lockup-view-model, ytm-shorts-lockup-view-model-v2";
-      const curCardForEssence = (dir === "right" && currentEl && !(currentEl.classList && currentEl.classList.contains("tp-feed-essence-btn")) && currentEl.closest)
-        ? currentEl.closest(cardSelForCur)
-        : null;
+      const anchorEl = (currentEl.id === STRIP_ID && (dir === "left" || dir === "right") && activeEssenceCard && activeEssenceCard.isConnected)
+        ? activeEssenceCard
+        : currentEl;
+      const curRect = anchorEl.getBoundingClientRect();
       let best = null;
       let bestRect = null;
       let bestScore = Infinity;
       for (let i = 0; i < items.length; i++) {
         const cand = items[i].el;
-        if (cand === currentEl) continue;
+        if (cand === currentEl || cand === anchorEl || (currentEl.id === STRIP_ID && activeEssenceCard && activeEssenceCard.contains(cand))) continue;
         const candRect = items[i].r;
         if (!isInDirection(curRect, candRect, dir, cand)) continue;
-        let s = directionScore(curRect, candRect, dir);
-        if (curCardForEssence && cand.classList && cand.classList.contains("tp-feed-essence-btn") && curCardForEssence.contains(cand)) {
-          s = -10000;
-        }
+        const s = directionScore(curRect, candRect, dir);
         if (s < bestScore) {
           bestScore = s;
           best = cand;
@@ -1465,6 +1508,16 @@
 
   function activate() {
     if (isYoutubeTvPage()) {
+      if (tvEssenceFocused) {
+        const strip = document.getElementById(STRIP_ID);
+        const vid = strip ? (strip.getAttribute("data-tp-vid") || "") : "";
+        const title = strip ? (strip.getAttribute("data-tp-title") || "YouTube видео") : "YouTube видео";
+        const url = strip ? (strip.getAttribute("data-tp-url") || "") : "";
+        if (vid && window.TubePilotNative && typeof window.TubePilotNative.summarizeFeedVideo === "function") {
+          try { window.TubePilotNative.summarizeFeedVideo(vid, title, url); } catch (_) {}
+        }
+        return JSON.stringify({ ok: true, essence: true, videoId: vid, leanback: true });
+      }
       dispatchTvKey("Enter", 13);
       setTimeout(() => {
         if (!isYoutubeTvPage()) return;
@@ -2147,20 +2200,109 @@
       const st = document.createElement("style");
       st.id = "__tp_feed_essence_style";
       st.textContent = [
-        ".tp-feed-essence-btn{",
-        "position:absolute!important;top:6px!important;right:6px!important;z-index:28!important;",
-        "display:inline-flex!important;align-items:center!important;justify-content:center!important;",
-        "padding:3px 8px!important;min-height:22px!important;border-radius:12px!important;",
-        "background:rgba(11,17,32,0.88)!important;border:1.2px solid rgba(56,189,248,0.84)!important;",
+        ".tp-feed-essence-btn,.tp-feed-essence-strip{",
+        "position:fixed!important;z-index:2147483000!important;",
+        "display:none;align-items:center!important;justify-content:center!important;",
+        "height:24px!important;padding:0 10px!important;border-radius:8px!important;",
+        "background:rgba(11,17,32,0.96)!important;border:1.5px solid #38BDF8!important;",
         "color:#FACC15!important;font-family:Roboto,Arial,sans-serif!important;",
-        "font-size:11px!important;font-weight:700!important;line-height:1.2!important;",
-        "cursor:pointer!important;contain:layout style paint!important;",
-        "pointer-events:auto!important;user-select:none!important;}",
-        ".tp-feed-essence-btn:hover,.tp-feed-essence-btn:focus{",
-        "background:rgba(30,41,59,0.96)!important;border-color:#FACC15!important;color:#FFFFFF!important;}"
+        "font-size:12px!important;font-weight:700!important;line-height:1.2!important;",
+        "box-sizing:border-box!important;box-shadow:0 4px 12px rgba(0,0,0,0.55)!important;",
+        "cursor:pointer!important;pointer-events:auto!important;user-select:none!important;}",
+        ".tp-feed-essence-strip:hover,.tp-feed-essence-strip:focus{",
+        "background:rgba(30,41,59,0.98)!important;border-color:#FACC15!important;color:#FFFFFF!important;}"
       ].join("");
       (document.head || document.documentElement).appendChild(st);
     } catch (_) {}
+  }
+
+  function ensureActiveEssenceStrip() {
+    ensureFeedEssenceStyles();
+    let btn = document.getElementById(STRIP_ID);
+    if (!btn) {
+      btn = document.createElement("button");
+      btn.type = "button";
+      btn.id = STRIP_ID;
+      btn.className = "tp-feed-essence-btn tp-feed-essence-strip";
+      btn.textContent = "✨ Суть";
+      btn.setAttribute("role", "button");
+      const stop = function (ev) {
+        try {
+          ev.preventDefault();
+          ev.stopPropagation();
+          if (typeof ev.stopImmediatePropagation === "function") ev.stopImmediatePropagation();
+        } catch (_) {}
+      };
+      ["pointerdown", "mousedown", "touchstart", "mouseup", "touchend"].forEach((evName) => {
+        btn.addEventListener(evName, stop, { capture: true, passive: false });
+      });
+      btn.addEventListener("click", function (ev) {
+        stop(ev);
+        const v = btn.getAttribute("data-tp-vid") || "";
+        const t = btn.getAttribute("data-tp-title") || "YouTube видео";
+        const u = btn.getAttribute("data-tp-url") || "";
+        if (v && window.TubePilotNative && typeof window.TubePilotNative.summarizeFeedVideo === "function") {
+          window.TubePilotNative.summarizeFeedVideo(v, t, u);
+        }
+      }, { capture: true });
+      (document.body || document.documentElement).appendChild(btn);
+    }
+    return btn;
+  }
+
+  function hideActiveEssenceStrip() {
+    activeEssenceCard = null;
+    activeEssenceCardTarget = null;
+    const btn = document.getElementById(STRIP_ID);
+    if (btn) btn.style.display = "none";
+  }
+
+  function updateActiveEssenceStrip(el) {
+    try {
+      if (location.hostname.indexOf("youtube.com") === -1) {
+        hideActiveEssenceStrip();
+        return;
+      }
+      if (!el || !el.isConnected) {
+        hideActiveEssenceStrip();
+        return;
+      }
+      if (el.id === STRIP_ID) return;
+      const cardSel = "ytd-rich-item-renderer, ytd-compact-video-renderer, ytd-video-renderer, ytd-grid-video-renderer, yt-lockup-view-model, ytm-rich-item-renderer, ytm-video-with-context-renderer, ytm-compact-video-renderer, ytm-shorts-lockup-view-model, ytm-shorts-lockup-view-model-v2, ytlr-tile-renderer";
+      const card = (el.matches && el.matches(cardSel)) ? el : (el.closest ? el.closest(cardSel) : null);
+      if (!card) {
+        hideActiveEssenceStrip();
+        return;
+      }
+      const info = extractFeedVideoInfo(card);
+      if (!info || !info.vid) {
+        hideActiveEssenceStrip();
+        return;
+      }
+      const anchor = info.host || card;
+      const r = anchor.getBoundingClientRect();
+      if (r.width < 80 || r.height < 40 || r.bottom < 12 || r.top > window.innerHeight - 10) {
+        hideActiveEssenceStrip();
+        return;
+      }
+      const strip = ensureActiveEssenceStrip();
+      const headerBottom = getStickyHeaderBottom(anchor);
+      const top = Math.max(headerBottom + 2, Math.round(r.top - 26));
+      const left = Math.max(4, Math.round(r.left));
+      const width = Math.max(96, Math.round(Math.min(r.width, window.innerWidth - left - 6)));
+      strip.style.top = top + "px";
+      strip.style.left = left + "px";
+      strip.style.width = width + "px";
+      strip.style.display = "flex";
+      strip.setAttribute("data-tp-vid", info.vid);
+      strip.setAttribute("data-tp-title", info.title || "YouTube видео");
+      strip.setAttribute("data-tp-url", info.url || "");
+      strip.setAttribute("aria-label", "Суть видео: " + (info.title || ""));
+      activeEssenceCard = card;
+      activeEssenceCardTarget = el;
+    } catch (_) {
+      hideActiveEssenceStrip();
+    }
   }
 
   function extractFeedVideoInfo(card) {
@@ -2240,62 +2382,13 @@
 
   function annotateFeedVideoCards() {
     try {
-      if (location.hostname.indexOf("youtube.com") === -1) return;
-      ensureFeedEssenceStyles();
-      const cards = document.querySelectorAll(
-        "ytd-rich-item-renderer, ytd-compact-video-renderer, ytd-video-renderer, ytd-grid-video-renderer, yt-lockup-view-model, ytm-rich-item-renderer, ytm-video-with-context-renderer, ytm-compact-video-renderer, ytm-shorts-lockup-view-model, ytm-shorts-lockup-view-model-v2, ytlr-tile-renderer"
-      );
-      for (let i = 0; i < cards.length; i++) {
-        const card = cards[i];
-        const info = extractFeedVideoInfo(card);
-        if (!info || !info.host) continue;
-        const host = info.host;
-        const existing = host.querySelector(".tp-feed-essence-btn");
-        if (existing) {
-          if (existing.getAttribute("data-tp-vid") !== info.vid) {
-            existing.setAttribute("data-tp-vid", info.vid);
-            existing.setAttribute("data-tp-title", info.title);
-            existing.setAttribute("data-tp-url", info.url);
-            existing.setAttribute("aria-label", "Суть видео: " + info.title);
-          }
-          continue;
-        }
-        const hr = host.getBoundingClientRect();
-        if (hr.width < 95 || hr.height < 52) continue;
-        try {
-          if (!host.style.position && window.getComputedStyle(host).position === "static") {
-            host.style.position = "relative";
-          }
-        } catch (_) {}
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "tp-feed-essence-btn";
-        btn.textContent = "✨ Суть";
-        btn.setAttribute("role", "button");
-        btn.setAttribute("aria-label", "Суть видео: " + info.title);
-        btn.setAttribute("data-tp-vid", info.vid);
-        btn.setAttribute("data-tp-title", info.title);
-        btn.setAttribute("data-tp-url", info.url);
-        const stop = function (ev) {
-          try {
-            ev.preventDefault();
-            ev.stopPropagation();
-            if (typeof ev.stopImmediatePropagation === "function") ev.stopImmediatePropagation();
-          } catch (_) {}
-        };
-        ["pointerdown", "mousedown", "touchstart", "mouseup", "touchend"].forEach((evName) => {
-          btn.addEventListener(evName, stop, { capture: true, passive: false });
-        });
-        btn.addEventListener("click", function (ev) {
-          stop(ev);
-          const v = btn.getAttribute("data-tp-vid") || "";
-          const t = btn.getAttribute("data-tp-title") || "YouTube видео";
-          const u = btn.getAttribute("data-tp-url") || "";
-          if (v && window.TubePilotNative && typeof window.TubePilotNative.summarizeFeedVideo === "function") {
-            window.TubePilotNative.summarizeFeedVideo(v, t, u);
-          }
-        }, { capture: true });
-        host.appendChild(btn);
+      // Remove any legacy per-card overlay buttons; active row strip #__tp_active_essence_strip handles all 3 modes cleanly
+      const legacy = document.querySelectorAll(".tp-feed-essence-btn:not(#" + STRIP_ID + ")");
+      for (let i = 0; i < legacy.length; i++) {
+        try { legacy[i].remove(); } catch (_) {}
+      }
+      if (currentEl && currentEl.isConnected && currentEl.id !== STRIP_ID) {
+        updateActiveEssenceStrip(currentEl);
       }
     } catch (_) {}
   }
@@ -2345,11 +2438,12 @@
   function resetFocus() {
     currentEl = null;
     lastPlayerCtrlBtn = null;
+    tvEssenceFocused = false;
     clearFocusRing();
   }
 
   window.__tubePilotNav = {
-    version: 48,
+    version: 49,
     move,
     activate,
     openContextMenu,

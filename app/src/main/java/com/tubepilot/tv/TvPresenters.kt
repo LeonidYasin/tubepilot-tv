@@ -10,6 +10,8 @@ import androidx.leanback.widget.DiffCallback
 import androidx.leanback.widget.HorizontalGridView
 import androidx.leanback.widget.Presenter
 import androidx.leanback.widget.VerticalGridView
+import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import java.lang.ref.WeakReference
 
 data class TvActionCard(
@@ -22,25 +24,49 @@ data class TvActionCard(
 /**
  * Tracks the currently active video row/card so ONLY the focused row reveals the top
  * `✨ Суть` strip cleanly above thumbnails (1 extra DPAD_UP click onto `✨ Суть`,
- * next DPAD_UP moves up to the row above).
+ * next DPAD_UP moves up to the row above). Shared across Leanback TV, Leanback tab, and Native grid.
  */
 object TvActiveCardTracker {
+    data class CardIds(
+        val containerId: Int,
+        val mainId: Int,
+        val essenceId: Int
+    )
+
+    private val cardIdVariants = listOf(
+        CardIds(R.id.tvVideoCardContainer, R.id.tvVideoCardMain, R.id.btnTvCardEssence),
+        CardIds(R.id.lbCardContainer, R.id.lbCardMain, R.id.btnLbCardEssence),
+        CardIds(R.id.nativeCardContainer, R.id.cardMainFocus, R.id.btnCardEssence)
+    )
+
     private var activeGridRef: WeakReference<ViewGroup>? = null
     private var activeGridRowIndex: Int = -1
+    private var activeGridCols: Int = 3
 
     private fun findOwningGrid(cardContainer: View): ViewGroup? {
         var cur: Any? = cardContainer.parent
         while (cur is ViewGroup) {
-            if (cur is HorizontalGridView || cur is VerticalGridView) return cur
+            if (cur is HorizontalGridView || cur is VerticalGridView || cur is RecyclerView) return cur
             cur = cur.parent
         }
         return cardContainer.parent as? ViewGroup
     }
 
+    private fun resolveCardIds(view: View?): CardIds? {
+        if (view == null) return null
+        return cardIdVariants.firstOrNull {
+            view.id == it.containerId || view.findViewById<View>(it.containerId) != null ||
+                view.findViewById<View>(it.essenceId) != null
+        }
+    }
+
     private fun findCardContainer(view: View?): View? {
         if (view == null) return null
-        if (view.id == R.id.tvVideoCardContainer) return view
-        return view.findViewById(R.id.tvVideoCardContainer)
+        for (spec in cardIdVariants) {
+            if (view.id == spec.containerId) return view
+            view.findViewById<View>(spec.containerId)?.let { return it }
+        }
+        return view
     }
 
     fun clear() {
@@ -53,7 +79,14 @@ object TvActiveCardTracker {
         activeGridRowIndex = -1
     }
 
-    fun onCardOrStripFocused(cardContainer: View) {
+    private fun gridSpanCount(grid: ViewGroup, defaultCols: Int): Int {
+        if (grid is HorizontalGridView) return 0
+        val rv = grid as? RecyclerView
+        val gm = rv?.layoutManager as? GridLayoutManager
+        return gm?.spanCount ?: defaultCols.coerceAtLeast(1)
+    }
+
+    fun onCardOrStripFocused(cardContainer: View, colsHint: Int = 3) {
         val grid = findOwningGrid(cardContainer) ?: return
         val prevGrid = activeGridRef?.get()
         if (prevGrid != null && prevGrid !== grid) {
@@ -62,21 +95,22 @@ object TvActiveCardTracker {
             }
         }
         activeGridRef = WeakReference(grid)
+        val cols = gridSpanCount(grid, colsHint)
+        activeGridCols = cols
 
-        when (grid) {
-            is HorizontalGridView -> {
+        when {
+            grid is HorizontalGridView -> {
                 activeGridRowIndex = -1
                 for (i in 0 until grid.childCount) {
                     setCardStripActive(findCardContainer(grid.getChildAt(i)), true)
                 }
             }
-            is VerticalGridView -> {
+            grid is RecyclerView && cols >= 1 -> {
                 var itemChild: View? = cardContainer
                 while (itemChild != null && itemChild.parent !== grid) {
                     itemChild = itemChild.parent as? View
                 }
                 val pos = if (itemChild != null) grid.getChildAdapterPosition(itemChild) else -1
-                val cols = 3
                 activeGridRowIndex = if (pos >= 0) pos / cols else -1
                 for (i in 0 until grid.childCount) {
                     val child = grid.getChildAt(i)
@@ -96,19 +130,21 @@ object TvActiveCardTracker {
     fun syncNewlyBoundCard(cardContainer: View, position: Int) {
         val grid = findOwningGrid(cardContainer) ?: return
         val activeGrid = activeGridRef?.get()
+        val cols = activeGridCols.coerceAtLeast(1)
         val isActive = when {
             activeGrid !== grid -> false
             grid is HorizontalGridView -> true
-            grid is VerticalGridView -> activeGridRowIndex >= 0 && position >= 0 && (position / 3) == activeGridRowIndex
+            grid is RecyclerView -> activeGridRowIndex >= 0 && position >= 0 && (position / cols) == activeGridRowIndex
             else -> false
         }
         setCardStripActive(cardContainer, isActive)
     }
 
     fun setCardStripActive(cardContainer: View?, active: Boolean) {
-        if (cardContainer == null) return
-        val btn = cardContainer.findViewById<Button>(R.id.btnTvCardEssence) ?: return
-        val main = cardContainer.findViewById<View>(R.id.tvVideoCardMain)
+        val spec = resolveCardIds(cardContainer) ?: return
+        val container = cardContainer ?: return
+        val btn = container.findViewById<Button>(spec.essenceId) ?: return
+        val main = container.findViewById<View>(spec.mainId)
         if (btn.visibility != View.VISIBLE) {
             btn.isFocusable = false
             main?.nextFocusUpId = View.NO_ID
@@ -116,7 +152,7 @@ object TvActiveCardTracker {
         }
         btn.isFocusable = active
         btn.alpha = if (active) 1.0f else 0.0f
-        main?.nextFocusUpId = if (active) R.id.btnTvCardEssence else View.NO_ID
+        main?.nextFocusUpId = if (active) spec.essenceId else View.NO_ID
     }
 }
 

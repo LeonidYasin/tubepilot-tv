@@ -1,13 +1,22 @@
 package com.tubepilot.tv
 
+import android.graphics.Typeface
 import android.os.Bundle
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
+import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.leanback.app.BrowseSupportFragment
 import androidx.leanback.widget.ArrayObjectAdapter
 import androidx.leanback.widget.ClassPresenterSelector
 import androidx.leanback.widget.FocusHighlight
 import androidx.leanback.widget.HeaderItem
+import androidx.leanback.widget.HorizontalGridView
 import androidx.leanback.widget.ListRow
 import androidx.leanback.widget.ListRowPresenter
 import androidx.leanback.widget.OnItemViewClickedListener
@@ -59,6 +68,11 @@ class TvBrowseFragment : BrowseSupportFragment() {
     private lateinit var systemAdapter: ArrayObjectAdapter
 
     private var loadJob: Job? = null
+    private val rowRefreshJobs = HashMap<Long, Job>()
+    private val rowLastRefreshMs = HashMap<Long, Long>()
+    private var lastSelectedRowId: Long = -1L
+    private var activeRowId: Long = ROW_HOME
+
     private var rawHomeVideos: List<YouTubeFeedParser.NativeVideoItem> = emptyList()
     private var rawSubsVideos: List<YouTubeFeedParser.NativeVideoItem> = emptyList()
     private var homeContinuationToken: String? = null
@@ -69,13 +83,298 @@ class TvBrowseFragment : BrowseSupportFragment() {
         private set
     private var loggedInAccount: Boolean = false
 
+    private data class RailSpec(
+        val key: String,
+        val icon: String,
+        val label: String,
+        val rowId: Long? = null,
+        val actionId: Long? = null
+    )
+
+    private lateinit var browseInnerRoot: ViewGroup
+    private lateinit var leftRailPanel: LinearLayout
+    private val railItemViews = mutableListOf<LinearLayout>()
+    private val railIconViews = mutableListOf<TextView>()
+    private val railLabelViews = mutableListOf<TextView>()
+    private val railSpecs = listOf(
+        RailSpec("search", "🔍", "Поиск", actionId = ACT_SEARCH),
+        RailSpec("refresh", "🔄", "Обновить ленту", actionId = ACT_REFRESH),
+        RailSpec("home", "🏠", "Главная", rowId = ROW_HOME),
+        RailSpec("subs", "📺", "Подписки", rowId = ROW_SUBS),
+        RailSpec("history", "🕒", "История", rowId = ROW_HISTORY),
+        RailSpec("playlists", "📂", "Плейлисты", rowId = ROW_PLAYLISTS),
+        RailSpec("favs", "⭐", "Избранное", rowId = ROW_FAVS),
+        RailSpec("actions", "▶", "Быстрый доступ", rowId = ROW_ACTIONS),
+        RailSpec("system", "⚙", "Система и выход", rowId = ROW_SYSTEM)
+    )
+    private var isRailExpanded: Boolean = false
+
     private val host: TvMainActivity? get() = activity as? TvMainActivity
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        headersState = HEADERS_ENABLED
-        isHeadersTransitionOnBackEnabled = true
+        // Official YouTube TV style: custom narrow icon rail on the left replaces Leanback's wide text headers
+        headersState = HEADERS_DISABLED
+        isHeadersTransitionOnBackEnabled = false
         brandColor = 0xFF0B1120.toInt()
+    }
+
+    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
+        val inner = super.onCreateView(inflater, container, savedInstanceState) as ViewGroup
+        browseInnerRoot = inner
+        val ctx = inflater.context
+        val dp = resources.displayMetrics.density
+
+        val shell = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(0xFF060A12.toInt())
+        }
+
+        leftRailPanel = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xFF0A0F1D.toInt())
+            layoutParams = LinearLayout.LayoutParams(
+                (60 * dp).toInt(),
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setPadding((6 * dp).toInt(), (18 * dp).toInt(), (6 * dp).toInt(), (12 * dp).toInt())
+        }
+
+        val railScroll = ScrollView(ctx).apply {
+            isVerticalScrollBarEnabled = false
+            isFocusable = false
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+        val railItemsBox = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        railItemViews.clear()
+        railIconViews.clear()
+        railLabelViews.clear()
+
+        railSpecs.forEachIndexed { idx, spec ->
+            val rowItem = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isFocusable = true
+                isClickable = true
+                setBackgroundResource(R.drawable.tv_leanback_card_bg)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    (44 * dp).toInt()
+                ).apply {
+                    bottomMargin = (4 * dp).toInt()
+                }
+                setPadding((4 * dp).toInt(), (4 * dp).toInt(), (8 * dp).toInt(), (4 * dp).toInt())
+                contentDescription = spec.label
+            }
+            val tvIcon = TextView(ctx).apply {
+                text = spec.icon
+                textSize = 18f
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams((40 * dp).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+            }
+            val tvLabel = TextView(ctx).apply {
+                text = spec.label
+                textSize = 13.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(0xFFF8FAFC.toInt())
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                visibility = View.GONE
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginStart = (6 * dp).toInt()
+                }
+            }
+            rowItem.addView(tvIcon)
+            rowItem.addView(tvLabel)
+            rowItem.setOnFocusChangeListener { _, hasFocus ->
+                if (hasFocus) {
+                    TvActiveCardTracker.clear()
+                    setRailExpanded(true)
+                    spec.rowId?.let { rid ->
+                        activeRowId = rid
+                        selectRowById(rid)
+                        refreshRowOnEnter(rid)
+                    }
+                    updateRailHighlight()
+                } else {
+                    leftRailPanel.post {
+                        if (isAdded && !isFocusInsideRail()) {
+                            setRailExpanded(false)
+                        }
+                    }
+                }
+            }
+            rowItem.setOnClickListener {
+                when {
+                    spec.actionId == ACT_REFRESH -> {
+                        setRailExpanded(false)
+                        handleAction(ACT_REFRESH)
+                        activeRowId = ROW_HOME
+                        selectRowById(ROW_HOME)
+                        focusRightRowsArea()
+                    }
+                    spec.actionId != null -> {
+                        setRailExpanded(false)
+                        handleAction(spec.actionId)
+                    }
+                    spec.rowId != null -> {
+                        activeRowId = spec.rowId
+                        selectRowById(spec.rowId)
+                        refreshRowOnEnter(spec.rowId)
+                        setRailExpanded(false)
+                        focusRightRowsArea()
+                    }
+                }
+            }
+            railItemViews += rowItem
+            railIconViews += tvIcon
+            railLabelViews += tvLabel
+            railItemsBox.addView(rowItem)
+        }
+
+        railScroll.addView(railItemsBox)
+        leftRailPanel.addView(railScroll)
+
+        val divider = View(ctx).apply {
+            setBackgroundColor(0xFF1E293B.toInt())
+            layoutParams = LinearLayout.LayoutParams((1 * dp).toInt().coerceAtLeast(1), ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+
+        inner.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+        shell.addView(leftRailPanel)
+        shell.addView(divider)
+        shell.addView(inner)
+        return shell
+    }
+
+    private fun setRailExpanded(expanded: Boolean) {
+        if (!::leftRailPanel.isInitialized || isRailExpanded == expanded) return
+        isRailExpanded = expanded
+        val dp = resources.displayMetrics.density
+        val lp = leftRailPanel.layoutParams
+        lp.width = if (expanded) (224 * dp).toInt() else (60 * dp).toInt()
+        leftRailPanel.layoutParams = lp
+        val vis = if (expanded) View.VISIBLE else View.GONE
+        railLabelViews.forEach { it.visibility = vis }
+        updateRailHighlight()
+    }
+
+    private fun updateRailHighlight() {
+        railSpecs.forEachIndexed { idx, spec ->
+            val iconTv = railIconViews.getOrNull(idx) ?: return@forEachIndexed
+            val labelTv = railLabelViews.getOrNull(idx)
+            val isActive = spec.rowId != null && spec.rowId == activeRowId
+            iconTv.alpha = if (isActive || isRailExpanded) 1.0f else 0.72f
+            labelTv?.setTextColor(if (isActive) 0xFFFACC15.toInt() else 0xFFF8FAFC.toInt())
+        }
+    }
+
+    private fun isFocusInsideRail(): Boolean {
+        if (!::leftRailPanel.isInitialized) return false
+        val focused = view?.findFocus() ?: return false
+        var cur: Any? = focused
+        while (cur is View) {
+            if (cur === leftRailPanel) return true
+            cur = cur.parent
+        }
+        return false
+    }
+
+    private fun rowIndexForId(rowId: Long): Int {
+        for (i in 0 until rowsAdapter.size()) {
+            val row = rowsAdapter.get(i) as? ListRow
+            if (row?.id == rowId) return i
+        }
+        return -1
+    }
+
+    private fun selectRowById(rowId: Long) {
+        val idx = rowIndexForId(rowId)
+        if (idx >= 0) {
+            rowsSupportFragment?.setSelectedPosition(idx, true)
+        }
+    }
+
+    private fun expandAndFocusRail() {
+        TvActiveCardTracker.clear()
+        setRailExpanded(true)
+        val idx = railSpecs.indexOfFirst { it.rowId == activeRowId }.takeIf { it >= 0 } ?: 2
+        railItemViews.getOrNull(idx)?.requestFocus()
+    }
+
+    private fun focusRightRowsArea() {
+        val vGrid = rowsSupportFragment?.verticalGridView
+        vGrid?.post {
+            val selPos = vGrid.selectedPosition.coerceAtLeast(0)
+            val vh = vGrid.findViewHolderForAdapterPosition(selPos) as? ListRowPresenter.ViewHolder
+            val rowGrid = vh?.gridView
+            if (rowGrid != null && (rowGrid.adapter?.itemCount ?: 0) > 0) {
+                rowGrid.requestFocus()
+            } else {
+                vGrid.requestFocus()
+            }
+        }
+    }
+
+    fun handleBrowseKey(event: KeyEvent): Boolean {
+        if (event.action != KeyEvent.ACTION_DOWN) return false
+        val focused = view?.findFocus()
+        if (focused != null && isFocusInsideRail()) {
+            val idx = railItemViews.indexOf(focused)
+            return when (event.keyCode) {
+                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    setRailExpanded(false)
+                    focusRightRowsArea()
+                    true
+                }
+                KeyEvent.KEYCODE_DPAD_LEFT -> true
+                KeyEvent.KEYCODE_DPAD_UP -> {
+                    if (idx > 0) railItemViews[idx - 1].requestFocus()
+                    true
+                }
+                KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    if (idx >= 0 && idx < railItemViews.size - 1) railItemViews[idx + 1].requestFocus()
+                    true
+                }
+                else -> false
+            }
+        }
+        if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+            val vGrid = rowsSupportFragment?.verticalGridView
+            val selPos = vGrid?.selectedPosition ?: -1
+            val vh = if (selPos >= 0) vGrid?.findViewHolderForAdapterPosition(selPos) as? ListRowPresenter.ViewHolder else null
+            val rowGrid = vh?.gridView as? HorizontalGridView
+            val itemCount = rowGrid?.adapter?.itemCount ?: 0
+            val colPos = rowGrid?.selectedPosition ?: -1
+            if (itemCount == 0 || colPos <= 0) {
+                expandAndFocusRail()
+                return true
+            }
+        }
+        return false
+    }
+
+    fun handleBack(): Boolean {
+        if (isRailExpanded || isFocusInsideRail()) {
+            setRailExpanded(false)
+            focusRightRowsArea()
+            return true
+        }
+        return false
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -130,13 +429,21 @@ class TvBrowseFragment : BrowseSupportFragment() {
         rowsAdapter.add(ListRow(HeaderItem(ROW_SYSTEM, "⚙ Система и режим"), systemAdapter))
         adapter = rowsAdapter
 
-        onItemViewSelectedListener = OnItemViewSelectedListener { _, item, _, _ ->
+        onItemViewSelectedListener = OnItemViewSelectedListener { _, item, _, row ->
             selectedVideoItem = item as? YouTubeFeedParser.NativeVideoItem
             focusedLabelText = when (item) {
                 is YouTubeFeedParser.NativeVideoItem -> item.title
                 is YouTubeFeedParser.NativePlaylistItem -> item.title
                 is TvActionCard -> item.title
                 else -> ""
+            }
+            if (row != null) {
+                activeRowId = row.id
+                updateRailHighlight()
+                if (row.id != lastSelectedRowId) {
+                    lastSelectedRowId = row.id
+                    refreshRowOnEnter(row.id)
+                }
             }
         }
 
@@ -148,8 +455,15 @@ class TvBrowseFragment : BrowseSupportFragment() {
             }
         }
 
+        setRailExpanded(false)
         refreshStaticRows()
         loadAllFeeds()
+        view.post {
+            if (isAdded) {
+                setRailExpanded(false)
+                focusRightRowsArea()
+            }
+        }
     }
 
     override fun onResume() {
@@ -175,7 +489,7 @@ class TvBrowseFragment : BrowseSupportFragment() {
             }
             view?.post {
                 if (isVisible && view?.findFocus() == null) {
-                    view?.requestFocus()
+                    focusRightRowsArea()
                 }
             }
         }
@@ -209,6 +523,7 @@ class TvBrowseFragment : BrowseSupportFragment() {
             )
         }
         quickItems.addAll(listOf(
+            TvActionCard(ACT_REFRESH, "🔄 Обновить ленту", "Перезагрузить Главную, Подписки и Историю", highlighted = true),
             TvActionCard(ACT_SEARCH, "🔍 Поиск и Голос", "Поиск по YouTube (вкл. голосовой 🎤)"),
             TvActionCard(ACT_HISTORY, "🕒 История + поиск", "Вся история просмотра с мгновенным поиском"),
             TvActionCard(ACT_PLAYLISTS, "📂 Плейлисты + поиск", "Смотреть позже, Понравившиеся и все списки"),
@@ -218,7 +533,6 @@ class TvBrowseFragment : BrowseSupportFragment() {
                 "Русская TTS-озвучка субтитров во время видео",
                 highlighted = ttsOn
             ),
-            TvActionCard(ACT_REFRESH, "🔄 Обновить ленту", "Перезагрузить Главную, Подписки и Историю"),
             TvActionCard(ACT_PHONE_MODE, "📱 Режим смартфона", "Полный веб-браузер (ПК/Моб/Smart TV, вкладки, Split)")
         ))
         actionsAdapter.setItems(quickItems, TvCardDiffCallback)
@@ -270,6 +584,77 @@ class TvBrowseFragment : BrowseSupportFragment() {
         homeRefreshPendingOnReturn = true
     }
 
+    /**
+     * Silently refreshes the target row when the user navigates to it from another row,
+     * keeping Home / Subscriptions / History / Playlists / Favorites fresh like official YouTube TV.
+     */
+    private fun refreshRowOnEnter(rowId: Long) {
+        val act = host ?: return
+        val now = System.currentTimeMillis()
+        val last = rowLastRefreshMs[rowId] ?: 0L
+        if (now - last < 6_000L) return
+        rowLastRefreshMs[rowId] = now
+
+        if (rowId == ROW_FAVS) {
+            refreshStaticRows()
+            return
+        }
+        if (rowId != ROW_HOME && rowId != ROW_SUBS && rowId != ROW_HISTORY && rowId != ROW_PLAYLISTS) {
+            return
+        }
+
+        rowRefreshJobs[rowId]?.cancel()
+        rowRefreshJobs[rowId] = viewLifecycleOwner.lifecycleScope.launch {
+            val client = act.innerTubeClient
+            when (rowId) {
+                ROW_HOME -> {
+                    val prevIds = rawHomeVideos.map { it.videoId }.toSet()
+                    val res = withContext(Dispatchers.IO) {
+                        client.fetchHomeFeed(continuation = null, forceRefresh = true, avoidVideoIds = emptySet())
+                    }
+                    res.onSuccess { page ->
+                        loggedInAccount = page.loggedIn
+                        homeContinuationToken = page.continuationToken
+                        if (page.videos.isNotEmpty()) {
+                            rawHomeVideos = page.videos
+                            homeAdapter.setItems(rawHomeVideos.filterNot { act.prefs.isVideoHidden(it) }, TvCardDiffCallback)
+                            updateHeaderTitle()
+                        } else if (prevIds.isEmpty()) {
+                            homeAdapter.setItems(emptyList<Any>(), TvCardDiffCallback)
+                        }
+                    }
+                }
+                ROW_SUBS -> {
+                    val res = withContext(Dispatchers.IO) { client.fetchSubscriptionsFeed() }
+                    res.onSuccess { page ->
+                        rawSubsVideos = page.videos
+                        subsAdapter.setItems(rawSubsVideos.filterNot { act.prefs.isVideoHidden(it) }, TvCardDiffCallback)
+                    }
+                }
+                ROW_HISTORY -> {
+                    val res = withContext(Dispatchers.IO) { client.fetchHistoryFeed() }
+                    res.onSuccess { page ->
+                        val list = mutableListOf<Any>(
+                            TvActionCard(ACT_HISTORY, "🔍 Вся история и поиск", "Открыть полный список и поиск по истории (${page.videos.size}+)", highlighted = true)
+                        )
+                        list.addAll(page.videos)
+                        historyAdapter.setItems(list, TvCardDiffCallback)
+                    }
+                }
+                ROW_PLAYLISTS -> {
+                    val res = withContext(Dispatchers.IO) { client.fetchPlaylists() }
+                    res.onSuccess { page ->
+                        val list = mutableListOf<Any>(
+                            TvActionCard(ACT_PLAYLISTS, "🔍 Поиск по плейлистам", "Открыть все плейлисты и поиск внутри них", highlighted = true)
+                        )
+                        list.addAll(page.playlists)
+                        playlistsAdapter.setItems(list, TvCardDiffCallback)
+                    }
+                }
+            }
+        }
+    }
+
     fun loadAllFeeds(userRefresh: Boolean = false, silent: Boolean = false) {
         val act = host ?: return
         loadJob?.cancel()
@@ -318,6 +703,12 @@ class TvBrowseFragment : BrowseSupportFragment() {
                     act.toast("Не удалось обновить ленту: ${err.message}")
                 }
             }
+
+            val nowTs = System.currentTimeMillis()
+            rowLastRefreshMs[ROW_HOME] = nowTs
+            rowLastRefreshMs[ROW_SUBS] = nowTs
+            rowLastRefreshMs[ROW_HISTORY] = nowTs
+            rowLastRefreshMs[ROW_PLAYLISTS] = nowTs
 
             val subsRes = withContext(Dispatchers.IO) { client.fetchSubscriptionsFeed() }
             subsRes.onSuccess { page ->

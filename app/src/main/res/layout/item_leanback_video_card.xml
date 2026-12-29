@@ -1,21 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/lbCardContainer"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:clipChildren="false"
     android:clipToPadding="false"
     android:descendantFocusability="afterDescendants"
-    android:padding="6dp">
+    android:padding="5dp">
 
+    <!-- Child 0 MUST be lbCardMain so container.requestFocus() defaults to the video card -->
     <LinearLayout
         android:id="@+id/lbCardMain"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:layout_below="@id/btnLbCardEssence"
         android:background="@drawable/tv_leanback_card_bg"
         android:clickable="true"
         android:focusable="true"
-        android:nextFocusRight="@+id/btnLbCardEssence"
         android:orientation="vertical"
         android:padding="7dp">
 
@@ -83,26 +84,25 @@
             android:textSize="11sp" />
     </LinearLayout>
 
+    <!-- Non-overlapping top strip above the card: active & focusable ONLY on active row -->
     <androidx.appcompat.widget.AppCompatButton
         android:id="@+id/btnLbCardEssence"
-        android:layout_width="wrap_content"
-        android:layout_height="28dp"
-        android:layout_gravity="top|end"
-        android:layout_margin="12dp"
+        android:layout_width="match_parent"
+        android:layout_height="26dp"
+        android:layout_alignParentTop="true"
+        android:layout_marginBottom="4dp"
+        android:alpha="0.0"
         android:background="@drawable/tv_summary_pill_bg"
         android:clickable="true"
-        android:focusable="true"
+        android:focusable="false"
         android:gravity="center"
         android:minWidth="0dp"
         android:minHeight="0dp"
-        android:nextFocusLeft="@+id/lbCardMain"
-        android:paddingStart="9dp"
-        android:paddingTop="0dp"
-        android:paddingEnd="9dp"
-        android:paddingBottom="0dp"
+        android:nextFocusDown="@+id/lbCardMain"
+        android:padding="0dp"
         android:text="✨ Суть"
         android:textAllCaps="false"
         android:textColor="#FACC15"
         android:textSize="11.5sp"
         android:textStyle="bold" />
-</FrameLayout>
+</RelativeLayout>
