@@ -227,37 +227,26 @@ class YouTubeInnerTubeClient(
                 }
             }
 
-            // When avoidVideoIds is provided (Refresh / de-duping sticky pinned Home cards),
-            // strip seen IDs from page 1 and walk up to 2 continuation hops until we have >= 14 fresh items.
-            if (avoidVideoIds.isNotEmpty() && homePage.videos.isNotEmpty()) {
-                val freshCollected = LinkedHashMap<String, YouTubeFeedParser.NativeVideoItem>()
-                homePage.videos.forEach { v -> if (v.videoId !in avoidVideoIds) freshCollected.putIfAbsent(v.videoId, v) }
-                var nextTok = homePage.continuationToken
-                var hops = 0
-                while (freshCollected.size < 14 && !nextTok.isNullOrBlank() && hops < 2) {
+            // If user explicitly clicked Refresh and page 1 from YouTube repeated almost identically (>=85%),
+            // advance directly to page 2 from the YouTube server without mixing or censoring server items.
+            if (avoidVideoIds.isNotEmpty() && homePage.videos.isNotEmpty() && !homePage.continuationToken.isNullOrBlank()) {
+                val unseenCount = homePage.videos.count { it.videoId !in avoidVideoIds }
+                if (unseenCount * 100 / homePage.videos.size < 15) {
                     val nextJson = runCatching {
-                        postInnertube("browse", buildBrowseBody("FEwhat_to_watch", nextTok))
+                        postInnertube("browse", buildBrowseBody("FEwhat_to_watch", homePage.continuationToken))
                     }.getOrDefault("")
                     val nextPage = YouTubeFeedParser.parseFeedResponse(nextJson)
-                    nextPage.videos.forEach { v ->
-                        if (v.videoId !in avoidVideoIds) freshCollected.putIfAbsent(v.videoId, v)
+                    if (nextPage.videos.isNotEmpty()) {
+                        homePage = nextPage.copy(
+                            loggedIn = homePage.loggedIn || nextPage.loggedIn || sessionConfig.loggedIn,
+                            continuationToken = nextPage.continuationToken ?: homePage.continuationToken
+                        )
                     }
-                    nextTok = nextPage.continuationToken
-                    hops++
-                }
-                if (freshCollected.size >= 6) {
-                    homePage = homePage.copy(
-                        videos = freshCollected.values.toList(),
-                        continuationToken = nextTok ?: homePage.continuationToken
-                    )
                 }
             }
 
-            // On-device personalization boost ("Рекомендации на этом устройстве"):
-            // when account/browse feed is sparse or completely repeats on refresh, enrich with Watch-Next
-            // recommendations seeded by recently watched videos on this TV.
-            val unseenInHome = homePage.videos.count { it.videoId !in avoidVideoIds }
-            if (onDeviceRecsProvider() && (homePage.videos.size < 8 || (avoidVideoIds.isNotEmpty() && unseenInHome < 6))) {
+            // On-device fallback ONLY when the feed itself is practically empty (e.g. guest/restricted response).
+            if (onDeviceRecsProvider() && homePage.videos.size < 8) {
                 val seeds = recentWatchedProvider().take(2)
                 if (seeds.isNotEmpty()) {
                     val relatedExtra = LinkedHashMap<String, YouTubeFeedParser.NativeVideoItem>()
@@ -269,7 +258,7 @@ class YouTubeInnerTubeClient(
                     }
                     if (relatedExtra.isNotEmpty()) {
                         homePage = homePage.copy(
-                            videos = pickFreshReplacementVideos(homePage.videos, relatedExtra.values.toList(), avoidVideoIds)
+                            videos = mergeFreshFeedVideos(homePage.videos, relatedExtra.values.toList(), emptySet())
                         )
                     }
                 }
