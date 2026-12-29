@@ -52,6 +52,7 @@ class CursorOverlayView @JvmOverloads constructor(
     var targetWebViewProvider: (() -> WebView?)? = null
     var onAfterTap: ((WebView) -> Unit)? = null
     var onDragStateChanged: ((Boolean) -> Unit)? = null
+    var onHitTopEdge: (() -> Boolean)? = null
 
     private var cursorX = -1f
     private var cursorY = -1f
@@ -238,6 +239,14 @@ class CursorOverlayView @JvmOverloads constructor(
             KeyEvent.KEYCODE_DPAD_UP,
             KeyEvent.KEYCODE_DPAD_DOWN -> {
                 if (event.action == KeyEvent.ACTION_DOWN) {
+                    val webView = targetWebViewProvider?.invoke()
+                    val atPageTop = (webView == null || !webView.canScrollVertically(-1))
+                    if (atPageTop && shouldExitToTopToolbar(event.keyCode, event.action, event.repeatCount, isDragging, cursorY, density)) {
+                        stopMove()
+                        if (onHitTopEdge?.invoke() == true) {
+                            return true
+                        }
+                    }
                     if (event.repeatCount == 0) {
                         dirX = when (event.keyCode) {
                             KeyEvent.KEYCODE_DPAD_LEFT -> -1
@@ -390,7 +399,7 @@ class CursorOverlayView @JvmOverloads constructor(
             if (showControlHint) {
                 drawHintPill(
                     canvas,
-                    "🖱 Курсор: OK — клик • Удерж. OK — 🖐 захват (ползунки)",
+                    "🖱 Мышь: OK — клик • Удерж. OK — 🖐 захват • Вверх у края / BACK — выход",
                     Color.parseColor("#38BDF8"),
                     220
                 )
@@ -430,5 +439,24 @@ class CursorOverlayView @JvmOverloads constructor(
             releaseDrag(cancel = true)
         }
         super.onDetachedFromWindow()
+    }
+
+    companion object {
+        /**
+         * Lets the D-Pad escape from virtual mouse mode onto the top native toolbar
+         * when the cursor is already pinned at the top edge without an active drag.
+         */
+        internal fun shouldExitToTopToolbar(
+            keyCode: Int,
+            action: Int,
+            repeatCount: Int,
+            isDragging: Boolean,
+            cursorY: Float,
+            density: Float
+        ): Boolean {
+            if (action != KeyEvent.ACTION_DOWN || keyCode != KeyEvent.KEYCODE_DPAD_UP) return false
+            if (repeatCount != 0 || isDragging) return false
+            return cursorY <= 10f * density.coerceAtLeast(1f)
+        }
     }
 }

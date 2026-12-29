@@ -531,4 +531,38 @@ class NativeYouTubeTest {
         )
         assertEquals(listOf("v4", "v5", "v3", "v2", "v1"), merged.map { it.videoId })
     }
+
+    @Test
+    fun cursorShouldExitToTopToolbarOnlyOnFreshUpAtTopEdge() {
+        assertTrue(
+            CursorOverlayView.shouldExitToTopToolbar(
+                keyCode = android.view.KeyEvent.KEYCODE_DPAD_UP,
+                action = android.view.KeyEvent.ACTION_DOWN,
+                repeatCount = 0,
+                isDragging = false,
+                cursorY = 4f,
+                density = 2f
+            )
+        )
+        assertFalse(
+            CursorOverlayView.shouldExitToTopToolbar(
+                keyCode = android.view.KeyEvent.KEYCODE_DPAD_UP,
+                action = android.view.KeyEvent.ACTION_DOWN,
+                repeatCount = 0,
+                isDragging = true,
+                cursorY = 4f,
+                density = 2f
+            )
+        )
+        assertFalse(
+            CursorOverlayView.shouldExitToTopToolbar(
+                keyCode = android.view.KeyEvent.KEYCODE_DPAD_UP,
+                action = android.view.KeyEvent.ACTION_DOWN,
+                repeatCount = 0,
+                isDragging = false,
+                cursorY = 120f,
+                density = 2f
+            )
+        )
+    }
 }

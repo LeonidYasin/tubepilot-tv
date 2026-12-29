@@ -488,11 +488,23 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             applyNavModeUi()
             updateMenuLabels()
         }
+        cursorOverlay.onHitTopEdge = {
+            if (topToolbar.visibility == View.VISIBLE || btnQuickSummaryBadge.visibility == View.VISIBLE) {
+                focusTopNativeBar(preferredView = if (::tbCursorMode.isInitialized) tbCursorMode else null)
+                true
+            } else {
+                false
+            }
+        }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 handleBackNavigation()
             }
         })
+        val enableMouseAtLaunch = intent.getBooleanExtra("enable_mouse_mode", false)
+        if (!enableMouseAtLaunch && prefs.navMode == NavMode.CURSOR) {
+            prefs.navMode = NavMode.SPATIAL
+        }
         applyToolbarUi()
         applyToolbarTooltips()
         applyNavModeUi()
@@ -7738,8 +7750,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             focused === hudPill
     }
 
-    private fun focusTopNativeBar() {
+    private fun focusTopNativeBar(preferredView: View? = null) {
         val target: View? = when {
+            preferredView != null && preferredView.visibility == View.VISIBLE -> preferredView
             topToolbar.visibility == View.VISIBLE -> tbSummarize
             btnQuickSummaryBadge.visibility == View.VISIBLE -> btnQuickSummaryBadge
             else -> null
@@ -8353,6 +8366,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         returnToYouTubeHome()
                     }
                 }
+                return@evaluateJavascript
+            }
+            if (prefs.navMode == NavMode.CURSOR) {
+                lastBackPressMs = 0L
+                prefs.navMode = NavMode.SPATIAL
+                applyNavModeUi()
+                updateMenuLabels()
+                toast("🖱 Режим мыши выключен -> D-Pad (по элементам)")
                 return@evaluateJavascript
             }
             val now = System.currentTimeMillis()
