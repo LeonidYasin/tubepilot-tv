@@ -352,24 +352,30 @@ class CoreLogicTest {
 
     @Test
     fun adTrackBlockerBlocksAdsAndPreservesPlaybackAndAuth() {
-        assertTrue(AdTrackBlocker.shouldBlockUrl("https://googleads.g.doubleclick.net/pagead/id"))
-        assertTrue(AdTrackBlocker.shouldBlockUrl("https://static.doubleclick.net/instream/ad_status.js"))
-        assertTrue(AdTrackBlocker.shouldBlockUrl("https://www.google.com/pagead/lvz?evtid=123"))
-        assertTrue(AdTrackBlocker.shouldBlockUrl("https://www.google.ru/pagead/lvz?evtid=456"))
-        assertTrue(AdTrackBlocker.shouldBlockUrl("https://www.youtube.com/api/stats/ads?foo=1"))
-        assertTrue(AdTrackBlocker.shouldBlockUrl("https://www.youtube.com/api/stats/qoe?docid=abc"))
-        assertTrue(AdTrackBlocker.shouldBlockUrl("https://www.youtube.com/api/stats/atr?docid=abc"))
-        assertTrue(AdTrackBlocker.shouldBlockUrl("https://www.youtube.com/youtubei/v1/log_event"))
-        assertTrue(AdTrackBlocker.shouldBlockUrl("https://play.google.com/log?format=json"))
-        assertTrue(AdTrackBlocker.isJavaScriptUrl("https://static.doubleclick.net/instream/ad_status.js"))
+        val prev = AdTrackBlocker.enabled
+        AdTrackBlocker.enabled = true
+        try {
+            assertTrue(AdTrackBlocker.shouldBlockUrl("https://googleads.g.doubleclick.net/pagead/id"))
+            assertTrue(AdTrackBlocker.shouldBlockUrl("https://static.doubleclick.net/instream/ad_status.js"))
+            assertTrue(AdTrackBlocker.shouldBlockUrl("https://www.google.com/pagead/lvz?evtid=123"))
+            assertTrue(AdTrackBlocker.shouldBlockUrl("https://www.google.ru/pagead/lvz?evtid=456"))
+            assertTrue(AdTrackBlocker.shouldBlockUrl("https://www.youtube.com/api/stats/ads?foo=1"))
+            assertTrue(AdTrackBlocker.shouldBlockUrl("https://www.youtube.com/api/stats/qoe?docid=abc"))
+            assertTrue(AdTrackBlocker.shouldBlockUrl("https://www.youtube.com/api/stats/atr?docid=abc"))
+            assertTrue(AdTrackBlocker.shouldBlockUrl("https://www.youtube.com/youtubei/v1/log_event"))
+            assertTrue(AdTrackBlocker.shouldBlockUrl("https://play.google.com/log?format=json"))
+            assertTrue(AdTrackBlocker.isJavaScriptUrl("https://static.doubleclick.net/instream/ad_status.js"))
 
-        assertFalse(AdTrackBlocker.shouldBlockUrl("https://rr1---sn-nv47lnsr.googlevideo.com/videoplayback?itag=137"))
-        assertFalse(AdTrackBlocker.shouldBlockUrl("https://www.youtube.com/youtubei/v1/player"))
-        assertFalse(AdTrackBlocker.shouldBlockUrl("https://www.youtube.com/api/stats/watchtime?docid=abc"))
-        assertFalse(AdTrackBlocker.shouldBlockUrl("https://play.google.com/store/apps/details?id=com.tubepilot.tv"))
-        assertFalse(AdTrackBlocker.shouldBlockUrl("https://i.ytimg.com/vi/abc/hqdefault.jpg"))
-        assertFalse(AdTrackBlocker.shouldBlockUrl("https://accounts.google.com/ServiceLogin"))
-        assertFalse(AdTrackBlocker.shouldBlockUrl("https://www.youtube.com/watch?v=gXkdHfbLO2A"))
+            assertFalse(AdTrackBlocker.shouldBlockUrl("https://rr1---sn-nv47lnsr.googlevideo.com/videoplayback?itag=137"))
+            assertFalse(AdTrackBlocker.shouldBlockUrl("https://www.youtube.com/youtubei/v1/player"))
+            assertFalse(AdTrackBlocker.shouldBlockUrl("https://www.youtube.com/api/stats/watchtime?docid=abc"))
+            assertFalse(AdTrackBlocker.shouldBlockUrl("https://play.google.com/store/apps/details?id=com.tubepilot.tv"))
+            assertFalse(AdTrackBlocker.shouldBlockUrl("https://i.ytimg.com/vi/abc/hqdefault.jpg"))
+            assertFalse(AdTrackBlocker.shouldBlockUrl("https://accounts.google.com/ServiceLogin"))
+            assertFalse(AdTrackBlocker.shouldBlockUrl("https://www.youtube.com/watch?v=gXkdHfbLO2A"))
+        } finally {
+            AdTrackBlocker.enabled = prev
+        }
     }
 
     @Test

@@ -1,27 +1,31 @@
 [English](README.md) · **Русский**
 
-# TubePilot TV — Android TV и мобильный YouTube-браузер с ИИ-резюме, озвучкой субтитров и MCP
+# TubePilot TV — открытый Android TV (Leanback) и мобильный браузер с ИИ-саммари, озвучкой субтитров и MCP
 
 [![Release](https://img.shields.io/github/v/release/LeonidYasin/tubepilot-tv?display_name=tag&style=flat-square)](https://github.com/LeonidYasin/tubepilot-tv/releases)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Android%20%7C%20Android%20TV-3ddc84?style=flat-square)](#поиск-тв-приставки-и-обновление-по-wi-fi)
 [![Website](https://img.shields.io/badge/Website-GitHub%20Pages-0ea5e9?style=flat-square)](https://leonidyasin.github.io/tubepilot-tv/)
 
-**TubePilot TV** — лёгкий Kotlin Android TV- и смартфон-браузер на системном `WebView` + `Media3 / ExoPlayer` для ТВ-приставок (**Xiaomi Mi Box 4**, **Vontar X3** и др.) и телефонов.
+**TubePilot TV** — лёгкий открытый (GPLv3) Kotlin-браузер и клиент доступности для **Android TV** (**Xiaomi Mi Box 4**, **Vontar X3** и др.) и смартфонов на базе системного `WebView` и опционального `Media3 / ExoPlayer`.
 
-- [Сайт проекта и документация](https://leonidyasin.github.io/tubepilot-tv/) · [Скачать актуальный APK (`v0.19.14`)](https://github.com/LeonidYasin/tubepilot-tv/releases/latest) · [English README](README.md)
+> [!NOTE]
+> **Независимый open-source проект:** TubePilot TV распространяется под лицензией GPLv3 и **не связан с Google LLC / YouTube**. По умолчанию используется штатный системный `WebView`; опциональные клиентские модули (`AdTrackBlocker`, экспериментальный `Media3`-плеер и предзагрузка старта видео в простое) **выключены по умолчанию** и включаются пользователем в Настройках. ИИ-резюме и облачный STT работают через **пользовательские API-ключи** (OpenRouter, Groq, OpenAI или локальный LAN LLM). Проект распространяется только через исходный код и GitHub Releases (не публикуется в Google Play).
+
+- [Сайт проекта и документация](https://leonidyasin.github.io/tubepilot-tv/) · [Скачать актуальный APK](https://github.com/LeonidYasin/tubepilot-tv/releases/latest) · [English README](README.md)
 
 <p align="center">
   <img src="screenshots/tv-ai-dock-comments.png" alt="Док-панель ИИ-саммари, транскрипта и комментариев в TubePilot TV" width="760">
 </p>
 
-## Основные возможности (`v0.19.18`)
+## Основные возможности (`v0.19.54`)
 
 - **📺 Два полноценных режима (как в TunXBox: ТВ Leanback и Смартфон/Браузер):**
   - **ТВ-режим полностью на Leanback (`TvMainActivity`, `TvBrowseFragment`):** запускается по умолчанию на Android TV. Нативный `BrowseSupportFragment`: чистая шапка без дублирующей жёлтой лупы, левая панель разделов (`▶ Быстрый доступ`, `🔍 Поиск и Голос`, `🏠 Главная`, `📺 Подписки`, `🕒 История`, `📂 Плейлисты`, `⭐ Избранное`, `⚙ Система`), отключаемые **часы `HH:mm`** в правом верхнем углу, встроенная **экранная D-Pad клавиатура (`ЙЦУКЕН` / `QWERTY`)**, **русское голосовое распознавание (`SpeechRecognizer ru-RU`, `singleTop` + runtime `RECORD_AUDIO`)** и **ввод по QR с телефона**, красные полоски прогресса просмотра на карточках, полоса **`✨ Суть`** над активным рядом, правая док-панель **`370dp`** с **фокусом и плавной прокруткой текста с пульта (`↑/↓/OK`)** и **продолжением диалога в том же чате DeepSeek без повторной отправки транскрипта**, плеер (`TvWatchFragment`) с отцентрованным видео в оконном и полноэкранном режимах, частыми кнопками вокруг `⏸ Пауза` (близкий `⛶ Экран`), предсказуемым возвратом по `BACK` в исходный список/поиск без потери позиции, **графиком популярности (`Most Replayed`) и разделами/главами на шкале прогресса**, **интерактивной конечной заставкой**, двойной защитой субтитров (YouTube DOM с отступом над панелью управления в оконном режиме + нативный оверлей) и **подлинными настройками ПК-версии YouTube** (`Усиление голоса`, `Постоянный уровень громкости`, `Звуковая дорожка`, `Субтитры` + размер, `Автовыключение`, `Скорость 0.25x–2x`, `Качество`, `Повтор`, `Автовоспроизведение`, сохранение в плейлисты и лайки/подписки).
   - **📱 Режим смартфона (`MainActivity`):** классический браузер со всеми вкладками, `ПК / Мобильный / Smart TV / ⚡ Нат.` режимами, Split 2–4 экранами, курсором-мышью, кнопкой **`📺 LB ТВ`** на 3-й позиции верхней панели и кнопкой **`📺 Переключиться в ТВ-режим (Leanback)`** в самом верху меню `☰` для возврата в Leanback в 1 нажатие.
 
-- **Ускорение загрузки, виртуализация DOM и блокировка телеметрии (`AdTrackBlocker`, `tv_nav.js v44`):** локальная заглушка `204` для рекламы и телеметрии (`doubleclick.net`, `googlesyndication.com`, `googleadservices.com`, `/pagead/`, `/api/stats/ads`, `/api/stats/qoe`, `/api/stats/atr`, `/youtubei/v1/log_event`, `/ptracking`, `play.google.com/log`) без влияния на `googlevideo.com`, историю просмотров и авторизацию; `content-visibility: auto` для скрытия расчёта невидимых карточек/комментариев, отключение hover-превью и ripple-эффектов в ПК/мобильном режимах и C++ `checkVisibility()` в навигации.
+- **Опциональный фильтр трекеров и виртуализация DOM (`AdTrackBlocker`, `tv_nav.js`):** отключаемый (выключен по умолчанию, включается в Настройках) фильтр `204` для рекламных/телеметрийных URL без вмешательства в `googlevideo.com`, историю просмотров и авторизацию; `content-visibility: auto`, отключение тяжёлых теней/анимаций на слабых ТВ-приставках и C++ `checkVisibility()`.
+- **Облачный STT (`CloudSttClient`) и полный транскрипт без обрезки:** захват аудиофрагмента из живого MSE-буфера `WebView` (без `403` на поздних таймкодах) + OpenRouter / Groq Whisper для расшифровки пропусков субтитров; автовыбор лучшей `:free` модели OpenRouter; отдельные выключатели в Настройках для фоновых процессов и кнопка очистки кэша (`SimpleCache` 200 МиБ + `LruCache`).
 - **Универсальная синхронная озвучка субтитров во всех режимах (`🗣`, `SubtitleCueMatcher` + `TextToSpeech`):** ПК- и мобильный YouTube, ТВ-режим (`youtube.com/tv`), Shorts, полноэкранный режим, экспериментальный `SurfaceView`-плеер, многоэкранный Split-режим, произвольные HTML5 `<video>` вкладки и чтение веб-страниц/ответов ИИ выбранным мужским/женским голосом с настройкой громкости оригинала (`0%–100%`), скорости (`0.85x–1.6x`), языка и тембра (`🎚`).
 - **Аппаратный H.264, `Media3 / ExoPlayer` и ровные субтитры на ТВ:** принудительное предпочтение аппаратного `H.264 (avc1)`, ограничение >32fps в `MediaCapabilities`, отключение тяжёлого фонового DOM в полноэкранном режиме (`onShowCustomView`) и фиксация контейнера субтитров в `youtube.com/tv` (2 строки у нижнего края без уезда вверх).
 - **Нетронутый веб-YouTube с адаптивным User-Agent (`Авто`):** автоматически выбирает мобильный интерфейс (`m.youtube.com`) в портрете на смартфоне и ПК-версию на ТВ и в ландшафте (также есть ручное переключение **ПК / Мобильный / Smart TV**).
@@ -45,7 +49,7 @@ python3 scripts/push_to_tv.py --discover
 python3 scripts/push_to_tv.py --host 192.168.0.100 --token <TOKEN> --status
 
 # Отправить новый APK и запустить установку (токен из Меню → Настройки → Копировать OTA-токен):
-python3 scripts/push_to_tv.py --apk app/build/outputs/apk/debug/tubepilot-tv-v0.17.14-debug.apk --token <TOKEN>
+python3 scripts/push_to_tv.py --apk app/build/outputs/apk/debug/tubepilot-tv-v0.19.54-debug.apk --token <TOKEN>
 ```
 
 ## Сборка на устройстве (ARM64 Android / AGY)
@@ -61,4 +65,4 @@ bash gradlew --no-daemon testDebugUnitTest assembleDebug \
   -Pandroid.aapt2FromMavenOverride="$PREFIX/bin/aapt2"
 ```
 
-Готовый APK сохраняется в `app/build/outputs/apk/debug/tubepilot-tv-v0.17.14-debug.apk`.
+Готовый APK сохраняется в `app/build/outputs/apk/debug/tubepilot-tv-v0.19.54-debug.apk`.

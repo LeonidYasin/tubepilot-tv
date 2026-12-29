@@ -9,6 +9,9 @@ import java.util.concurrent.atomic.AtomicLong
  * without interfering with playback (`googlevideo.com`, `youtubei/v1/`, `ytimg.com`, auth).
  */
 object AdTrackBlocker {
+    @Volatile
+    var enabled: Boolean = false
+
     private val blockedCounter = AtomicLong(0L)
 
     val blockedCount: Long
@@ -40,7 +43,7 @@ object AdTrackBlocker {
     private val regionalGoogleRegex = Regex("^([a-z0-9-]+\\.)*google\\.[a-z]{2,3}(\\.[a-z]{2})?$")
 
     fun shouldBlockUrl(rawUrl: String?): Boolean {
-        if (rawUrl.isNullOrBlank()) return false
+        if (!enabled || rawUrl.isNullOrBlank()) return false
         val uri = runCatching { URI(rawUrl) }.getOrNull() ?: return false
         val host = uri.host?.lowercase() ?: return false
         val path = uri.rawPath?.lowercase().orEmpty()

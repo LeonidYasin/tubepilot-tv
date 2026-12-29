@@ -211,6 +211,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         prefs = AppPrefs(this)
+        AdTrackBlocker.enabled = prefs.adBlockerEnabled
         if (prefs.phoneMode && !intent.getBooleanExtra("force_tv_mode", false)) {
             switchingMode = true
             startActivity(Intent(this, MainActivity::class.java).apply {
@@ -2884,6 +2885,10 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             text = "📦 Предзагрузка старта видео (до 1080p) в простое"
             isChecked = prefs.idleVideoPrefetchEnabled
         }
+        val cbAdBlocker = CheckBox(this).apply {
+            text = "🛡 Фильтр трекеров/рекламы (AdTrackBlocker, опционально)"
+            isChecked = prefs.adBlockerEnabled
+        }
         val initCacheMb = VideoCacheManager.getCacheSizeBytes(this) / (1024.0 * 1024.0)
         val btnClearCaches = Button(this).apply {
             text = String.format(Locale.US, "🗑 Очистить кэш видео и субтитров (%.1f МБ)", initCacheMb)
@@ -2961,6 +2966,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             cbNativePlayer,
             cbMultiThreadVideo,
             cbIdleVideoPrefetch,
+            cbAdBlocker,
             btnClearCaches,
             btnPreload,
             btnBufPos,
@@ -2999,6 +3005,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                 prefs.nativePlayerEnabled = cbNativePlayer.isChecked
                 prefs.multiThreadVideoEnabled = cbMultiThreadVideo.isChecked
                 prefs.idleVideoPrefetchEnabled = cbIdleVideoPrefetch.isChecked
+                prefs.adBlockerEnabled = cbAdBlocker.isChecked
                 if (!prefs.autoPrefetchTranscript) {
                     bgWatchPrefetchJob?.cancel()
                     bgRecsPrefetchJob?.cancel()

@@ -965,4 +965,21 @@ class NativeYouTubeTest {
             )
         )
     }
+
+    @Test
+    fun adTrackBlockerRespectsOptInEnabledToggle() {
+        val prev = AdTrackBlocker.enabled
+        try {
+            AdTrackBlocker.enabled = false
+            assertFalse(AdTrackBlocker.shouldBlockUrl("https://googleads.g.doubleclick.net/pagead/id"))
+            assertFalse(AdTrackBlocker.shouldBlockUrl("https://www.youtube.com/api/stats/ads?v=123"))
+
+            AdTrackBlocker.enabled = true
+            assertTrue(AdTrackBlocker.shouldBlockUrl("https://googleads.g.doubleclick.net/pagead/id"))
+            assertTrue(AdTrackBlocker.shouldBlockUrl("https://www.youtube.com/api/stats/ads?v=123"))
+            assertFalse(AdTrackBlocker.shouldBlockUrl("https://rr1---sn-4g5e6nsz.googlevideo.com/videoplayback?itag=137"))
+        } finally {
+            AdTrackBlocker.enabled = prev
+        }
+    }
 }

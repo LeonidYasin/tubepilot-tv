@@ -104,6 +104,13 @@ class AppPrefs(context: Context) {
         get() = ThemeMode.fromId(prefs.getString("theme_mode", ThemeMode.DARK.id))
         set(value) = prefs.edit().putString("theme_mode", value.id).apply()
 
+    var adBlockerEnabled: Boolean
+        get() = prefs.getBoolean("ad_blocker_enabled", false)
+        set(value) {
+            prefs.edit().putBoolean("ad_blocker_enabled", value).apply()
+            AdTrackBlocker.enabled = value
+        }
+
     var nativePlayerEnabled: Boolean
         get() = prefs.getBoolean("native_player_enabled", false)
         set(value) = prefs.edit().putBoolean("native_player_enabled", value).apply()

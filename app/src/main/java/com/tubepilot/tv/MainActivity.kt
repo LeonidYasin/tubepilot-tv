@@ -385,6 +385,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         prefs = AppPrefs(this)
+        AdTrackBlocker.enabled = prefs.adBlockerEnabled
         if (!prefs.phoneMode && !intent.getBooleanExtra("force_phone_mode", false)) {
             switchingMode = true
             super.onCreate(savedInstanceState)
