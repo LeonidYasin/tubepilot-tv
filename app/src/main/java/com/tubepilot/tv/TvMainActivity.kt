@@ -144,6 +144,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
     private val transcriptLruCache = android.util.LruCache<String, YouTubeTranscriptClient.TranscriptResult>(24)
     private var bgWatchPrefetchJob: Job? = null
     private var bgRecsPrefetchJob: Job? = null
+    private var bgVideoPrefetchJob: Job? = null
     @Volatile
     private var rateLimitBackoffUntilMs: Long = 0L
     private val prefetchFailedIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
@@ -290,6 +291,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         liveSubJob?.cancel()
         bgWatchPrefetchJob?.cancel()
         bgRecsPrefetchJob?.cancel()
+        bgVideoPrefetchJob?.cancel()
         summaryJob?.cancel()
         mainHandler.removeCallbacksAndMessages(null)
         if (!switchingMode && isFinishing) {
@@ -668,11 +670,61 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         }
     }
 
+    fun scheduleIdleVideoPrefetch(items: List<YouTubeFeedParser.NativeVideoItem>) {
+        bgVideoPrefetchJob?.cancel()
+        if (!prefs.idleVideoPrefetchEnabled || items.isEmpty()) return
+        val candidates = items.distinctBy { it.videoId }.take(4)
+        bgVideoPrefetchJob = lifecycleScope.launch(Dispatchers.IO) {
+            delay(3_200L)
+            for (item in candidates) {
+                if (!isActive || !prefs.idleVideoPrefetchEnabled) break
+                val vid = item.videoId
+                if (vid.isBlank()) continue
+                // Yield immediately if user entered Watch playback so bandwidth goes strictly to active stream
+                if (watchFragment() != null) {
+                    delay(4_000L)
+                    if (watchFragment() != null) continue
+                }
+                val waitBackoff = rateLimitBackoffUntilMs - System.currentTimeMillis()
+                if (waitBackoff > 0L) delay(waitBackoff.coerceAtMost(60_000L))
+                runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
+                val res = YouTubeStreamResolver.fetchFromInnertube(
+                    httpClient = streamHttpClient,
+                    videoId = vid,
+                    preferredMaxHeight = 1080
+                )
+                val streams = res.getOrNull() ?: continue
+                streams.selectedVideo?.url?.let { vUrl ->
+                    VideoCacheManager.prefetchHeadBytes(
+                        context = this@TvMainActivity,
+                        httpClient = streamHttpClient,
+                        uriStr = vUrl,
+                        maxBytes = 1_250_000L
+                    )
+                }
+                streams.audio?.url?.let { aUrl ->
+                    VideoCacheManager.prefetchHeadBytes(
+                        context = this@TvMainActivity,
+                        httpClient = streamHttpClient,
+                        uriStr = aUrl,
+                        maxBytes = 196_608L
+                    )
+                }
+                TelemetryLogBuffer.record(
+                    "VID_PREFETCH",
+                    "Warmed $vid (${streams.selectedVideo?.label ?: "none"} start)"
+                )
+                delay(2_600L)
+            }
+        }
+    }
+
     fun markBrowseHomeStale() {
         browseFragment()?.markHomeRefreshPending()
     }
 
     fun openWatch(item: YouTubeFeedParser.NativeVideoItem, startSec: Long = 0L) {
+        bgVideoPrefetchJob?.cancel()
         closeRightDock()
         val existing = watchFragment()
         if (existing != null) {
@@ -1115,17 +1167,17 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                         val rangeTxt = "${CloudSttClient.formatTimeMs(g.startMs)}–${CloudSttClient.formatTimeMs(g.endMs)}"
                         stageHeaderRef.set("[1/3] STT речи ($rangeTxt)")
                         appendLog("Пропуск субтитров ($rangeTxt) → облачный STT ($sttModel)...")
-                        CloudSttClient.transcribeGap(
-                            http = streamHttpClient,
-                            cacheDir = cacheDir,
-                            videoId = item.videoId,
-                            gap = g,
-                            sttBaseUrl = sttUrl,
-                            sttApiKey = sttKey,
-                            sttModel = sttModel,
-                            langHint = prefs.youtubeHl,
-                            onStatus = { st -> stageHeaderRef.set("[1/3] $st") }
-                        ).onSuccess { segs ->
+                        CloudSttClient.run {
+                            transcribeGapPreferringWebMse(
+                                videoId = item.videoId,
+                                gap = g,
+                                sttBase = sttUrl,
+                                sttKey = sttKey,
+                                sttModel = sttModel,
+                                langHint = prefs.youtubeHl,
+                                onStatus = { st -> stageHeaderRef.set("[1/3] $st") }
+                            )
+                        }.onSuccess { segs ->
                             recoveredAll += segs
                             appendLog("STT ($rangeTxt): распознано ${segs.size} фраз")
                         }.onFailure { err ->
@@ -2471,6 +2523,56 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             .show()
     }
 
+    private suspend fun transcribeGapPreferringWebMse(
+        videoId: String,
+        gap: CloudSttClient.TimeGap,
+        sttBase: String,
+        sttKey: String,
+        sttModel: String,
+        langHint: String,
+        onStatus: (String) -> Unit
+    ): Result<List<SubtitleCueMatcher.CueSegment>> {
+        val player = watchFragment()
+            ?.takeIf { it.activeVideo?.videoId == videoId }
+            ?.webPlayer
+            ?.takeIf { it.activeVideoId == videoId && it.externalBackend == null }
+        if (player != null) {
+            val mseClip = java.io.File(cacheDir, "stt_mse_${videoId}_${gap.startMs / 1000L}.m4a")
+            try {
+                onStatus("🎵 Извлекаю MSE-аудиофрагмент из плеера (${CloudSttClient.formatTimeMs(gap.startMs)}–${CloudSttClient.formatTimeMs(gap.endMs)})...")
+                val cap = player.captureAudioSliceM4a(gap.startMs, gap.endMs, mseClip)
+                if (cap.isSuccess) {
+                    return CloudSttClient.transcribeLocalAudioFile(
+                        http = streamHttpClient,
+                        cacheDir = cacheDir,
+                        audioFile = cap.getOrThrow(),
+                        gap = gap,
+                        sttBaseUrl = sttBase,
+                        sttApiKey = sttKey,
+                        sttModel = sttModel,
+                        langHint = langHint,
+                        onStatus = onStatus
+                    )
+                } else {
+                    TelemetryLogBuffer.record("STT", "MSE capture skipped: ${cap.exceptionOrNull()?.message}")
+                }
+            } finally {
+                runCatching { mseClip.delete() }
+            }
+        }
+        return CloudSttClient.transcribeGap(
+            http = streamHttpClient,
+            cacheDir = cacheDir,
+            videoId = videoId,
+            gap = gap,
+            sttBaseUrl = sttBase,
+            sttApiKey = sttKey,
+            sttModel = sttModel,
+            langHint = langHint,
+            onStatus = onStatus
+        )
+    }
+
     private fun runCloudSttForWatchVideo(wf: TvWatchFragment, player: NativeWebVideoPlayer) {
         val vid = wf.activeVideo?.videoId.orEmpty()
         if (vid.isBlank()) {
@@ -2497,13 +2599,11 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         val rangeTxt = "${CloudSttClient.formatTimeMs(pickedGap.startMs)}–${CloudSttClient.formatTimeMs(pickedGap.endMs)}"
         toast("🎙 Запускаю облачный STT для фрагмента $rangeTxt...")
         lifecycleScope.launch {
-            val sttRes = CloudSttClient.transcribeGap(
-                http = streamHttpClient,
-                cacheDir = cacheDir,
+            val sttRes = transcribeGapPreferringWebMse(
                 videoId = vid,
                 gap = pickedGap,
-                sttBaseUrl = sttBase,
-                sttApiKey = sttKey,
+                sttBase = sttBase,
+                sttKey = sttKey,
                 sttModel = sttModel,
                 langHint = prefs.liveTtsTargetLang.ifBlank { prefs.youtubeHl },
                 onStatus = { msg -> mainHandler.post { TelemetryLogBuffer.record("STT", msg) } }
@@ -2762,6 +2862,40 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             text = "🔄 Автообновление рекомендаций (при переходе и возврате)"
             isChecked = prefs.autoRefreshRecommendationsEnabled
         }
+        val tvBgSectionLabel = TextView(this).apply {
+            text = "📡 Фоновые процессы и ускорение видео (Media3)"
+            textSize = 13f
+            setPadding(0, 12, 0, 4)
+            setTextColor(ContextCompat.getColor(this@TvMainActivity, R.color.tv_text_secondary))
+        }
+        val cbAutoPrefetchSubs = CheckBox(this).apply {
+            text = "📥 Фоновая предзагрузка субтитров открытого и ленточных видео"
+            isChecked = prefs.autoPrefetchTranscript
+        }
+        val cbNativePlayer = CheckBox(this).apply {
+            text = "⚡ Нативный Media3 плеер (1080p SurfaceView; авто-переход в WebView при 403)"
+            isChecked = prefs.nativePlayerEnabled
+        }
+        val cbMultiThreadVideo = CheckBox(this).apply {
+            text = "🚀 Многопоточная загрузка Media3 (2–3 Range-потока)"
+            isChecked = prefs.multiThreadVideoEnabled
+        }
+        val cbIdleVideoPrefetch = CheckBox(this).apply {
+            text = "📦 Предзагрузка старта видео (до 1080p) в простое"
+            isChecked = prefs.idleVideoPrefetchEnabled
+        }
+        val initCacheMb = VideoCacheManager.getCacheSizeBytes(this) / (1024.0 * 1024.0)
+        val btnClearCaches = Button(this).apply {
+            text = String.format(Locale.US, "🗑 Очистить кэш видео и субтитров (%.1f МБ)", initCacheMb)
+            setOnClickListener {
+                VideoCacheManager.clearCache(this@TvMainActivity)
+                synchronized(transcriptLruCache) { transcriptLruCache.evictAll() }
+                summaryCache.clear()
+                prefetchFailedIds.clear()
+                text = "🗑 Очистить кэш видео и субтитров (0.0 МБ)"
+                toast("🗑 Кэш видео, субтитров и саммари очищен")
+            }
+        }
         val cbAutoTts = CheckBox(this).apply { text = "Автоозвучка ответов ИИ"; isChecked = prefs.autoReadTts }
         val cbDuck = CheckBox(this).apply { text = "Приглушать видео при TTS-дубляже"; isChecked = prefs.liveTtsDuckVideo }
         val cbClock = CheckBox(this).apply { text = "🕒 Показывать часы в верхнем правом углу"; isChecked = prefs.showTvClock }
@@ -2822,6 +2956,12 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             etYtGl,
             cbOnDeviceRecs,
             cbAutoRefreshRecs,
+            tvBgSectionLabel,
+            cbAutoPrefetchSubs,
+            cbNativePlayer,
+            cbMultiThreadVideo,
+            cbIdleVideoPrefetch,
+            btnClearCaches,
             btnPreload,
             btnBufPos,
             btnSubStyle,
@@ -2855,6 +2995,17 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                 prefs.youtubeGl = etYtGl.text.toString()
                 prefs.onDeviceRecommendationsEnabled = cbOnDeviceRecs.isChecked
                 prefs.autoRefreshRecommendationsEnabled = cbAutoRefreshRecs.isChecked
+                prefs.autoPrefetchTranscript = cbAutoPrefetchSubs.isChecked
+                prefs.nativePlayerEnabled = cbNativePlayer.isChecked
+                prefs.multiThreadVideoEnabled = cbMultiThreadVideo.isChecked
+                prefs.idleVideoPrefetchEnabled = cbIdleVideoPrefetch.isChecked
+                if (!prefs.autoPrefetchTranscript) {
+                    bgWatchPrefetchJob?.cancel()
+                    bgRecsPrefetchJob?.cancel()
+                }
+                if (!prefs.idleVideoPrefetchEnabled) {
+                    bgVideoPrefetchJob?.cancel()
+                }
                 if (!prefs.onDeviceRecommendationsEnabled) {
                     prefs.deviceVisitorData = ""
                 }
@@ -2896,6 +3047,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         liveSubJob?.cancel()
         bgWatchPrefetchJob?.cancel()
         bgRecsPrefetchJob?.cancel()
+        bgVideoPrefetchJob?.cancel()
         summaryJob?.cancel()
         stopTtsReading()
         runCatching { watchFragment()?.webPlayer?.pauseAndStop() }

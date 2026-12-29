@@ -34,6 +34,13 @@
                 android:focusable="false"
                 android:focusableInTouchMode="false" />
 
+            <SurfaceView
+                android:id="@+id/tvWatchSurfaceView"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:layout_gravity="center"
+                android:visibility="gone" />
+
             <TextView
                 android:id="@+id/tvWatchSeekFlash"
                 android:layout_width="wrap_content"

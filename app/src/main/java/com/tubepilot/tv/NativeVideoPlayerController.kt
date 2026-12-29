@@ -514,9 +514,12 @@ class NativeVideoPlayerController(
     private fun prepareCurrentMedia(startPositionMs: Long) {
         val exo = player ?: return
         val streams = currentStreams ?: return
-        val chunkedFactory = YouTubeChunkedDataSource.Factory(
-            client = httpClient,
-            userAgent = YouTubeStreamResolver.IOS_USER_AGENT
+        val multiThread = AppPrefs(context).multiThreadVideoEnabled
+        val chunkedFactory = VideoCacheManager.buildDataSourceFactory(
+            context = context,
+            httpClient = httpClient,
+            userAgent = YouTubeStreamResolver.IOS_USER_AGENT,
+            multiThread = multiThread
         )
         val hlsHttpFactory = DefaultHttpDataSource.Factory()
             .setUserAgent(YouTubeStreamResolver.IOS_USER_AGENT)

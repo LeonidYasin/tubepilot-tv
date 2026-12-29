@@ -38,7 +38,9 @@ object YouTubeStreamResolver {
         val itag: Int,
         val url: String,
         val mimeType: String,
-        val bitrate: Int
+        val bitrate: Int,
+        val isAutoDubbed: Boolean = false,
+        val isDefault: Boolean = false
     )
 
     data class ResolvedYouTubeStreams(
@@ -116,11 +118,16 @@ object YouTubeStreamResolver {
                     )
                 }
                 mime.startsWith("audio/") -> {
+                    val trackMeta = item.optJSONObject("audioTrack")
+                    val isDubbed = trackMeta?.optBoolean("isAutoDubbed", false) == true
+                    val isDef = trackMeta?.optBoolean("audioIsDefault", false) == true
                     rawAudios += AudioVariant(
                         itag = itag,
                         url = url,
                         mimeType = mime,
-                        bitrate = bitrate
+                        bitrate = bitrate,
+                        isAutoDubbed = isDubbed,
+                        isDefault = isDef
                     )
                 }
             }
@@ -144,7 +151,9 @@ object YouTubeStreamResolver {
             )
 
         val bestAudio = rawAudios.sortedWith(
-            compareByDescending<AudioVariant> { it.itag == 140 }
+            compareByDescending<AudioVariant> { !it.isAutoDubbed }
+                .thenByDescending { it.isDefault }
+                .thenByDescending { it.itag == 140 }
                 .thenByDescending { it.mimeType.startsWith("audio/mp4") }
                 .thenByDescending { it.bitrate }
         ).firstOrNull()

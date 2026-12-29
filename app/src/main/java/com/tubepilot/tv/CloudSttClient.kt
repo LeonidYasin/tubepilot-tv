@@ -186,6 +186,136 @@ object CloudSttClient {
         return if (h > 0L) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
     }
 
+    private fun buildSttHttp(http: OkHttpClient): OkHttpClient = http.newBuilder()
+        .connectTimeout(25, TimeUnit.SECONDS)
+        .readTimeout(90, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
+        .build()
+
+    private fun validateSttCredentials(
+        sttBaseUrl: String,
+        sttApiKey: String
+    ): Pair<String, String> {
+        val cleanBase = sttBaseUrl.trim().trimEnd('/')
+        require(cleanBase.startsWith("http://") || cleanBase.startsWith("https://")) {
+            "Укажите корректный STT Base URL в Настройках."
+        }
+        val cleanKey = AppPrefs.normalizeApiKey(sttApiKey)
+        val isLocal = DirectApiClient.isLocalOrPrivateUrl(cleanBase)
+        if (!isLocal) {
+            require(cleanKey.isNotBlank()) {
+                "Не задан API-ключ облачного STT (Groq Whisper, OpenAI или OpenRouter)."
+            }
+        }
+        return cleanBase to cleanKey
+    }
+
+    private fun transcribePreparedM4aFile(
+        sttHttp: OkHttpClient,
+        preparedM4a: File,
+        wavFile: File,
+        gap: TimeGap,
+        cleanBase: String,
+        cleanKey: String,
+        sttModel: String,
+        langHint: String,
+        onStatus: (String) -> Unit
+    ): List<SubtitleCueMatcher.CueSegment> {
+        val isOpenRouter = cleanBase.contains("openrouter.ai", ignoreCase = true)
+        val uploadFile: File
+        val audioExt: String
+        if (isOpenRouter) {
+            onStatus("🔄 Декодирую аудио в WAV (16 кГц) для облачного STT...")
+            val decoded = runCatching { decodeAudioFileTo16kMonoWav(preparedM4a, wavFile) }.getOrDefault(false)
+            if (decoded && wavFile.exists() && wavFile.length() > 1024L) {
+                uploadFile = wavFile
+                audioExt = "wav"
+            } else {
+                uploadFile = preparedM4a
+                audioExt = "mp3"
+            }
+        } else {
+            uploadFile = preparedM4a
+            audioExt = "m4a"
+        }
+
+        val sizeKb = uploadFile.length() / 1024L
+        val effModel = sttModel.trim().ifBlank {
+            when {
+                isOpenRouter -> "google/gemini-2.5-flash"
+                cleanBase.contains("groq.com", ignoreCase = true) -> "whisper-large-v3-turbo"
+                else -> "whisper-1"
+            }
+        }
+        onStatus("☁ Распознаю речь ($effModel, ${sizeKb} КБ)...")
+
+        return if (isOpenRouter) {
+            callOpenRouterAudioStt(
+                http = sttHttp,
+                baseUrl = cleanBase,
+                apiKey = cleanKey,
+                model = effModel,
+                audioFile = uploadFile,
+                format = audioExt,
+                gap = gap,
+                langHint = langHint
+            )
+        } else {
+            callWhisperTranscriptions(
+                http = sttHttp,
+                baseUrl = cleanBase,
+                apiKey = cleanKey,
+                model = effModel,
+                audioFile = uploadFile,
+                gap = gap,
+                langHint = langHint
+            )
+        }
+    }
+
+    suspend fun transcribeLocalAudioFile(
+        http: OkHttpClient,
+        cacheDir: File,
+        audioFile: File,
+        gap: TimeGap,
+        sttBaseUrl: String,
+        sttApiKey: String,
+        sttModel: String,
+        langHint: String = "ru",
+        onStatus: (String) -> Unit = {}
+    ): Result<List<SubtitleCueMatcher.CueSegment>> = withContext(Dispatchers.IO) {
+        val m4aFile = File(cacheDir, "stt_mse_trim_${System.currentTimeMillis()}_${gap.startMs / 1000L}.m4a")
+        val wavFile = File(cacheDir, "stt_mse_${System.currentTimeMillis()}_${gap.startMs / 1000L}.wav")
+        try {
+            val (cleanBase, cleanKey) = validateSttCredentials(sttBaseUrl, sttApiKey)
+            require(audioFile.exists() && audioFile.length() > 1024L) {
+                "Локальный аудиофайл MSE пуст или не найден."
+            }
+            val sttHttp = buildSttHttp(http)
+            onStatus("🎞 Готовлю MSE-аудиофрагмент (${audioFile.length() / 1024L} КБ)...")
+            extractM4aSliceFromLocalFile(audioFile, false, gap.startMs, gap.endMs, m4aFile)
+            val preparedM4a = if (m4aFile.exists() && m4aFile.length() > 512L) m4aFile else audioFile
+            val cues = transcribePreparedM4aFile(
+                sttHttp = sttHttp,
+                preparedM4a = preparedM4a,
+                wavFile = wavFile,
+                gap = gap,
+                cleanBase = cleanBase,
+                cleanKey = cleanKey,
+                sttModel = sttModel,
+                langHint = langHint,
+                onStatus = onStatus
+            )
+            Result.success(cues)
+        } catch (t: Throwable) {
+            onStatus("Ошибка STT: ${t.message ?: t.javaClass.simpleName}")
+            Result.failure(t)
+        } finally {
+            runCatching { m4aFile.delete() }
+            runCatching { wavFile.delete() }
+        }
+    }
+
     suspend fun transcribeGap(
         http: OkHttpClient,
         cacheDir: File,
@@ -201,24 +331,8 @@ object CloudSttClient {
         val m4aFile = File(cacheDir, "stt_${videoId}_${gap.startMs / 1000L}.m4a")
         val wavFile = File(cacheDir, "stt_${videoId}_${gap.startMs / 1000L}.wav")
         try {
-            val cleanBase = sttBaseUrl.trim().trimEnd('/')
-            require(cleanBase.startsWith("http://") || cleanBase.startsWith("https://")) {
-                "Укажите корректный STT Base URL в Настройках."
-            }
-            val cleanKey = AppPrefs.normalizeApiKey(sttApiKey)
-            val isLocal = DirectApiClient.isLocalOrPrivateUrl(cleanBase)
-            if (!isLocal) {
-                require(cleanKey.isNotBlank()) {
-                    "Не задан API-ключ облачного STT (Groq Whisper, OpenAI или OpenRouter)."
-                }
-            }
-            val isOpenRouter = cleanBase.contains("openrouter.ai", ignoreCase = true)
-
-            val sttHttp = http.newBuilder()
-                .connectTimeout(25, TimeUnit.SECONDS)
-                .readTimeout(90, TimeUnit.SECONDS)
-                .writeTimeout(60, TimeUnit.SECONDS)
-                .build()
+            val (cleanBase, cleanKey) = validateSttCredentials(sttBaseUrl, sttApiKey)
+            val sttHttp = buildSttHttp(http)
 
             onStatus("🎵 Получаю аудиопоток (${formatTimeMs(gap.startMs)}–${formatTimeMs(gap.endMs)})...")
             val resolved = YouTubeStreamResolver.fetchFromInnertube(sttHttp, videoId).getOrElse {
@@ -238,55 +352,17 @@ object CloudSttClient {
             extractM4aSliceFromLocalFile(rawSrcFile, isSidxClip, gap.startMs, gap.endMs, m4aFile)
             val preparedM4a = if (m4aFile.exists() && m4aFile.length() > 512L) m4aFile else rawSrcFile
 
-            val uploadFile: File
-            val audioExt: String
-            if (isOpenRouter) {
-                onStatus("🔄 Декодирую аудио в WAV (16 кГц) для облачного STT...")
-                val decoded = runCatching { decodeAudioFileTo16kMonoWav(preparedM4a, wavFile) }.getOrDefault(false)
-                if (decoded && wavFile.exists() && wavFile.length() > 1024L) {
-                    uploadFile = wavFile
-                    audioExt = "wav"
-                } else {
-                    uploadFile = preparedM4a
-                    audioExt = "mp3"
-                }
-            } else {
-                uploadFile = preparedM4a
-                audioExt = "m4a"
-            }
-
-            val sizeKb = uploadFile.length() / 1024L
-            val effModel = sttModel.trim().ifBlank {
-                when {
-                    isOpenRouter -> "google/gemini-2.5-flash"
-                    cleanBase.contains("groq.com", ignoreCase = true) -> "whisper-large-v3-turbo"
-                    else -> "whisper-1"
-                }
-            }
-            onStatus("☁ Распознаю речь ($effModel, ${sizeKb} КБ)...")
-
-            val cues = if (isOpenRouter) {
-                callOpenRouterAudioStt(
-                    http = sttHttp,
-                    baseUrl = cleanBase,
-                    apiKey = cleanKey,
-                    model = effModel,
-                    audioFile = uploadFile,
-                    format = audioExt,
-                    gap = gap,
-                    langHint = langHint
-                )
-            } else {
-                callWhisperTranscriptions(
-                    http = sttHttp,
-                    baseUrl = cleanBase,
-                    apiKey = cleanKey,
-                    model = effModel,
-                    audioFile = uploadFile,
-                    gap = gap,
-                    langHint = langHint
-                )
-            }
+            val cues = transcribePreparedM4aFile(
+                sttHttp = sttHttp,
+                preparedM4a = preparedM4a,
+                wavFile = wavFile,
+                gap = gap,
+                cleanBase = cleanBase,
+                cleanKey = cleanKey,
+                sttModel = sttModel,
+                langHint = langHint,
+                onStatus = onStatus
+            )
             Result.success(cues)
         } catch (t: Throwable) {
             onStatus("Ошибка STT: ${t.message ?: t.javaClass.simpleName}")

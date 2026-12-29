@@ -902,4 +902,67 @@ class NativeYouTubeTest {
         assertEquals(hex64, AppPrefs.normalizeTunXboxToken("Token: $hex64"))
         assertEquals(openRouterKey, AppPrefs.normalizeTunXboxToken(openRouterKey))
     }
+
+    @Test
+    fun streamResolverPrefersOriginalNonDubbedAudioAndParallelChunkBounds() {
+        val playerJson = """
+            {
+              "playabilityStatus": {"status": "OK"},
+              "videoDetails": {"title": "Test 1080p", "lengthSeconds": "3600"},
+              "streamingData": {
+                "adaptiveFormats": [
+                  {
+                    "itag": 137,
+                    "url": "https://rr1.googlevideo.com/videoplayback?itag=137&clen=90000000",
+                    "mimeType": "video/mp4; codecs=\"avc1.640028\"",
+                    "width": 1920,
+                    "height": 1080,
+                    "fps": 30,
+                    "bitrate": 3200000
+                  },
+                  {
+                    "itag": 140,
+                    "url": "https://rr1.googlevideo.com/videoplayback?itag=140&dubbed=1",
+                    "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"",
+                    "bitrate": 256000,
+                    "audioTrack": {"isAutoDubbed": true, "audioIsDefault": false}
+                  },
+                  {
+                    "itag": 140,
+                    "url": "https://rr1.googlevideo.com/videoplayback?itag=140&orig=1",
+                    "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"",
+                    "bitrate": 128000,
+                    "audioTrack": {"isAutoDubbed": false, "audioIsDefault": true}
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        val resolved = YouTubeStreamResolver.parsePlayerResponse("vid12345678", playerJson, preferredMaxHeight = 1080)
+        assertNotNull(resolved)
+        assertEquals(1080, resolved!!.selectedVideo?.height)
+        assertTrue(resolved.audio!!.url.contains("orig=1"))
+        assertFalse(resolved.audio!!.isAutoDubbed)
+
+        // 1 MiB parallel chunk sizing check
+        val parallelChunkBytes = 1024L * 1024L
+        assertEquals(
+            1024L * 1024L - 1L,
+            YouTubeChunkedDataSource.computeChunkEnd(
+                startPos = 0L,
+                requestedLength = 5_000_000L,
+                totalContentLength = 90_000_000L,
+                chunkSizeBytes = parallelChunkBytes
+            )
+        )
+        assertEquals(
+            2_499_999L,
+            YouTubeChunkedDataSource.computeChunkEnd(
+                startPos = 2_000_000L,
+                requestedLength = 500_000L,
+                totalContentLength = 90_000_000L,
+                chunkSizeBytes = parallelChunkBytes
+            )
+        )
+    }
 }

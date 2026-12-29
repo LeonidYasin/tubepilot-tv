@@ -108,6 +108,14 @@ class AppPrefs(context: Context) {
         get() = prefs.getBoolean("native_player_enabled", false)
         set(value) = prefs.edit().putBoolean("native_player_enabled", value).apply()
 
+    var multiThreadVideoEnabled: Boolean
+        get() = prefs.getBoolean("multi_thread_video_enabled", true)
+        set(value) = prefs.edit().putBoolean("multi_thread_video_enabled", value).apply()
+
+    var idleVideoPrefetchEnabled: Boolean
+        get() = prefs.getBoolean("idle_video_prefetch_enabled", false)
+        set(value) = prefs.edit().putBoolean("idle_video_prefetch_enabled", value).apply()
+
     var nativePreferredHeight: Int
         get() = prefs.getInt("native_preferred_height", 1080)
         set(value) = prefs.edit().putInt("native_preferred_height", value).apply()

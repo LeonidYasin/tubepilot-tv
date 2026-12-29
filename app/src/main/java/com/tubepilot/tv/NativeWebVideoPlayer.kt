@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Base64
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -19,10 +20,19 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.SeekBar
 import android.widget.TextView
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Kotlin-first controller for video playback where an isolated, non-focusable [WebView]
@@ -60,6 +70,19 @@ class NativeWebVideoPlayer(
     private val bufferInfoModeProvider: () -> String = { "bar" },
     private val onScrubPosition: (posMs: Long, durMs: Long) -> Unit = { _, _ -> }
 ) {
+    interface ExternalPlaybackBackend {
+        fun togglePlayPause()
+        fun pause()
+        fun seekByMs(deltaMs: Long)
+        fun seekToMs(targetMs: Long)
+        fun setSpeed(rate: Float)
+        fun setQuality(quality: String)
+        fun setMutedOrVolume(muted: Boolean, volume: Float)
+        fun stopAndDetach()
+    }
+
+    var externalBackend: ExternalPlaybackBackend? = null
+
     data class CaptionTrack(
         val languageCode: String,
         val languageName: String
@@ -171,6 +194,16 @@ class NativeWebVideoPlayer(
     private var scrubStreakCount: Int = 0
     private var lastScrubKeyTimeMs: Long = 0L
     private var pendingScrubTargetMs: Long = -1L
+    private val audioCaptureSeq = AtomicInteger(0)
+
+    private class PendingAudioCapture(
+        val outFile: File,
+        val deferred: CompletableDeferred<Result<File>>,
+        val buf: ByteArrayOutputStream = ByteArrayOutputStream(),
+        var nextPart: Int = 0
+    )
+
+    private val pendingAudioCaptures = ConcurrentHashMap<String, PendingAudioCapture>()
 
     private val commitScrubRunnable = Runnable {
         val target = pendingScrubTargetMs
@@ -349,7 +382,124 @@ class NativeWebVideoPlayer(
         }
     }
 
+    fun prepareExternalVideo(videoId: String, startSeconds: Long = 0L) {
+        val clean = videoId.trim()
+        if (clean.isBlank()) return
+        mainHandler.removeCallbacks(pollRunnable)
+        webView.evaluateJavascript(
+            "(function(){try{var v=document.querySelector('video');if(v){v.pause();v.removeAttribute('src');v.load();}}catch(_){}})()",
+            null
+        )
+        webView.loadUrl("about:blank")
+        webView.visibility = View.GONE
+        activeVideoId = clean
+        isPlaying = false
+        captionsEnabled = false
+        domCaptionsVisible = false
+        domCaptionsLatched = false
+        preferNativeOverlayCaptions = false
+        captionsEnabledAtMs = 0L
+        activeCaptionLang = ""
+        availableCaptionTracks = emptyList()
+        availableAudioTracks = emptyList()
+        activeAudioTrackName = ""
+        isLooping = false
+        isFullscreen = false
+        mainHandler.removeCallbacks(hideControlsRunnable)
+        controlsBar.visibility = View.VISIBLE
+        btnFullscreen.text = "⛶ Экран"
+        endedNotifiedForVideoId = ""
+        currentPositionMs = startSeconds * 1000L
+        currentDurationMs = 0L
+        availableQualities = emptyList()
+        currentQuality = "auto"
+        actualVideoWidth = 0
+        actualVideoHeight = 0
+        actualAudioBoostDb = 0f
+        videoRelLoudnessDb = 0f
+        audioDspActive = false
+        pendingScrubTargetMs = -1L
+        scrubStreakCount = 0
+        userScrubbing = false
+        mainHandler.removeCallbacks(commitScrubRunnable)
+        btnQuality.text = "📺 1080p*"
+        btnCaptions?.text = "💬 Субт"
+        btnPlayPause.text = "⏸ Пауза"
+        updateSoundButtonUi(muted = userExplicitMute || pendingVolume <= 0.01f)
+        tvTime.text = "00:00 / --:--"
+        seekBar.progress = 0
+        seekBar.secondaryProgress = 0
+        bufferedPositionMs = 0L
+        bufferAheadMs = 0L
+        downloadSpeedKbps = 0L
+        droppedFrames = 0L
+        totalFrames = 0L
+        isBuffering = true
+        prebufferHolding = false
+        userExplicitPause = false
+        tvBufferInfo?.text = "⚡ Media3 1080p · Буферизация..."
+        tvBufferSideInfo?.text = "⚡ Media3"
+        refreshBufferInfoDisplay()
+        bufferPill?.visibility = View.GONE
+    }
+
+    fun pushExternalMetrics(
+        videoId: String,
+        posMs: Long,
+        durMs: Long,
+        bufferedMs: Long,
+        playing: Boolean,
+        buffering: Boolean,
+        vw: Int,
+        vh: Int,
+        rate: Float,
+        speedKbps: Long,
+        totalF: Long,
+        droppedF: Long,
+        qualities: List<String>,
+        curQuality: String,
+        muted: Boolean,
+        ended: Boolean
+    ) {
+        if (videoId.isBlank() || activeVideoId != videoId) return
+        if (playing) {
+            if (endedNotifiedForVideoId == activeVideoId) endedNotifiedForVideoId = ""
+            onPlaybackActive(activeVideoId)
+        }
+        val clampedBuf = if (durMs > 0L) bufferedMs.coerceIn(posMs, durMs) else bufferedMs.coerceAtLeast(posMs)
+        currentPositionMs = posMs
+        currentDurationMs = durMs
+        bufferedPositionMs = clampedBuf
+        bufferAheadMs = (clampedBuf - posMs).coerceAtLeast(0L)
+        if (speedKbps > 0L) downloadSpeedKbps = speedKbps
+        if (droppedF >= 0L) droppedFrames = droppedF
+        if (totalF >= 0L) totalFrames = totalF
+        isBuffering = buffering
+        isPlaying = playing
+        currentRate = rate
+        if (vw > 0 && vh > 0) {
+            actualVideoWidth = vw
+            actualVideoHeight = vh
+        }
+        if (qualities.isNotEmpty()) availableQualities = qualities
+        if (curQuality.isNotBlank()) currentQuality = curQuality
+        btnSpeed.text = String.format(Locale.US, "⚡ %.2gx", currentRate).replace(".00x", "x")
+        renderMetricsToUi(
+            posMs = posMs,
+            durMs = durMs,
+            clampedBufEndMs = clampedBuf,
+            playing = playing,
+            jsBuffering = buffering,
+            muted = muted,
+            rate = rate,
+            wasEnded = ended && !isLooping && durMs > 0L && posMs >= durMs - 800L
+        )
+    }
+
     fun loadVideo(videoId: String, startSeconds: Long = 0L) {
+        externalBackend?.stopAndDetach()
+        externalBackend = null
+        webView.visibility = View.VISIBLE
         val clean = videoId.trim()
         if (clean.isBlank()) return
         activeVideoId = clean
@@ -439,6 +589,9 @@ class NativeWebVideoPlayer(
         userPlayKickUntilMs = 0L
         bufferPill?.visibility = View.GONE
         tvBufferSideInfo?.visibility = View.GONE
+        externalBackend?.stopAndDetach()
+        externalBackend = null
+        webView.visibility = View.VISIBLE
         webView.evaluateJavascript("(function(){var v=document.querySelector('video');if(v){v.pause();v.src='';}})()", null)
         webView.loadUrl("about:blank")
     }
@@ -591,6 +744,13 @@ class NativeWebVideoPlayer(
     }
 
     fun togglePlayPause() {
+        externalBackend?.let { ext ->
+            val wantPlay = !isPlaying
+            userExplicitPause = !wantPlay
+            prebufferHolding = false
+            ext.togglePlayPause()
+            return
+        }
         val wantPlay = !isPlaying
         val wantMuted = userExplicitMute || pendingVolume <= 0.01f
         if (wantPlay) {
@@ -637,6 +797,10 @@ class NativeWebVideoPlayer(
         userExplicitPause = true
         prebufferHolding = false
         userPlayKickUntilMs = 0L
+        externalBackend?.let {
+            it.pause()
+            return
+        }
         webView.evaluateJavascript(
             "(function(){var p=document.getElementById('movie_player');if(p&&p.pauseVideo)try{p.pauseVideo();}catch(_){}var v=document.querySelector('video');if(v&&!v.paused)v.pause();})()",
             null
@@ -647,6 +811,10 @@ class NativeWebVideoPlayer(
         endedNotifiedForVideoId = ""
         val deltaSec = deltaMs / 1000.0
         showSeekFlash(if (deltaMs >= 0) "+${deltaMs / 1000}с" else "${deltaMs / 1000}с")
+        externalBackend?.let {
+            it.seekByMs(deltaMs)
+            return
+        }
         webView.evaluateJavascript(
             "(function(){var v=document.querySelector('video');if(!v)return;var d=isFinite(v.duration)?v.duration:999999;v.currentTime=Math.max(0,Math.min(d,(v.currentTime||0)+($deltaSec)));})()",
             null
@@ -657,6 +825,10 @@ class NativeWebVideoPlayer(
         endedNotifiedForVideoId = ""
         val clamped = if (currentDurationMs > 0L) targetMs.coerceIn(0L, currentDurationMs) else targetMs.coerceAtLeast(0L)
         currentPositionMs = clamped
+        externalBackend?.let {
+            it.seekToMs(clamped)
+            return
+        }
         val sec = clamped / 1000.0
         webView.evaluateJavascript(
             "(function(){var v=document.querySelector('video');if(v){v.currentTime=$sec;if(v.paused)v.play().catch(function(){});}})()",
@@ -674,6 +846,10 @@ class NativeWebVideoPlayer(
     fun setSpeed(rate: Float) {
         currentRate = rate.coerceIn(0.5f, 2.5f)
         btnSpeed.text = String.format(Locale.US, "⚡ %.2gx", currentRate).replace(".00x", "x")
+        externalBackend?.let {
+            it.setSpeed(currentRate)
+            return
+        }
         webView.evaluateJavascript(
             "(function(){var v=document.querySelector('video');if(v)v.playbackRate=$currentRate;})()",
             null
@@ -683,6 +859,10 @@ class NativeWebVideoPlayer(
     fun setQuality(quality: String) {
         currentQuality = quality.ifBlank { "auto" }
         btnQuality.text = formatQualityButtonLabel(actualVideoWidth, actualVideoHeight, currentQuality)
+        externalBackend?.let {
+            it.setQuality(currentQuality)
+            return
+        }
         val q = JSONObject.quote(currentQuality)
         webView.evaluateJavascript(
             "(function(){var p=document.getElementById('movie_player');if(p){if(p.setPlaybackQualityRange)p.setPlaybackQualityRange($q,$q);if(p.setPlaybackQuality)p.setPlaybackQuality($q);}})()",
@@ -1079,6 +1259,10 @@ class NativeWebVideoPlayer(
     private fun applyVolumeImmediate(vol: Float) {
         val wantMuted = userExplicitMute || vol <= 0.01f
         val effectiveVol = if (wantMuted) 0f else vol.coerceIn(0f, 1f)
+        externalBackend?.let {
+            it.setMutedOrVolume(wantMuted, effectiveVol)
+            return
+        }
         webView.evaluateJavascript(
             """
             (function(){
@@ -1450,6 +1634,30 @@ class NativeWebVideoPlayer(
             prebufferHolding = false
             initialPrebufferDone = true
 
+            renderMetricsToUi(
+                posMs = posMs,
+                durMs = durMs,
+                clampedBufEndMs = clampedBufEndMs,
+                playing = playing,
+                jsBuffering = jsBuffering,
+                muted = muted,
+                rate = rate,
+                wasEnded = wasEnded
+            )
+        }
+    }
+
+    private fun renderMetricsToUi(
+        posMs: Long,
+        durMs: Long,
+        clampedBufEndMs: Long,
+        playing: Boolean,
+        jsBuffering: Boolean,
+        muted: Boolean,
+        rate: Float,
+        wasEnded: Boolean
+    ) {
+            val preloadSec = preloadSecondsProvider().coerceIn(0, 120)
             if (!playing && !prebufferHolding && isFullscreen && controlsBar.visibility != View.VISIBLE) {
                 mainHandler.removeCallbacks(hideControlsRunnable)
                 controlsBar.visibility = View.VISIBLE
@@ -1514,7 +1722,6 @@ class NativeWebVideoPlayer(
                 endedNotifiedForVideoId = activeVideoId
                 onPlaybackEnded()
             }
-        }
     }
 
     private fun injectVideoOnlyIsolationJs() {
@@ -1543,6 +1750,7 @@ class NativeWebVideoPlayer(
             (function(){
               try {
                 $OUTER_VIEWPORT_GUARD_JS
+                $MEDIA_SOURCE_AUDIO_HOOK_JS
                 $tvCodecGuard
                 var ensure = function(){
                   if (document.getElementById('__tp_video_only_css')) return;
@@ -1644,6 +1852,126 @@ class NativeWebVideoPlayer(
         }
     }
 
+    suspend fun captureAudioSliceM4a(
+        startMs: Long,
+        endMs: Long,
+        outFile: File
+    ): Result<File> = withContext(Dispatchers.Main) {
+        val vid = activeVideoId
+        if (vid.isBlank()) {
+            return@withContext Result.failure(IllegalStateException("WebView плеер неактивен"))
+        }
+        val startSec = (startMs / 1000.0).coerceAtLeast(0.0)
+        val endSec = (endMs / 1000.0).coerceAtLeast(startSec + 10.0)
+
+        suspend fun evalJson(script: String): JSONObject {
+            val done = CompletableDeferred<String>()
+            webView.evaluateJavascript(script) { raw ->
+                val unwrapped = runCatching {
+                    org.json.JSONTokener(raw ?: "\"\"").nextValue()?.toString().orEmpty()
+                }.getOrDefault("")
+                done.complete(unwrapped)
+            }
+            val rawStr = withTimeoutOrNull(3_000L) { done.await() }.orEmpty()
+            return runCatching { JSONObject(rawStr) }.getOrDefault(JSONObject())
+        }
+
+        val initialState = evalJson(
+            "window.__tpAudioState ? window.__tpAudioState($startSec, $endSec) : JSON.stringify({hooked:false})"
+        )
+        val initialCount = initialState.optInt("matchCount", 0)
+        val initialBytes = initialState.optLong("matchBytes", 0L)
+        var didSeek = false
+        var origTime = initialState.optDouble("origTime", 0.0)
+        var origPaused = initialState.optBoolean("origPaused", false)
+        var origMuted = initialState.optBoolean("origMuted", false)
+
+        try {
+            if (initialCount < 2 || initialBytes < 24_000L) {
+                val prep = evalJson(
+                    """
+                    (function(){
+                      try {
+                        $MEDIA_SOURCE_AUDIO_HOOK_JS
+                        var v = document.querySelector('video');
+                        var p = document.getElementById('movie_player');
+                        var ot = v ? (Number(v.currentTime) || 0) : 0;
+                        var op = v ? !!v.paused : false;
+                        var om = v ? !!v.muted : false;
+                        if (v) v.muted = true;
+                        if (p && p.seekTo) p.seekTo($startSec, true);
+                        else if (v) v.currentTime = $startSec;
+                        if (p && p.playVideo) p.playVideo();
+                        else if (v && v.play) v.play().catch(function(){});
+                        return JSON.stringify({ok:true, origTime:ot, origPaused:op, origMuted:om});
+                      } catch(e) {
+                        return JSON.stringify({ok:false});
+                      }
+                    })()
+                    """.trimIndent()
+                )
+                if (prep.optBoolean("ok", false)) {
+                    didSeek = true
+                    origTime = prep.optDouble("origTime", origTime)
+                    origPaused = prep.optBoolean("origPaused", origPaused)
+                    origMuted = prep.optBoolean("origMuted", origMuted)
+                    val spanEndSec = minOf(endSec, startSec + 25.0)
+                    for (attempt in 0 until 18) {
+                        delay(350L)
+                        if (activeVideoId != vid) break
+                        val st = evalJson(
+                            "window.__tpAudioState ? window.__tpAudioState($startSec, $spanEndSec) : JSON.stringify({hooked:false})"
+                        )
+                        val cnt = st.optInt("matchCount", 0)
+                        val bytes = st.optLong("matchBytes", 0L)
+                        if ((cnt >= 3 && bytes >= 40_000L) || (attempt >= 10 && cnt >= 1 && bytes >= 14_000L)) {
+                            break
+                        }
+                    }
+                }
+            }
+        } finally {
+            if (didSeek && activeVideoId == vid) {
+                val origMuteFlag = if (origMuted || userExplicitMute || pendingVolume <= 0.01f) "true" else "false"
+                val pauseCmd = if (origPaused) {
+                    "if (p && p.pauseVideo) p.pauseVideo(); else if (v && v.pause) v.pause();"
+                } else {
+                    "if (p && p.playVideo) p.playVideo(); else if (v && v.play) v.play().catch(function(){});"
+                }
+                webView.evaluateJavascript(
+                    """
+                    (function(){
+                      try {
+                        var v = document.querySelector('video');
+                        var p = document.getElementById('movie_player');
+                        if (p && p.seekTo) p.seekTo($origTime, true);
+                        else if (v) v.currentTime = $origTime;
+                        if (v) v.muted = $origMuteFlag;
+                        $pauseCmd
+                      } catch(_) {}
+                    })()
+                    """.trimIndent(),
+                    null
+                )
+            }
+        }
+
+        val reqId = "aud_${audioCaptureSeq.incrementAndGet()}"
+        val deferred = CompletableDeferred<Result<File>>()
+        pendingAudioCaptures[reqId] = PendingAudioCapture(outFile = outFile, deferred = deferred)
+        try {
+            val reqQuoted = JSONObject.quote(reqId)
+            webView.evaluateJavascript(
+                "window.__tpExportAudioSlice ? window.__tpExportAudioSlice($reqQuoted, $startSec, $endSec) : (window.TubePilotPlayerBridge && TubePilotPlayerBridge.onAudioCapturePart($reqQuoted, -1, 0, 'hook_not_ready'))",
+                null
+            )
+            withTimeoutOrNull(12_000L) { deferred.await() }
+                ?: Result.failure(IllegalStateException("Таймаут выгрузки MSE-аудиофрагмента"))
+        } finally {
+            pendingAudioCaptures.remove(reqId)
+        }
+    }
+
     fun evalJs(js: String, onResult: (String) -> Unit) {
         webView.evaluateJavascript(js) { raw ->
             val unwrapped = runCatching {
@@ -1665,9 +1993,176 @@ class NativeWebVideoPlayer(
                 }
             }
         }
+
+        @JavascriptInterface
+        fun onAudioCapturePart(reqId: String, partIndex: Int, totalParts: Int, payload: String) {
+            val acc = pendingAudioCaptures[reqId] ?: return
+            if (partIndex < 0) {
+                pendingAudioCaptures.remove(reqId)
+                acc.deferred.complete(
+                    Result.failure(IllegalStateException(payload.ifBlank { "MSE аудиофрагмент пуст" }))
+                )
+                return
+            }
+            try {
+                if (partIndex != acc.nextPart) {
+                    throw IllegalStateException("Рассинхронизация частей MSE-аудио ($partIndex != ${acc.nextPart})")
+                }
+                val chunk = Base64.decode(payload, Base64.DEFAULT)
+                acc.buf.write(chunk)
+                acc.nextPart++
+                if (partIndex >= totalParts - 1) {
+                    pendingAudioCaptures.remove(reqId)
+                    acc.outFile.parentFile?.mkdirs()
+                    acc.outFile.writeBytes(acc.buf.toByteArray())
+                    if (acc.outFile.length() > 1024L) {
+                        acc.deferred.complete(Result.success(acc.outFile))
+                    } else {
+                        acc.deferred.complete(
+                            Result.failure(IllegalStateException("Захваченный MSE аудиофрагмент слишком мал"))
+                        )
+                    }
+                }
+            } catch (t: Throwable) {
+                pendingAudioCaptures.remove(reqId)
+                acc.deferred.complete(Result.failure(t))
+            }
+        }
     }
 
     companion object {
+        internal const val MEDIA_SOURCE_AUDIO_HOOK_JS: String =
+            "if (!window.__tpMseAudioHooked) {" +
+                "window.__tpMseAudioHooked = true;" +
+                "window.__tpAudioCap = { seq: 0, sbSeq: 0, chunks: [], lastInit: null, maxChunks: 52 };" +
+                "try {" +
+                "var snapBuf = function(b){" +
+                "  var r=[]; if(!b) return r;" +
+                "  try{ for(var i=0;i<b.length;i++) r.push([b.start(i),b.end(i)]); }catch(_){}" +
+                "  return r;" +
+                "};" +
+                "var diffRanges = function(prev, next, fallbackSec){" +
+                "  for(var i=0;i<next.length;i++){" +
+                "    var ns=next[i][0], ne=next[i][1], matched=false;" +
+                "    for(var j=0;j<prev.length;j++){" +
+                "      var ps=prev[j][0], pe=prev[j][1];" +
+                "      if(Math.abs(ps-ns)<0.25 && pe>=ns){" +
+                "        matched=true;" +
+                "        if(ne-pe>0.15) return [pe, ne];" +
+                "        if(ps-ns>0.15) return [ns, ps];" +
+                "      }" +
+                "    }" +
+                "    if(!matched && ne-ns>0.15) return [ns, ne];" +
+                "  }" +
+                "  return [fallbackSec, fallbackSec + 5];" +
+                "};" +
+                "var MS = window.MediaSource;" +
+                "var SB = window.SourceBuffer;" +
+                "if (MS && MS.prototype && SB && SB.prototype) {" +
+                "  var origAdd = MS.prototype.addSourceBuffer;" +
+                "  var origAppend = SB.prototype.appendBuffer;" +
+                "  MS.prototype.addSourceBuffer = function(mime){" +
+                "    var sb = origAdd.call(this, mime);" +
+                "    try {" +
+                "      var m = String(mime || '').toLowerCase();" +
+                "      if (m.indexOf('audio') >= 0) {" +
+                "        sb.__tpIsAudio = true;" +
+                "        sb.__tpMime = m;" +
+                "        sb.__tpSbId = ++window.__tpAudioCap.sbSeq;" +
+                "        sb.addEventListener('updateend', function(){" +
+                "          try {" +
+                "            var pend = sb.__tpPending;" +
+                "            if (!pend) return;" +
+                "            sb.__tpPending = null;" +
+                "            var after = snapBuf(sb.buffered);" +
+                "            var dr = diffRanges(pend.before || [], after, pend.approxSec);" +
+                "            pend.entry.segStart = dr[0];" +
+                "            pend.entry.segEnd = dr[1];" +
+                "          } catch(_) {}" +
+                "        });" +
+                "      }" +
+                "    } catch(_) {}" +
+                "    return sb;" +
+                "  };" +
+                "  SB.prototype.appendBuffer = function(buf){" +
+                "    try {" +
+                "      if (this.__tpIsAudio && buf) {" +
+                "        var view = (buf instanceof ArrayBuffer) ? new Uint8Array(buf) : new Uint8Array(buf.buffer, buf.byteOffset || 0, buf.byteLength || 0);" +
+                "        if (view && view.length > 0 && view.length < 3000000) {" +
+                "          var copy = new Uint8Array(view.length); copy.set(view);" +
+                "          var tag = copy.length >= 8 ? String.fromCharCode(copy[4], copy[5], copy[6], copy[7]) : '';" +
+                "          var isWebmInit = copy.length >= 4 && copy[0]===0x1a && copy[1]===0x45 && copy[2]===0xdf && copy[3]===0xa3;" +
+                "          var isInit = (tag === 'ftyp' || tag === 'moov' || isWebmInit);" +
+                "          if (isInit) {" +
+                "            this.__tpInit = copy;" +
+                "            window.__tpAudioCap.lastInit = copy;" +
+                "          } else {" +
+                "            var v = document.querySelector('video');" +
+                "            var aSec = v ? (Number(v.currentTime) || 0) : 0;" +
+                "            var e = { seq: ++window.__tpAudioCap.seq, sbId: this.__tpSbId || 0, init: this.__tpInit || window.__tpAudioCap.lastInit, bytes: copy, approxSec: aSec, segStart: -1, segEnd: -1 };" +
+                "            this.__tpPending = { before: snapBuf(this.buffered), approxSec: aSec, entry: e };" +
+                "            var list = window.__tpAudioCap.chunks;" +
+                "            list.push(e);" +
+                "            while (list.length > window.__tpAudioCap.maxChunks) list.shift();" +
+                "          }" +
+                "        }" +
+                "      }" +
+                "    } catch(_) {}" +
+                "    return origAppend.apply(this, arguments);" +
+                "  };" +
+                "}" +
+                "var matchChunks = function(sSec, eSec){" +
+                "  var list = window.__tpAudioCap.chunks || [];" +
+                "  var out = [];" +
+                "  for(var i=0;i<list.length;i++){" +
+                "    var c = list[i];" +
+                "    if(c.segEnd >= 0){ if(c.segEnd >= sSec - 3 && c.segStart <= eSec + 2) out.push(c); }" +
+                "    else if(Math.abs(c.approxSec - sSec) <= 45) out.push(c);" +
+                "  }" +
+                "  if (out.length === 0) return out;" +
+                "  var targetSbId = out[out.length - 1].sbId;" +
+                "  var filtered = [];" +
+                "  for(var j=0;j<out.length;j++){ if(out[j].sbId === targetSbId) filtered.push(out[j]); }" +
+                "  return filtered;" +
+                "};" +
+                "window.__tpAudioState = function(sSec, eSec){" +
+                "  var v = document.querySelector('video');" +
+                "  var m = matchChunks(sSec, eSec);" +
+                "  var b = 0; for(var i=0;i<m.length;i++) b += m[i].bytes.length;" +
+                "  return JSON.stringify({ hooked:true, count:(window.__tpAudioCap.chunks||[]).length, matchCount:m.length, matchBytes:b, origTime:v?(Number(v.currentTime)||0):0, origPaused:v?!!v.paused:false, origMuted:v?!!v.muted:false });" +
+                "};" +
+                "window.__tpExportAudioSlice = function(reqId, sSec, eSec){" +
+                "  try {" +
+                "    var m = matchChunks(sSec, eSec);" +
+                "    if (!m || m.length === 0) {" +
+                "      if(window.TubePilotPlayerBridge) TubePilotPlayerBridge.onAudioCapturePart(reqId, -1, 0, 'no_mse_audio_chunks');" +
+                "      return;" +
+                "    }" +
+                "    var initSeg = m[m.length - 1].init || window.__tpAudioCap.lastInit;" +
+                "    var total = initSeg ? initSeg.length : 0;" +
+                "    for(var i=0;i<m.length;i++) total += m[i].bytes.length;" +
+                "    var merged = new Uint8Array(total);" +
+                "    var off = 0;" +
+                "    if(initSeg){ merged.set(initSeg, 0); off += initSeg.length; }" +
+                "    for(var i=0;i<m.length;i++){ merged.set(m[i].bytes, off); off += m[i].bytes.length; }" +
+                "    var sliceSize = 90000;" +
+                "    var totalParts = Math.max(1, Math.ceil(merged.length / sliceSize));" +
+                "    for(var p=0;p<totalParts;p++){" +
+                "      var sub = merged.subarray(p * sliceSize, Math.min(merged.length, (p + 1) * sliceSize));" +
+                "      var bin = '';" +
+                "      for(var k=0;k<sub.length;k+=8192){" +
+                "        bin += String.fromCharCode.apply(null, sub.subarray(k, Math.min(sub.length, k+8192)));" +
+                "      }" +
+                "      var b64 = btoa(bin);" +
+                "      TubePilotPlayerBridge.onAudioCapturePart(reqId, p, totalParts, b64);" +
+                "    }" +
+                "  } catch(err) {" +
+                "    if(window.TubePilotPlayerBridge) TubePilotPlayerBridge.onAudioCapturePart(reqId, -1, 0, String(err && err.message ? err.message : err));" +
+                "  }" +
+                "};" +
+                "} catch(_) {}" +
+                "}"
+
         // Prevent YouTube player anti-PiP resize check (outerWidth*outerHeight / screen area < 0.33)
         // from setting visibilityState=7 and pausing playback on every timeupdate in 50/50 split-screen.
         internal const val OUTER_VIEWPORT_GUARD_JS: String =

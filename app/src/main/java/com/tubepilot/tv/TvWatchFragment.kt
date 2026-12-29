@@ -3,8 +3,10 @@ package com.tubepilot.tv
 import android.app.AlertDialog
 import android.os.Bundle
 import android.text.TextUtils
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.LayoutInflater
+import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
@@ -17,6 +19,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
+import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.leanback.widget.ArrayObjectAdapter
@@ -24,9 +27,24 @@ import androidx.leanback.widget.ClassPresenterSelector
 import androidx.leanback.widget.HorizontalGridView
 import androidx.leanback.widget.ItemBridgeAdapter
 import androidx.lifecycle.lifecycleScope
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.hls.HlsMediaSource
+import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -61,6 +79,7 @@ class TvWatchFragment : Fragment() {
     private lateinit var watchScroll: ScrollView
     private lateinit var playerBox: View
     private lateinit var watchWebView: WebView
+    private lateinit var watchSurfaceView: SurfaceView
     private lateinit var seekFlash: TextView
     private lateinit var tvSubtitlesOverlay: TextView
     private lateinit var endScreenBox: View
@@ -130,6 +149,18 @@ class TvWatchFragment : Fragment() {
     private var commentsContinuation: String? = null
     private var lastHighlightedChapterIdx: Int = -1
     private var loadedComments = mutableListOf<YouTubeFeedParser.NativeCommentItem>()
+    private var exoPlayer: ExoPlayer? = null
+    private var exoStreams: YouTubeStreamResolver.ResolvedYouTubeStreams? = null
+    private var exoActiveVariant: YouTubeStreamResolver.VideoVariant? = null
+    private var exoVideoWidth: Int = 0
+    private var exoVideoHeight: Int = 0
+    private var exoLoadJob: Job? = null
+    private var exoPollJob: Job? = null
+    private var exoFallbackTriggered: Boolean = false
+    private var exoLastBufPosMs: Long = 0L
+    private var exoLastBufCheckAtMs: Long = 0L
+    private var exoLastSpeedKbps: Long = 0L
+
     private var metaJob: Job? = null
     private var captionCueJob: Job? = null
     private var endCountdownJob: Job? = null
@@ -187,6 +218,7 @@ class TvWatchFragment : Fragment() {
         watchScroll = view.findViewById(R.id.tvWatchScroll)
         playerBox = view.findViewById(R.id.tvWatchPlayerBox)
         watchWebView = view.findViewById(R.id.tvWatchWebView)
+        watchSurfaceView = view.findViewById(R.id.tvWatchSurfaceView)
         seekFlash = view.findViewById(R.id.tvWatchSeekFlash)
         tvSubtitlesOverlay = view.findViewById(R.id.tvWatchSubtitles)
         endScreenBox = view.findViewById(R.id.tvWatchEndScreen)
@@ -487,7 +519,15 @@ class TvWatchFragment : Fragment() {
             setVoiceBoost(act.prefs.voiceBoostEnabled)
             setStableVolume(act.prefs.stableVolumeEnabled)
             setAutonavEnabled(act.prefs.watchAutoplayNext)
-            loadVideo(item.videoId, startSec)
+            if (act.prefs.nativePlayerEnabled) {
+                prepareExternalVideo(item.videoId, startSec)
+            } else {
+                stopMedia3Playback()
+                loadVideo(item.videoId, startSec)
+            }
+        }
+        if (act.prefs.nativePlayerEnabled) {
+            startMedia3Playback(item, startSec)
         }
         act.scheduleWatchTranscriptPrefetch(item)
         btnPlayPause.post { btnPlayPause.requestFocus() }
@@ -1055,8 +1095,329 @@ class TvWatchFragment : Fragment() {
             lp.weight = 0f
         }
         playerBox.layoutParams = lp
+        if (::watchSurfaceView.isInitialized && watchSurfaceView.visibility == View.VISIBLE) {
+            playerBox.post { updateSurfaceAspectRatio() }
+        }
         webPlayer?.setSideDockOpen(rightDockInsetPx > 0)
         webPlayer?.refreshBufferInfoDisplay()
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun startMedia3Playback(item: YouTubeFeedParser.NativeVideoItem, startSec: Long) {
+        val act = host ?: return
+        stopMedia3Playback()
+        exoFallbackTriggered = false
+        watchSurfaceView.visibility = View.VISIBLE
+        exoLoadJob = viewLifecycleOwner.lifecycleScope.launch {
+            val resolvedRes = withContext(Dispatchers.IO) {
+                YouTubeStreamResolver.fetchFromInnertube(
+                    httpClient = act.streamHttpClient,
+                    videoId = item.videoId,
+                    preferredMaxHeight = 1080
+                )
+            }
+            if (!isAdded || activeVideo?.videoId != item.videoId) return@launch
+            val streams = resolvedRes.getOrNull()
+            if (streams == null || (streams.videoVariants.isEmpty() && streams.hlsManifestUrl.isNullOrBlank() && streams.progressiveUrl.isNullOrBlank())) {
+                fallbackToWebViewFromMedia3(item.videoId, startSec, resolvedRes.exceptionOrNull()?.message ?: "потоки недоступны")
+                return@launch
+            }
+            attachMedia3ExoPlayer(streams, startSec * 1000L)
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun attachMedia3ExoPlayer(streams: YouTubeStreamResolver.ResolvedYouTubeStreams, startPosMs: Long) {
+        val ctx = context ?: return
+        exoStreams = streams
+        exoActiveVariant = streams.selectedVideo
+        exoVideoWidth = 0
+        exoVideoHeight = 0
+        exoLastBufPosMs = startPosMs
+        exoLastBufCheckAtMs = System.currentTimeMillis()
+        exoLastSpeedKbps = 0L
+
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(10_000, 45_000, 1_500, 3_000)
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build()
+        val renderers = DefaultRenderersFactory(ctx)
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+        val exo = ExoPlayer.Builder(ctx, renderers)
+            .setLoadControl(loadControl)
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .build()
+        exoPlayer = exo
+        exo.setVideoSurfaceView(watchSurfaceView)
+
+        val qualityTokens = buildList {
+            add("auto")
+            streams.videoVariants.mapNotNull { variantToQualityToken(it.height) }.distinct().forEach { add(it) }
+        }
+        val activeToken = variantToQualityToken(exoActiveVariant?.height ?: 0) ?: "auto"
+
+        exo.addListener(object : Player.Listener {
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    exoVideoWidth = videoSize.width
+                    exoVideoHeight = videoSize.height
+                    updateSurfaceAspectRatio()
+                }
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (!isAdded || activeVideo?.videoId != streams.videoId) return
+                if (playbackState == Player.STATE_ENDED) {
+                    val dur = exo.duration.takeIf { it > 0L } ?: 0L
+                    webPlayer?.pushExternalMetrics(
+                        videoId = streams.videoId,
+                        posMs = dur.coerceAtLeast(exo.currentPosition),
+                        durMs = dur,
+                        bufferedMs = dur,
+                        playing = false,
+                        buffering = false,
+                        vw = exoVideoWidth,
+                        vh = exoVideoHeight,
+                        rate = exo.playbackParameters.speed,
+                        speedKbps = exoLastSpeedKbps,
+                        totalF = 0L,
+                        droppedF = 0L,
+                        qualities = qualityTokens,
+                        curQuality = variantToQualityToken(exoActiveVariant?.height ?: 0) ?: activeToken,
+                        muted = exo.volume <= 0.01f,
+                        ended = true
+                    )
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                if (!isAdded || activeVideo?.videoId != streams.videoId || exoFallbackTriggered) return
+                exoFallbackTriggered = true
+                val resumeSec = (exo.currentPosition / 1000L).coerceAtLeast(0L)
+                TelemetryLogBuffer.record("EXO_WATCH", "Fallback to WebView (${error.errorCodeName}) at ${resumeSec}s", isError = true)
+                fallbackToWebViewFromMedia3(streams.videoId, resumeSec, error.errorCodeName)
+            }
+        })
+
+        prepareMedia3Source(exo, streams, exoActiveVariant, startPosMs)
+
+        webPlayer?.externalBackend = object : NativeWebVideoPlayer.ExternalPlaybackBackend {
+            override fun togglePlayPause() {
+                if (exo.playbackState == Player.STATE_ENDED) {
+                    exo.seekTo(0L)
+                    exo.play()
+                } else if (exo.isPlaying) {
+                    exo.pause()
+                } else {
+                    exo.play()
+                }
+            }
+
+            override fun pause() {
+                exo.pause()
+            }
+
+            override fun seekByMs(deltaMs: Long) {
+                val dur = exo.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
+                exo.seekTo((exo.currentPosition + deltaMs).coerceIn(0L, dur))
+            }
+
+            override fun seekToMs(targetMs: Long) {
+                val dur = exo.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
+                exo.seekTo(targetMs.coerceIn(0L, dur))
+            }
+
+            override fun setSpeed(rate: Float) {
+                exo.playbackParameters = PlaybackParameters(rate)
+            }
+
+            override fun setQuality(quality: String) {
+                val picked = pickVariantForToken(streams.videoVariants, quality) ?: streams.selectedVideo
+                if (picked != null && picked !== exoActiveVariant) {
+                    exoActiveVariant = picked
+                    prepareMedia3Source(exo, streams, picked, exo.currentPosition.coerceAtLeast(0L))
+                }
+            }
+
+            override fun setMutedOrVolume(muted: Boolean, volume: Float) {
+                exo.volume = if (muted) 0f else volume.coerceIn(0f, 1f)
+            }
+
+            override fun stopAndDetach() {
+                stopMedia3Playback()
+            }
+        }
+
+        exoPollJob?.cancel()
+        exoPollJob = viewLifecycleOwner.lifecycleScope.launch {
+            while (isActive && exoPlayer === exo && activeVideo?.videoId == streams.videoId) {
+                val dur = exo.duration.takeIf { it > 0L } ?: 0L
+                val pos = exo.currentPosition.coerceAtLeast(0L)
+                val buf = exo.bufferedPosition.coerceAtLeast(pos)
+                val now = System.currentTimeMillis()
+                val dt = (now - exoLastBufCheckAtMs).coerceAtLeast(1L)
+                if (dt >= 900L) {
+                    val dBufMs = (buf - exoLastBufPosMs).coerceAtLeast(0L)
+                    if (dBufMs > 0L) {
+                        val estBitrate = ((exoActiveVariant?.bitrate ?: 1_800_000) + (streams.audio?.bitrate ?: 128_000)).toLong()
+                        exoLastSpeedKbps = ((dBufMs * estBitrate) / (dt * 1000L)).coerceAtLeast(64L)
+                    }
+                    exoLastBufPosMs = buf
+                    exoLastBufCheckAtMs = now
+                }
+                val counters = exo.videoDecoderCounters
+                val totalF = (counters?.renderedOutputBufferCount ?: 0).toLong() + (counters?.droppedBufferCount ?: 0).toLong()
+                val dropF = (counters?.droppedBufferCount ?: 0).toLong() + (counters?.droppedToKeyframeCount ?: 0).toLong()
+                val curTok = variantToQualityToken(exoActiveVariant?.height ?: 0) ?: "auto"
+                webPlayer?.pushExternalMetrics(
+                    videoId = streams.videoId,
+                    posMs = pos,
+                    durMs = dur,
+                    bufferedMs = buf,
+                    playing = exo.isPlaying,
+                    buffering = exo.playbackState == Player.STATE_BUFFERING,
+                    vw = exoVideoWidth,
+                    vh = exoVideoHeight,
+                    rate = exo.playbackParameters.speed,
+                    speedKbps = exoLastSpeedKbps,
+                    totalF = totalF,
+                    droppedF = dropF,
+                    qualities = qualityTokens,
+                    curQuality = curTok,
+                    muted = exo.volume <= 0.01f,
+                    ended = exo.playbackState == Player.STATE_ENDED
+                )
+                delay(420L)
+            }
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun prepareMedia3Source(
+        exo: ExoPlayer,
+        streams: YouTubeStreamResolver.ResolvedYouTubeStreams,
+        variant: YouTubeStreamResolver.VideoVariant?,
+        posMs: Long
+    ) {
+        val act = host ?: return
+        val factory = VideoCacheManager.buildDataSourceFactory(
+            context = requireContext(),
+            httpClient = act.streamHttpClient,
+            userAgent = YouTubeStreamResolver.IOS_USER_AGENT,
+            multiThread = act.prefs.multiThreadVideoEnabled
+        )
+        val audio = streams.audio
+        val source = when {
+            variant != null && audio != null -> {
+                val vs = ProgressiveMediaSource.Factory(factory).createMediaSource(MediaItem.fromUri(variant.url))
+                val aus = ProgressiveMediaSource.Factory(factory).createMediaSource(MediaItem.fromUri(audio.url))
+                MergingMediaSource(true, true, vs, aus)
+            }
+            !streams.hlsManifestUrl.isNullOrBlank() -> {
+                val hlsHttp = DefaultHttpDataSource.Factory()
+                    .setUserAgent(YouTubeStreamResolver.IOS_USER_AGENT)
+                    .setAllowCrossProtocolRedirects(true)
+                HlsMediaSource.Factory(hlsHttp).createMediaSource(MediaItem.fromUri(streams.hlsManifestUrl))
+            }
+            !streams.progressiveUrl.isNullOrBlank() -> {
+                ProgressiveMediaSource.Factory(factory).createMediaSource(MediaItem.fromUri(streams.progressiveUrl))
+            }
+            else -> null
+        }
+        if (source == null) {
+            fallbackToWebViewFromMedia3(streams.videoId, posMs / 1000L, "нет совместимого потока")
+            return
+        }
+        exo.setMediaSource(source)
+        if (posMs > 0L) exo.seekTo(posMs)
+        exo.prepare()
+        exo.playWhenReady = true
+    }
+
+    private fun fallbackToWebViewFromMedia3(videoId: String, startSec: Long, reason: String?) {
+        stopMedia3Playback()
+        if (!isAdded || activeVideo?.videoId != videoId) return
+        val wp = webPlayer ?: return
+        wp.externalBackend = null
+        wp.loadVideo(videoId, startSec)
+        host?.toast("◫ Переключение на WebView (${reason ?: "fallback"})")
+    }
+
+    private fun stopMedia3Playback() {
+        exoLoadJob?.cancel()
+        exoLoadJob = null
+        exoPollJob?.cancel()
+        exoPollJob = null
+        exoStreams = null
+        exoActiveVariant = null
+        runCatching {
+            exoPlayer?.clearVideoSurface()
+            exoPlayer?.stop()
+            exoPlayer?.release()
+        }
+        exoPlayer = null
+        if (::watchSurfaceView.isInitialized) {
+            watchSurfaceView.visibility = View.GONE
+        }
+    }
+
+    private fun updateSurfaceAspectRatio() {
+        if (!::watchSurfaceView.isInitialized || !::playerBox.isInitialized) return
+        val boxW = playerBox.width
+        val boxH = playerBox.height
+        val vw = exoVideoWidth
+        val vh = exoVideoHeight
+        val lp = watchSurfaceView.layoutParams as? FrameLayout.LayoutParams ?: return
+        if (boxW <= 0 || boxH <= 0 || vw <= 0 || vh <= 0) {
+            lp.width = ViewGroup.LayoutParams.MATCH_PARENT
+            lp.height = ViewGroup.LayoutParams.MATCH_PARENT
+            lp.gravity = Gravity.CENTER
+            watchSurfaceView.layoutParams = lp
+            return
+        }
+        val boxRatio = boxW.toFloat() / boxH.toFloat()
+        val videoRatio = vw.toFloat() / vh.toFloat()
+        if (videoRatio > boxRatio) {
+            lp.width = boxW
+            lp.height = (boxW / videoRatio).toInt().coerceAtLeast(1)
+        } else {
+            lp.height = boxH
+            lp.width = (boxH * videoRatio).toInt().coerceAtLeast(1)
+        }
+        lp.gravity = Gravity.CENTER
+        watchSurfaceView.layoutParams = lp
+    }
+
+    private fun variantToQualityToken(height: Int): String? = when {
+        height >= 2160 -> "hd2160"
+        height >= 1440 -> "hd1440"
+        height >= 1080 -> "hd1080"
+        height >= 720 -> "hd720"
+        height >= 480 -> "large"
+        height >= 360 -> "medium"
+        height >= 240 -> "small"
+        height > 0 -> "tiny"
+        else -> null
+    }
+
+    private fun pickVariantForToken(
+        variants: List<YouTubeStreamResolver.VideoVariant>,
+        token: String
+    ): YouTubeStreamResolver.VideoVariant? {
+        val targetH = when (token.lowercase()) {
+            "hd2160" -> 2160
+            "hd1440" -> 1440
+            "hd1080" -> 1080
+            "hd720" -> 720
+            "large" -> 480
+            "medium" -> 360
+            "small" -> 240
+            "tiny" -> 144
+            else -> return variants.maxByOrNull { it.height }
+        }
+        return variants.firstOrNull { it.height == targetH }
+            ?: variants.minByOrNull { kotlin.math.abs(it.height - targetH) }
     }
 
     private fun updateActionRowDownTarget(hasChapters: Boolean) {
@@ -1206,6 +1567,7 @@ class TvWatchFragment : Fragment() {
         captionCueJob?.cancel()
         endCountdownJob?.cancel()
         metaJob?.cancel()
+        stopMedia3Playback()
         webPlayer?.pauseAndStop()
         super.onDestroyView()
     }

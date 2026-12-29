@@ -769,6 +769,9 @@ class TvBrowseFragment : BrowseSupportFragment() {
                 if (act.prefs.autoPrefetchTranscript) {
                     act.scheduleRecommendationsTranscriptPrefetch(visible.take(6))
                 }
+                if (act.prefs.idleVideoPrefetchEnabled) {
+                    act.scheduleIdleVideoPrefetch(visible.take(4))
+                }
                 refreshStaticRows()
                 if (userRefresh && !silent) {
                     act.toast("Лента обновлена: ${visible.size} видео (новых: $newCount)")
