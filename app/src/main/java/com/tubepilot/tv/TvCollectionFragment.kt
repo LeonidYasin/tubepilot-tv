@@ -34,7 +34,7 @@ import kotlinx.coroutines.withContext
 class TvCollectionFragment : Fragment() {
 
     enum class Mode {
-        SEARCH, HISTORY, PLAYLISTS, PLAYLIST_ITEMS
+        SEARCH, HISTORY, SHOWN_LOG, PLAYLISTS, PLAYLIST_ITEMS
     }
 
     companion object {
@@ -146,12 +146,14 @@ class TvCollectionFragment : Fragment() {
         tvTitle.text = when (mode) {
             Mode.SEARCH -> "🔍 Поиск YouTube"
             Mode.HISTORY -> "🕒 История просмотра"
+            Mode.SHOWN_LOG -> "📒 Журнал показанных роликов"
             Mode.PLAYLISTS -> "📂 Плейлисты"
             Mode.PLAYLIST_ITEMS -> "📂 ${playlistTitle.ifBlank { "Плейлист" }}"
         }
         etQuery.hint = when (mode) {
             Mode.SEARCH -> "Введите запрос на YouTube..."
             Mode.HISTORY -> "Фильтр и поиск по всей истории..."
+            Mode.SHOWN_LOG -> "Поиск по показанным роликам, каналам, разделам..."
             Mode.PLAYLISTS -> "Поиск среди плейлистов..."
             Mode.PLAYLIST_ITEMS -> "Поиск внутри плейлиста..."
         }
@@ -162,7 +164,7 @@ class TvCollectionFragment : Fragment() {
         btnClear.setOnClickListener {
             etQuery.setText("")
             filterQuery = ""
-            if (mode == Mode.HISTORY || mode == Mode.PLAYLISTS || mode == Mode.PLAYLIST_ITEMS) {
+            if (mode != Mode.SEARCH) {
                 applyLocalFilter()
             }
         }
@@ -209,6 +211,7 @@ class TvCollectionFragment : Fragment() {
                 etQuery.post { etQuery.requestFocus() }
             }
             Mode.HISTORY -> loadHistory(serverQuery = null)
+            Mode.SHOWN_LOG -> loadShownLog()
             Mode.PLAYLISTS -> loadPlaylists()
             Mode.PLAYLIST_ITEMS -> loadPlaylistVideos()
         }
@@ -224,7 +227,7 @@ class TvCollectionFragment : Fragment() {
                 applyLocalFilter()
                 if (q.isNotBlank()) loadHistory(serverQuery = q)
             }
-            Mode.PLAYLISTS, Mode.PLAYLIST_ITEMS -> applyLocalFilter()
+            Mode.SHOWN_LOG, Mode.PLAYLISTS, Mode.PLAYLIST_ITEMS -> applyLocalFilter()
         }
     }
 
@@ -238,7 +241,26 @@ class TvCollectionFragment : Fragment() {
             val filtered = YouTubeFeedParser.filterVideosByQuery(allVideos, filterQuery)
             listAdapter.setItems(filtered, TvCardDiffCallback)
             tvEmpty.visibility = if (filtered.isEmpty()) View.VISIBLE else View.GONE
-            tvStatus.text = if (filterQuery.isBlank()) "Роликов: ${filtered.size}" else "Найдено («$filterQuery»): ${filtered.size} из ${allVideos.size}"
+            tvStatus.text = when {
+                mode == Mode.SHOWN_LOG && filterQuery.isBlank() ->
+                    "В журнале показов: ${filtered.size} роликов (поиск по названию, каналу и разделу)"
+                filterQuery.isBlank() -> "Роликов: ${filtered.size}"
+                else -> "Найдено («$filterQuery»): ${filtered.size} из ${allVideos.size}"
+            }
+        }
+    }
+
+    private fun loadShownLog() {
+        val act = host ?: return
+        loadJob?.cancel()
+        allVideos.clear()
+        continuationToken = null
+        allVideos.addAll(act.prefs.getShownVideos())
+        applyLocalFilter()
+        if (allVideos.isEmpty()) {
+            tvStatus.text = "Журнал показов пуст — откройте ленты «Главная», «Подписки» или «Поиск»"
+        } else {
+            gridView.post { gridView.requestFocus() }
         }
     }
 
@@ -251,6 +273,7 @@ class TvCollectionFragment : Fragment() {
         loadJob = viewLifecycleOwner.lifecycleScope.launch {
             val res = withContext(Dispatchers.IO) { act.innerTubeClient.searchVideos(query) }
             res.onSuccess { page ->
+                act.prefs.recordShownVideos(page.videos, "Поиск")
                 allVideos.addAll(page.videos)
                 continuationToken = page.continuationToken
                 listAdapter.setItems(allVideos, TvCardDiffCallback)
@@ -341,6 +364,7 @@ class TvCollectionFragment : Fragment() {
                 when (mode) {
                     Mode.SEARCH -> act.innerTubeClient.searchVideos("", continuation = tok)
                     Mode.HISTORY -> act.innerTubeClient.fetchHistoryFeed(continuation = tok)
+                    Mode.SHOWN_LOG -> Result.success(YouTubeFeedParser.FeedPage(emptyList()))
                     Mode.PLAYLISTS -> act.innerTubeClient.fetchPlaylists(continuation = tok)
                     Mode.PLAYLIST_ITEMS -> act.innerTubeClient.fetchPlaylistVideos(playlistId, continuation = tok)
                 }
@@ -363,6 +387,7 @@ class TvCollectionFragment : Fragment() {
     fun shortBackLabel(): String = when (mode) {
         Mode.SEARCH -> "К поиску"
         Mode.HISTORY -> "К истории"
+        Mode.SHOWN_LOG -> "К журналу показов"
         Mode.PLAYLISTS -> "К плейлистам"
         Mode.PLAYLIST_ITEMS -> "К плейлисту"
     }
@@ -370,6 +395,13 @@ class TvCollectionFragment : Fragment() {
     override fun onHiddenChanged(hidden: Boolean) {
         super.onHiddenChanged(hidden)
         if (!hidden && isAdded) {
+            if (mode == Mode.SHOWN_LOG) {
+                host?.prefs?.let { p ->
+                    allVideos.clear()
+                    allVideos.addAll(p.getShownVideos())
+                    applyLocalFilter()
+                }
+            }
             view?.let { syncClockSpacing(it) }
             if (::listAdapter.isInitialized && listAdapter.size() > 0) {
                 listAdapter.notifyArrayItemRangeChanged(0, listAdapter.size())

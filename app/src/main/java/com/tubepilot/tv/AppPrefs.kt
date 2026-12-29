@@ -6,6 +6,9 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.content.res.Configuration
 import java.security.SecureRandom
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 enum class NavMode(val id: String, val label: String) {
     SPATIAL("spatial", "D-Pad (по элементам)"),
@@ -286,6 +289,10 @@ class AppPrefs(context: Context) {
         get() = prefs.getBoolean("on_device_recommendations", true)
         set(value) = prefs.edit().putBoolean("on_device_recommendations", value).apply()
 
+    var autoRefreshRecommendationsEnabled: Boolean
+        get() = prefs.getBoolean("auto_refresh_recommendations", false)
+        set(value) = prefs.edit().putBoolean("auto_refresh_recommendations", value).apply()
+
     var deviceVisitorData: String
         get() = prefs.getString("yt_device_visitor_data", "")?.trim().orEmpty()
         set(value) = prefs.edit().putString("yt_device_visitor_data", value.trim()).apply()
@@ -411,5 +418,151 @@ class AppPrefs(context: Context) {
             obj.remove(firstKey)
         }
         prefs.edit().putString("watch_progress_json", obj.toString()).apply()
+    }
+
+    private val shownJournalLock = Any()
+
+    fun getShownVideos(): List<YouTubeFeedParser.NativeVideoItem> = synchronized(shownJournalLock) {
+        ShownVideosCodec.decodeToVideoItems(prefs.getString("shown_videos_journal_json", "") ?: "")
+    }
+
+    fun getShownVideosCount(): Int = synchronized(shownJournalLock) {
+        ShownVideosCodec.count(prefs.getString("shown_videos_journal_json", "") ?: "")
+    }
+
+    fun recordShownVideos(items: List<YouTubeFeedParser.NativeVideoItem>, sourceLabel: String) {
+        if (items.isEmpty()) return
+        synchronized(shownJournalLock) {
+            val prev = prefs.getString("shown_videos_journal_json", "") ?: ""
+            val updated = ShownVideosCodec.mergeAndEncode(
+                existingJson = prev,
+                incoming = items,
+                sourceLabel = sourceLabel,
+                nowMs = System.currentTimeMillis(),
+                limit = 500
+            )
+            if (updated != prev) {
+                prefs.edit().putString("shown_videos_journal_json", updated).apply()
+            }
+        }
+    }
+
+    fun clearShownVideos() {
+        synchronized(shownJournalLock) {
+            prefs.edit().remove("shown_videos_journal_json").apply()
+        }
+    }
+}
+
+object ShownVideosCodec {
+    private data class StoredEntry(
+        val videoId: String,
+        val title: String,
+        val channelName: String,
+        val metaText: String,
+        val durationText: String,
+        val source: String,
+        val shownAtMs: Long
+    )
+
+    private fun parseRaw(json: String): List<StoredEntry> {
+        if (json.isBlank()) return emptyList()
+        return runCatching {
+            val arr = org.json.JSONArray(json)
+            val list = ArrayList<StoredEntry>(arr.length())
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val vid = obj.optString("v", "").trim()
+                val title = obj.optString("t", "").trim()
+                if (vid.isEmpty() || title.isEmpty()) continue
+                list += StoredEntry(
+                    videoId = vid,
+                    title = title,
+                    channelName = obj.optString("c", "").trim(),
+                    metaText = obj.optString("m", "").trim(),
+                    durationText = obj.optString("d", "").trim(),
+                    source = obj.optString("s", "").trim(),
+                    shownAtMs = obj.optLong("ts", 0L)
+                )
+            }
+            list
+        }.getOrDefault(emptyList())
+    }
+
+    fun count(json: String): Int = parseRaw(json).size
+
+    fun mergeAndEncode(
+        existingJson: String,
+        incoming: List<YouTubeFeedParser.NativeVideoItem>,
+        sourceLabel: String,
+        nowMs: Long,
+        limit: Int = 500
+    ): String {
+        val prevList = parseRaw(existingJson)
+        val prevMap = LinkedHashMap<String, StoredEntry>(prevList.size)
+        prevList.forEach { prevMap[it.videoId] = it }
+
+        val cleanSource = sourceLabel.trim().ifBlank { "Лента" }
+        val freshEntries = LinkedHashMap<String, StoredEntry>(incoming.size)
+        incoming.forEach { item ->
+            val vid = item.videoId.trim()
+            val title = item.title.trim()
+            if (vid.isEmpty() || title.isEmpty()) return@forEach
+            val old = prevMap[vid]
+            freshEntries[vid] = StoredEntry(
+                videoId = vid,
+                title = title,
+                channelName = item.channelName.trim().ifBlank { old?.channelName.orEmpty() },
+                metaText = item.metaText.trim().ifBlank { old?.metaText.orEmpty() },
+                durationText = item.durationText.trim().ifBlank { old?.durationText.orEmpty() },
+                source = cleanSource,
+                shownAtMs = nowMs
+            )
+        }
+        if (freshEntries.isEmpty()) return existingJson
+
+        val merged = ArrayList<StoredEntry>(minOf(limit, freshEntries.size + prevList.size))
+        freshEntries.values.forEach {
+            if (merged.size < limit) merged += it
+        }
+        prevList.forEach { old ->
+            if (merged.size >= limit) return@forEach
+            if (!freshEntries.containsKey(old.videoId)) {
+                merged += old
+            }
+        }
+
+        val out = org.json.JSONArray()
+        merged.forEach { e ->
+            out.put(org.json.JSONObject().apply {
+                put("v", e.videoId)
+                put("t", e.title)
+                if (e.channelName.isNotEmpty()) put("c", e.channelName)
+                if (e.metaText.isNotEmpty()) put("m", e.metaText)
+                if (e.durationText.isNotEmpty()) put("d", e.durationText)
+                if (e.source.isNotEmpty()) put("s", e.source)
+                put("ts", e.shownAtMs)
+            })
+        }
+        return out.toString()
+    }
+
+    fun decodeToVideoItems(json: String): List<YouTubeFeedParser.NativeVideoItem> {
+        val entries = parseRaw(json)
+        if (entries.isEmpty()) return emptyList()
+        val fmt = SimpleDateFormat("dd.MM HH:mm", Locale.getDefault())
+        return entries.map { e ->
+            val timeStr = if (e.shownAtMs > 0L) fmt.format(Date(e.shownAtMs)) else ""
+            val meta = listOf(e.source, timeStr, e.metaText).filter { it.isNotBlank() }.joinToString(" • ")
+            YouTubeFeedParser.NativeVideoItem(
+                videoId = e.videoId,
+                title = e.title,
+                channelName = e.channelName.ifBlank { "YouTube" },
+                metaText = meta,
+                durationText = e.durationText,
+                thumbnailUrl = "https://i.ytimg.com/vi/${e.videoId}/hqdefault.jpg",
+                isLive = false
+            )
+        }
     }
 }

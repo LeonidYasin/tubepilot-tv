@@ -565,4 +565,47 @@ class NativeYouTubeTest {
             )
         )
     }
+
+    @Test
+    fun shownVideosCodecDeduplicatesKeepsNewestOrderAndRespectsLimit() {
+        fun vid(id: String, title: String, channel: String = "Channel $id") = YouTubeFeedParser.NativeVideoItem(
+            videoId = id,
+            title = title,
+            channelName = channel,
+            metaText = "10K views",
+            durationText = "05:00",
+            thumbnailUrl = "https://i.ytimg.com/vi/$id/hqdefault.jpg"
+        )
+
+        val firstJson = ShownVideosCodec.mergeAndEncode(
+            existingJson = "",
+            incoming = listOf(vid("a1", "Alpha Video"), vid("b2", "Beta Video")),
+            sourceLabel = "Главная",
+            nowMs = 1_700_000_000_000L,
+            limit = 3
+        )
+        val secondJson = ShownVideosCodec.mergeAndEncode(
+            existingJson = firstJson,
+            incoming = listOf(vid("c3", "Gamma Release"), vid("a1", "Alpha Video Updated", "")),
+            sourceLabel = "Подписки",
+            nowMs = 1_700_000_060_000L,
+            limit = 3
+        )
+        val decoded = ShownVideosCodec.decodeToVideoItems(secondJson)
+        assertEquals(listOf("c3", "a1", "b2"), decoded.map { it.videoId })
+        assertEquals("Channel a1", decoded[1].channelName)
+        assertTrue(decoded[0].metaText.contains("Подписки"))
+        assertTrue(decoded[2].metaText.contains("Главная"))
+        assertEquals(1, YouTubeFeedParser.filterVideosByQuery(decoded, "gamma подписки").size)
+
+        val cappedJson = ShownVideosCodec.mergeAndEncode(
+            existingJson = secondJson,
+            incoming = listOf(vid("d4", "Delta"), vid("e5", "Epsilon")),
+            sourceLabel = "Поиск",
+            nowMs = 1_700_000_120_000L,
+            limit = 3
+        )
+        assertEquals(3, ShownVideosCodec.count(cappedJson))
+        assertEquals(listOf("d4", "e5", "c3"), ShownVideosCodec.decodeToVideoItems(cappedJson).map { it.videoId })
+    }
 }

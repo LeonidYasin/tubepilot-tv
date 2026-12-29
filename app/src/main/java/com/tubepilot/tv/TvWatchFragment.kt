@@ -435,6 +435,7 @@ class TvWatchFragment : Fragment() {
                         tvDescPreview.text = descriptionText
                         commentsContinuation = meta.commentsContinuation
                         relatedVideosList = meta.relatedVideos
+                        act.prefs.recordShownVideos(meta.relatedVideos, "Похожие")
                         activeChaptersList = meta.chapters
                         activeHeatmapPoints = meta.heatmap
                         timelineMarkers.setMarkers(activeChaptersList, activeHeatmapPoints)

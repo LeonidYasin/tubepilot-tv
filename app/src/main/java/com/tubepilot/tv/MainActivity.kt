@@ -1406,6 +1406,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         findViewById<Button>(R.id.btnSummarizeVideo).setOnClickListener { readActivePageOrTranscript(sendToAiAfter = true) }
         findViewById<Button>(R.id.btnAskAboutVideo).setOnClickListener { showAskVideoDialog() }
         findViewById<Button>(R.id.btnSummaryHistory).setOnClickListener { showSummaryHistoryDialog() }
+        findViewById<Button>(R.id.btnShownVideosJournal).setOnClickListener { showShownVideosDialog() }
         btnSelectAiProvider.setOnClickListener { showAiProviderDialog() }
         findViewById<Button>(R.id.btnUnloadAiTabs).setOnClickListener {
             webAiPool.unloadInactiveTabs()
@@ -7227,6 +7228,103 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         )
     }
 
+    private fun showShownVideosDialog() {
+        val all = prefs.getShownVideos()
+        if (all.isEmpty()) {
+            showTvChoiceModal(
+                title = "📒 Журнал показанных роликов",
+                subtitle = "Журнал пока пуст.\n\nВсе ролики, которые показываются в лентах «Главная», «Подписки», «Поиск» и «Похожие», будут автоматически сохраняться здесь для быстрого поиска.",
+                options = emptyList()
+            )
+            return
+        }
+        val dp = resources.displayMetrics.density
+        val bodyViews = mutableListOf<View>()
+        val focusables = mutableListOf<View>()
+        val etSearch = EditText(this).apply {
+            id = View.generateViewId()
+            hint = "Поиск по названию, каналу или разделу..."
+            setSingleLine(true)
+            textSize = 14f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tv_text_primary))
+            setHintTextColor(0xFF64748B.toInt())
+            setBackgroundResource(R.drawable.tv_input_bg)
+            setPadding((14 * dp).toInt(), (11 * dp).toInt(), (14 * dp).toInt(), (11 * dp).toInt())
+            isFocusable = true
+            isFocusableInTouchMode = true
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (10 * dp).toInt() }
+        }
+        val listBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        val tvCount = TextView(this).apply {
+            textSize = 12.5f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tv_text_secondary))
+            setPadding(0, 0, 0, (6 * dp).toInt())
+        }
+        fun renderMatches(q: String) {
+            listBox.removeAllViews()
+            focusables.clear()
+            focusables += etSearch
+            val matches = YouTubeFeedParser.filterVideosByQuery(all, q).take(80)
+            tvCount.text = if (q.isBlank()) "Показано последних: ${matches.size} из ${all.size}"
+            else "Найдено: ${matches.size} (показано до 80) из ${all.size}"
+            matches.forEach { item ->
+                val sub = listOf(item.channelName, item.metaText).filter { it.isNotBlank() }.joinToString(" • ")
+                val btn = createModalButton("${item.title}\n$sub") {
+                    closeTvModal()
+                    closeTvMenu()
+                    when (activePaneId) {
+                        "leanback_yt" -> leanbackYoutube.openVideo(item)
+                        "native_yt" -> nativeYoutube.openVideo(item)
+                        else -> {
+                            switchToYouTube()
+                            youtubeWebView.loadUrl(item.watchUrl)
+                        }
+                    }
+                }.apply {
+                    gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = (6 * dp).toInt() }
+                }
+                listBox.addView(btn)
+                focusables += btn
+            }
+        }
+        etSearch.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) = renderMatches(s?.toString().orEmpty())
+        })
+        bodyViews += etSearch
+        bodyViews += tvCount
+        bodyViews += listBox
+        renderMatches("")
+
+        val btnClearLog = createModalButton("🗑 Очистить") {
+            prefs.clearShownVideos()
+            toast("Журнал показанных роликов очищен")
+            closeTvModal()
+        }
+        val btnClose = createModalButton("Закрыть") { closeTvModal() }
+        openTvModal(
+            title = "📒 Журнал показанных роликов (${all.size})",
+            bodyViews = bodyViews,
+            focusChain = focusables,
+            footerButtons = listOf(btnClearLog, btnClose),
+            initialFocus = etSearch
+        )
+    }
+
     private fun showAiProviderDialog() {
         val providers = WebAiProviderRegistry.all
         val loaded = webAiPool.loadedProviderIds()
@@ -7650,6 +7748,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val cbLiveTtsDuck = tvCheckBox("Приглушать звук видео при автоозвучке субтитров (TTS)", prefs.liveTtsDuckVideo)
         val cbAiPageActions = tvCheckBox("Разрешать ИИ предлагать действия на открытых страницах (по подтверждению)", prefs.aiCanProposePageActions)
         val cbLongPressMenu = tvCheckBox("Открывать меню удержанием кнопки OK (для пультов без ☰)", prefs.longPressMenuEnabled)
+        val cbAutoRefreshRecs = tvCheckBox("🔄 Автообновление рекомендаций (иначе — только кнопкой Обновить)", prefs.autoRefreshRecommendationsEnabled)
         val cbStartLeanbackTv = tvCheckBox("📺 Запускать «Leanback ТВ» при старте (рекомендовано для ТВ-приставки)", prefs.startInLeanbackTv)
         val cbStartNativeYt = tvCheckBox("⚡ Запускать «Нативный YouTube» при старте (сетка Kotlin + пульт)", prefs.startInNativeYouTube)
         val cbDebugLan = tvCheckBox("Разрешить LAN + UDP ${LanDiscoveryBeacon.DISCOVERY_PORT} (отладка и Wi-Fi OTA)", prefs.debugAllowLan)
@@ -7676,6 +7775,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             applyLiveVideoVolumeImmediate()
             prefs.aiCanProposePageActions = cbAiPageActions.isChecked
             prefs.longPressMenuEnabled = cbLongPressMenu.isChecked
+            prefs.autoRefreshRecommendationsEnabled = cbAutoRefreshRecs.isChecked
             prefs.startInLeanbackTv = cbStartLeanbackTv.isChecked
             prefs.startInNativeYouTube = cbStartNativeYt.isChecked && !cbStartLeanbackTv.isChecked
             prefs.debugAllowLan = cbDebugLan.isChecked

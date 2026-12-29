@@ -57,6 +57,7 @@ class TvBrowseFragment : BrowseSupportFragment() {
         const val ACT_HELP = 111L
         const val ACT_INSTALL_UPDATE = 112L
         const val ACT_EXIT_APP = 113L
+        const val ACT_SHOWN_LOG = 114L
     }
 
     private lateinit var rowsAdapter: ArrayObjectAdapter
@@ -104,6 +105,7 @@ class TvBrowseFragment : BrowseSupportFragment() {
         RailSpec("home", "🏠", "Главная", rowId = ROW_HOME),
         RailSpec("subs", "📺", "Подписки", rowId = ROW_SUBS),
         RailSpec("history", "🕒", "История", rowId = ROW_HISTORY),
+        RailSpec("shown", "📒", "Журнал показов", actionId = ACT_SHOWN_LOG),
         RailSpec("playlists", "📂", "Плейлисты", rowId = ROW_PLAYLISTS),
         RailSpec("favs", "⭐", "Избранное", rowId = ROW_FAVS),
         RailSpec("system", "⚙", "Система и выход", rowId = ROW_SYSTEM)
@@ -537,9 +539,13 @@ class TvBrowseFragment : BrowseSupportFragment() {
             listOf(homeAdapter, subsAdapter, historyAdapter, favsAdapter).forEach { ad ->
                 if (ad.size() > 0) ad.notifyArrayItemRangeChanged(0, ad.size())
             }
-            if (homeRefreshPendingOnReturn && host?.prefs?.onDeviceRecommendationsEnabled == true) {
+            if (homeRefreshPendingOnReturn) {
                 homeRefreshPendingOnReturn = false
-                loadAllFeeds(userRefresh = true, silent = true)
+                if (host?.prefs?.autoRefreshRecommendationsEnabled == true &&
+                    host?.prefs?.onDeviceRecommendationsEnabled == true
+                ) {
+                    loadAllFeeds(userRefresh = true, silent = true)
+                }
             }
             view?.post {
                 if (isVisible && view?.findFocus() == null) {
@@ -577,8 +583,14 @@ class TvBrowseFragment : BrowseSupportFragment() {
             )
         }
         quickItems.addAll(listOf(
-            TvActionCard(ACT_REFRESH, "🔄 Обновить ленту", "Перезагрузить Главную, Подписки и Историю", highlighted = true),
+            TvActionCard(
+                ACT_REFRESH,
+                "🔄 Обновить ленту",
+                "Перезагрузить рекомендации (автообновление: ${if (act.prefs.autoRefreshRecommendationsEnabled) "ВКЛ" else "ВЫКЛ"})",
+                highlighted = true
+            ),
             TvActionCard(ACT_SEARCH, "🔍 Поиск и Голос", "Поиск по YouTube (вкл. голосовой 🎤)"),
+            TvActionCard(ACT_SHOWN_LOG, "📒 Журнал показов", "Все показанные в лентах ролики + мгновенный поиск (${act.prefs.getShownVideosCount()})"),
             TvActionCard(ACT_HISTORY, "🕒 История + поиск", "Вся история просмотра с мгновенным поиском"),
             TvActionCard(ACT_PLAYLISTS, "📂 Плейлисты + поиск", "Смотреть позже, Понравившиеся и все списки"),
             TvActionCard(
@@ -653,6 +665,12 @@ class TvBrowseFragment : BrowseSupportFragment() {
             refreshStaticRows()
             return
         }
+        if (rowId == ROW_HOME || rowId == ROW_SUBS) {
+            if (!act.prefs.autoRefreshRecommendationsEnabled) {
+                // Keep existing recommendations untouched until the user explicitly presses Refresh or enables auto-refresh
+                return
+            }
+        }
         if (rowId != ROW_HOME && rowId != ROW_SUBS && rowId != ROW_HISTORY && rowId != ROW_PLAYLISTS) {
             return
         }
@@ -670,6 +688,7 @@ class TvBrowseFragment : BrowseSupportFragment() {
                         loggedInAccount = page.loggedIn
                         homeContinuationToken = page.continuationToken
                         if (page.videos.isNotEmpty()) {
+                            act.prefs.recordShownVideos(page.videos, "Главная")
                             rawHomeVideos = page.videos
                             homeAdapter.setItems(rawHomeVideos.filterNot { act.prefs.isVideoHidden(it) }, TvCardDiffCallback)
                             updateHeaderTitle()
@@ -681,6 +700,7 @@ class TvBrowseFragment : BrowseSupportFragment() {
                 ROW_SUBS -> {
                     val res = withContext(Dispatchers.IO) { client.fetchSubscriptionsFeed() }
                     res.onSuccess { page ->
+                        act.prefs.recordShownVideos(page.videos, "Подписки")
                         rawSubsVideos = page.videos
                         subsAdapter.setItems(rawSubsVideos.filterNot { act.prefs.isVideoHidden(it) }, TvCardDiffCallback)
                     }
@@ -689,7 +709,8 @@ class TvBrowseFragment : BrowseSupportFragment() {
                     val res = withContext(Dispatchers.IO) { client.fetchHistoryFeed() }
                     res.onSuccess { page ->
                         val list = mutableListOf<Any>(
-                            TvActionCard(ACT_HISTORY, "🔍 Вся история и поиск", "Открыть полный список и поиск по истории (${page.videos.size}+)", highlighted = true)
+                            TvActionCard(ACT_HISTORY, "🔍 Вся история и поиск", "Открыть полный список и поиск по истории (${page.videos.size}+)", highlighted = true),
+                            TvActionCard(ACT_SHOWN_LOG, "📒 Журнал показов", "Все показанные ранее ролики + поиск (${act.prefs.getShownVideosCount()})")
                         )
                         list.addAll(page.videos)
                         historyAdapter.setItems(list, TvCardDiffCallback)
@@ -742,12 +763,13 @@ class TvBrowseFragment : BrowseSupportFragment() {
             homeRes.onSuccess { page ->
                 loggedInAccount = page.loggedIn
                 homeContinuationToken = page.continuationToken
+                act.prefs.recordShownVideos(page.videos, "Главная")
                 rawHomeVideos = page.videos
                 val visible = rawHomeVideos.filterNot { act.prefs.isVideoHidden(it) }
                 homeAdapter.setItems(visible, TvCardDiffCallback)
                 val newCount = visible.count { it.videoId !in prevIds }
                 TelemetryLogBuffer.record("TV_LB", "Loaded HOME count=${page.videos.size} new=$newCount loggedIn=${page.loggedIn}")
-                updateHeaderTitle()
+                refreshStaticRows()
                 if (userRefresh && !silent) {
                     act.toast("Лента обновлена: ${visible.size} видео (новых: $newCount)")
                 }
@@ -766,6 +788,7 @@ class TvBrowseFragment : BrowseSupportFragment() {
 
             val subsRes = withContext(Dispatchers.IO) { client.fetchSubscriptionsFeed() }
             subsRes.onSuccess { page ->
+                act.prefs.recordShownVideos(page.videos, "Подписки")
                 rawSubsVideos = page.videos
                 subsAdapter.setItems(rawSubsVideos.filterNot { act.prefs.isVideoHidden(it) }, TvCardDiffCallback)
             }
@@ -773,7 +796,8 @@ class TvBrowseFragment : BrowseSupportFragment() {
             val histRes = withContext(Dispatchers.IO) { client.fetchHistoryFeed() }
             histRes.onSuccess { page ->
                 val list = mutableListOf<Any>(
-                    TvActionCard(ACT_HISTORY, "🔍 Вся история и поиск", "Открыть полный список и поиск по истории (${page.videos.size}+)", highlighted = true)
+                    TvActionCard(ACT_HISTORY, "🔍 Вся история и поиск", "Открыть полный список и поиск по истории (${page.videos.size}+)", highlighted = true),
+                    TvActionCard(ACT_SHOWN_LOG, "📒 Журнал показов", "Все показанные ранее ролики + поиск (${act.prefs.getShownVideosCount()})")
                 )
                 list.addAll(page.videos)
                 historyAdapter.setItems(list, TvCardDiffCallback)
@@ -795,6 +819,7 @@ class TvBrowseFragment : BrowseSupportFragment() {
         when (actionId) {
             ACT_SEARCH -> act.openCollection(TvCollectionFragment.Mode.SEARCH)
             ACT_HISTORY -> act.openCollection(TvCollectionFragment.Mode.HISTORY)
+            ACT_SHOWN_LOG -> act.openCollection(TvCollectionFragment.Mode.SHOWN_LOG)
             ACT_PLAYLISTS -> act.openCollection(TvCollectionFragment.Mode.PLAYLISTS)
             ACT_TTS_TOGGLE -> {
                 act.toggleLiveTtsSetting()

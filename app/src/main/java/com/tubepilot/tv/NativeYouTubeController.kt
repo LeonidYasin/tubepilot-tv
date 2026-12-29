@@ -861,6 +861,7 @@ class NativeYouTubeController(
             }
             isLoadingPage = false
             res.onSuccess { page ->
+                prefs.recordShownVideos(page.videos, if (isHome) "Главная" else "Подписки")
                 allLoadedVideos.addAll(page.videos)
                 currentContinuation = page.continuationToken
                 videoAdapter.submitList(allLoadedVideos)
@@ -1009,6 +1010,7 @@ class NativeYouTubeController(
             val res = withContext(Dispatchers.IO) { innerTubeClient.searchVideos(query) }
             isLoadingPage = false
             res.onSuccess { page ->
+                prefs.recordShownVideos(page.videos, "Поиск")
                 allLoadedVideos.addAll(page.videos)
                 currentContinuation = page.continuationToken
                 videoAdapter.submitList(allLoadedVideos)
@@ -1080,6 +1082,13 @@ class NativeYouTubeController(
                     val seen = allLoadedVideos.mapTo(HashSet()) { it.videoId }
                     val added = more.videos.filter { seen.add(it.videoId) }
                     if (added.isNotEmpty()) {
+                        val src = when (currentTab) {
+                            FeedTab.HOME -> "Главная"
+                            FeedTab.SUBSCRIPTIONS -> "Подписки"
+                            FeedTab.SEARCH -> "Поиск"
+                            else -> ""
+                        }
+                        if (src.isNotEmpty()) prefs.recordShownVideos(added, src)
                         allLoadedVideos.addAll(added)
                         if (currentFilterQuery.isBlank()) {
                             videoAdapter.appendItems(added)
@@ -1128,6 +1137,7 @@ class NativeYouTubeController(
                         val combinedMeta = listOf(meta.channelName, meta.metaText).filter { it.isNotBlank() }.joinToString(" • ")
                         if (combinedMeta.isNotBlank()) tvWatchMeta.text = combinedMeta
                         tvWatchDescBody.text = meta.description.ifBlank { "Описание отсутствует" }
+                        prefs.recordShownVideos(meta.relatedVideos, "Похожие")
                         relatedAdapter.submitList(meta.relatedVideos)
                         activeCommentsContinuation = meta.commentsContinuation
                     }

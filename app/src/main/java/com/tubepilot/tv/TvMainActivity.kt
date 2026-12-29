@@ -1757,8 +1757,12 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         val etYtHl = EditText(this).apply { hint = "YouTube язык hl (ru, en, uk...)"; setText(prefs.youtubeHl) }
         val etYtGl = EditText(this).apply { hint = "YouTube регион gl (RU, US, DE, TR...)"; setText(prefs.youtubeGl) }
         val cbOnDeviceRecs = CheckBox(this).apply {
-            text = "📺 Рекомендации на этом устройстве (обновление ленты и профиль ТВ)"
+            text = "📺 Рекомендации на этом устройстве (персонализация профиля ТВ)"
             isChecked = prefs.onDeviceRecommendationsEnabled
+        }
+        val cbAutoRefreshRecs = CheckBox(this).apply {
+            text = "🔄 Автообновление рекомендаций (при переходе и возврате)"
+            isChecked = prefs.autoRefreshRecommendationsEnabled
         }
         val cbAutoTts = CheckBox(this).apply { text = "Автоозвучка ответов ИИ"; isChecked = prefs.autoReadTts }
         val cbDuck = CheckBox(this).apply { text = "Приглушать видео при TTS-дубляже"; isChecked = prefs.liveTtsDuckVideo }
@@ -1787,6 +1791,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             etYtHl,
             etYtGl,
             cbOnDeviceRecs,
+            cbAutoRefreshRecs,
             cbAutoTts,
             cbDuck,
             cbClock,
@@ -1812,10 +1817,12 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                 prefs.youtubeHl = etYtHl.text.toString()
                 prefs.youtubeGl = etYtGl.text.toString()
                 prefs.onDeviceRecommendationsEnabled = cbOnDeviceRecs.isChecked
+                prefs.autoRefreshRecommendationsEnabled = cbAutoRefreshRecs.isChecked
                 if (!prefs.onDeviceRecommendationsEnabled) {
                     prefs.deviceVisitorData = ""
                 }
                 val feedConfigChanged = (oldHl != prefs.youtubeHl || oldGl != prefs.youtubeGl || oldOnDeviceRecs != prefs.onDeviceRecommendationsEnabled)
+                browseFragment()?.refreshStaticRows()
                 prefs.autoReadTts = cbAutoTts.isChecked
                 prefs.liveTtsOrigVolumePercent = if (cbDuck.isChecked) 10 else 100
                 prefs.showTvClock = cbClock.isChecked
