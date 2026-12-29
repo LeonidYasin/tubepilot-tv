@@ -73,7 +73,6 @@ class TvWatchFragment : Fragment() {
     private lateinit var windowedControlsSlot: FrameLayout
     private lateinit var controlsBar: View
     private lateinit var tvChapterBanner: TextView
-    private lateinit var timelineMarkers: TimelineMarkersView
     private lateinit var sbProgress: YouTubeSeekBar
     private lateinit var tvTime: TextView
     private lateinit var tvBufferInfo: TextView
@@ -166,7 +165,6 @@ class TvWatchFragment : Fragment() {
         windowedControlsSlot = view.findViewById(R.id.tvWatchWindowedControlsSlot)
         controlsBar = view.findViewById(R.id.tvWatchControlsBar)
         tvChapterBanner = view.findViewById(R.id.tvTvChapterBanner)
-        timelineMarkers = view.findViewById(R.id.tvTimelineMarkers)
         sbProgress = view.findViewById(R.id.sbTvProgress)
         tvTime = view.findViewById(R.id.tvTvTime)
         tvBufferInfo = view.findViewById(R.id.tvTvBufferInfo)
@@ -407,7 +405,7 @@ class TvWatchFragment : Fragment() {
         endScreenShownVideos = emptyList()
         commentsContinuation = null
         loadedComments.clear()
-        timelineMarkers.setMarkers(emptyList(), emptyList())
+        sbProgress.setTimelineData(emptyList(), emptyList(), 0L, 0L, false)
         tvChapterBanner.visibility = View.GONE
         chaptersSection.visibility = View.GONE
         chaptersHolder.removeAllViews()
@@ -448,7 +446,6 @@ class TvWatchFragment : Fragment() {
                         act.prefs.recordShownVideos(meta.relatedVideos, "Похожие")
                         activeChaptersList = meta.chapters
                         activeHeatmapPoints = meta.heatmap
-                        timelineMarkers.setMarkers(activeChaptersList, activeHeatmapPoints)
                         populateChapterChips(activeChaptersList)
                         updateTimelineMarkersUi(
                             webPlayer?.currentPositionMs ?: 0L,
@@ -641,10 +638,9 @@ class TvWatchFragment : Fragment() {
     }
 
     private fun updateTimelineMarkersUi(posMs: Long, durMs: Long) {
-        if (!::timelineMarkers.isInitialized || !::tvChapterBanner.isInitialized) return
+        if (!::sbProgress.isInitialized || !::tvChapterBanner.isInitialized) return
         val sbFocused = sbProgress.hasFocus()
-        timelineMarkers.setPlaybackState(posMs, durMs, sbFocused)
-        sbProgress.setChapters(activeChaptersList, durMs)
+        sbProgress.setTimelineData(activeChaptersList, activeHeatmapPoints, posMs, durMs, sbFocused)
         val activeCh = YouTubeFeedParser.findActiveChapter(activeChaptersList, posMs)
         val heat = YouTubeFeedParser.findHeatmapIntensity(activeHeatmapPoints, posMs)
         val parts = mutableListOf<String>()

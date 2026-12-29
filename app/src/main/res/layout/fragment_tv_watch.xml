@@ -267,40 +267,30 @@
                     android:gravity="bottom"
                     android:orientation="horizontal">
 
-                    <LinearLayout
+                    <com.tubepilot.tv.YouTubeSeekBar
+                        android:id="@+id/sbTvProgress"
                         android:layout_width="0dp"
-                        android:layout_height="wrap_content"
+                        android:layout_height="22dp"
                         android:layout_marginEnd="10dp"
                         android:layout_weight="1"
-                        android:orientation="vertical">
-
-                        <com.tubepilot.tv.TimelineMarkersView
-                            android:id="@+id/tvTimelineMarkers"
-                            android:layout_width="match_parent"
-                            android:layout_height="15dp"
-                            android:visibility="gone" />
-
-                        <com.tubepilot.tv.YouTubeSeekBar
-                            android:id="@+id/sbTvProgress"
-                            android:layout_width="match_parent"
-                            android:layout_height="24dp"
-                            android:focusable="true"
-                            android:max="1000"
-                            android:nextFocusDown="@+id/btnTvPlayPause"
-                            android:nextFocusUp="@+id/sbTvProgress"
-                            android:paddingStart="12dp"
-                            android:paddingEnd="12dp"
-                            android:progressDrawable="@drawable/tv_player_seekbar"
-                            android:splitTrack="false"
-                            android:thumb="@drawable/tv_player_seekbar_thumb" />
-                    </LinearLayout>
+                        android:focusable="true"
+                        android:max="1000"
+                        android:nextFocusDown="@+id/btnTvPlayPause"
+                        android:nextFocusUp="@+id/sbTvProgress"
+                        android:paddingStart="12dp"
+                        android:paddingTop="3dp"
+                        android:paddingEnd="12dp"
+                        android:paddingBottom="3dp"
+                        android:progressDrawable="@drawable/tv_player_seekbar"
+                        android:splitTrack="false"
+                        android:thumb="@drawable/tv_player_seekbar_thumb" />
 
                     <TextView
                         android:id="@+id/tvTvTime"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:includeFontPadding="false"
-                        android:paddingBottom="4dp"
+                        android:paddingBottom="3dp"
                         android:text="00:00 / --:--"
                         android:textColor="@color/tv_text_primary"
                         android:textSize="12.5sp" />
