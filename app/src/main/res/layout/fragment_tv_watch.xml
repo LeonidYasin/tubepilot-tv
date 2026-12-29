@@ -50,37 +50,6 @@
                 android:textStyle="bold"
                 android:visibility="gone" />
 
-            <!-- YouTube-style live buffering indicator pill -->
-            <LinearLayout
-                android:id="@+id/tvWatchBufferPill"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center"
-                android:background="#D9090D16"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingStart="14dp"
-                android:paddingTop="8dp"
-                android:paddingEnd="14dp"
-                android:paddingBottom="8dp"
-                android:visibility="gone">
-
-                <ProgressBar
-                    android:layout_width="18dp"
-                    android:layout_height="18dp"
-                    android:layout_marginEnd="8dp"
-                    android:indeterminate="true" />
-
-                <TextView
-                    android:id="@+id/tvWatchBufferText"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="⏳ Буферизация..."
-                    android:textColor="@color/tv_text_primary"
-                    android:textSize="12.5sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
             <!-- Native buffer/speed/resolution HUD placed on the empty black margin right of 16:9 video -->
             <TextView
                 android:id="@+id/tvWatchBufferSideInfo"
@@ -277,40 +246,77 @@
                     android:textStyle="bold"
                     android:visibility="gone" />
 
-                <LinearLayout
+                <FrameLayout
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:gravity="bottom"
-                    android:orientation="horizontal">
+                    android:layout_height="wrap_content">
 
-                    <com.tubepilot.tv.YouTubeSeekBar
-                        android:id="@+id/sbTvProgress"
-                        android:layout_width="0dp"
-                        android:layout_height="22dp"
-                        android:layout_marginEnd="10dp"
-                        android:layout_weight="1"
-                        android:focusable="true"
-                        android:max="1000"
-                        android:nextFocusDown="@+id/btnTvPlayPause"
-                        android:nextFocusUp="@+id/sbTvProgress"
-                        android:paddingStart="12dp"
-                        android:paddingTop="3dp"
-                        android:paddingEnd="12dp"
-                        android:paddingBottom="3dp"
-                        android:progressDrawable="@drawable/tv_player_seekbar"
-                        android:splitTrack="false"
-                        android:thumb="@drawable/tv_player_seekbar_thumb" />
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="bottom"
+                        android:orientation="horizontal">
 
-                    <TextView
-                        android:id="@+id/tvTvTime"
+                        <com.tubepilot.tv.YouTubeSeekBar
+                            android:id="@+id/sbTvProgress"
+                            android:layout_width="0dp"
+                            android:layout_height="22dp"
+                            android:layout_marginEnd="10dp"
+                            android:layout_weight="1"
+                            android:focusable="true"
+                            android:max="1000"
+                            android:nextFocusDown="@+id/btnTvPlayPause"
+                            android:nextFocusUp="@+id/sbTvProgress"
+                            android:paddingStart="12dp"
+                            android:paddingTop="3dp"
+                            android:paddingEnd="12dp"
+                            android:paddingBottom="3dp"
+                            android:progressDrawable="@drawable/tv_player_seekbar"
+                            android:splitTrack="false"
+                            android:thumb="@drawable/tv_player_seekbar_thumb" />
+
+                        <TextView
+                            android:id="@+id/tvTvTime"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:includeFontPadding="false"
+                            android:paddingBottom="3dp"
+                            android:text="00:00 / --:--"
+                            android:textColor="@color/tv_text_primary"
+                            android:textSize="12.5sp" />
+                    </LinearLayout>
+
+                    <!-- Non-blocking live buffering badge tucked directly over the seekbar strip below video -->
+                    <LinearLayout
+                        android:id="@+id/tvWatchBufferPill"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:includeFontPadding="false"
-                        android:paddingBottom="3dp"
-                        android:text="00:00 / --:--"
-                        android:textColor="@color/tv_text_primary"
-                        android:textSize="12.5sp" />
-                </LinearLayout>
+                        android:layout_gravity="center_vertical|start"
+                        android:layout_marginStart="14dp"
+                        android:background="#E6090D16"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingStart="10dp"
+                        android:paddingTop="2dp"
+                        android:paddingEnd="10dp"
+                        android:paddingBottom="2dp"
+                        android:visibility="gone">
+
+                        <ProgressBar
+                            android:layout_width="14dp"
+                            android:layout_height="14dp"
+                            android:layout_marginEnd="6dp"
+                            android:indeterminate="true" />
+
+                        <TextView
+                            android:id="@+id/tvWatchBufferText"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="⏳ Буферизация..."
+                            android:textColor="@color/tv_text_primary"
+                            android:textSize="11.5sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+                </FrameLayout>
 
                 <TextView
                     android:id="@+id/tvTvBufferInfo"
@@ -906,10 +912,12 @@
             <androidx.leanback.widget.HorizontalGridView
                 android:id="@+id/tvWatchRelatedRow"
                 android:layout_width="match_parent"
-                android:layout_height="208dp"
+                android:layout_height="282dp"
                 android:layout_marginTop="6dp"
                 android:clipChildren="false"
                 android:clipToPadding="false"
+                android:paddingTop="4dp"
+                android:paddingBottom="8dp"
                 android:nextFocusDown="@+id/btnWatchFullDesc"
                 android:nextFocusUp="@+id/btnTvLike"
                 lb:focusOutEnd="false"
