@@ -396,8 +396,8 @@ class NativeYouTubeTest {
                             "key": "DESCRIPTION_CHAPTERS",
                             "value": {
                               "chapters": [
-                                { "chapterRenderer": { "title": { "simpleText": "Введение" }, "timeRangeStartMillis": 0 } },
-                                { "chapterRenderer": { "title": { "simpleText": "Главная идея" }, "timeRangeStartMillis": 90000 } },
+                                { "chapterRenderer": { "title": { "simpleText": "Введение" }, "timeRangeStartMillis": 0, "thumbnail": { "thumbnails": [{ "url": "https://i.ytimg.com/vi/chHeat1/ch0.jpg", "width": 168, "height": 94 }] } } },
+                                { "chapterRenderer": { "title": { "simpleText": "Главная идея" }, "timeRangeStartMillis": 90000, "thumbnail": { "thumbnails": [{ "url": "https://i.ytimg.com/vi/chHeat1/ch1.jpg", "width": 336, "height": 188 }] } } },
                                 { "chapterRenderer": { "title": { "simpleText": "Выводы" }, "timeRangeStartMillis": 210000 } }
                               ]
                             }
@@ -434,8 +434,17 @@ class NativeYouTubeTest {
         assertEquals(3, meta.chapters.size)
         assertEquals("Главная идея", meta.chapters[1].title)
         assertEquals(90_000L, meta.chapters[1].startMs)
+        assertEquals("https://i.ytimg.com/vi/chHeat1/ch1.jpg", meta.chapters[1].thumbnailUrl)
         assertEquals(2, meta.heatmap.size)
         assertEquals(0.92f, meta.heatmap[1].intensity, 0.001f)
+
+        val segs = YouTubeSeekBar.buildChapterSegments(meta.chapters, 300_000L)
+        assertEquals(3, segs.size)
+        assertEquals(0f, segs[0].startFrac, 0.001f)
+        assertEquals(0.3f, segs[0].endFrac, 0.001f)
+        assertEquals(0.3f, segs[1].startFrac, 0.001f)
+        assertEquals(0.7f, segs[1].endFrac, 0.001f)
+        assertEquals(1.0f, segs[2].endFrac, 0.001f)
 
         val ch = YouTubeFeedParser.findActiveChapter(meta.chapters, 125_000L)
         assertNotNull(ch)

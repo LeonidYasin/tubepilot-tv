@@ -1589,8 +1589,11 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             toast("В этом видео и описании не найдены главы")
             return
         }
-        val labels = fallback.map { ch ->
-            "[${NativeWebVideoPlayer.formatMs(ch.startMs)}] ${ch.title}"
+        val curPos = player.currentPositionMs
+        val activeIdx = YouTubeFeedParser.findActiveChapter(fallback, curPos)?.first ?: -1
+        val labels = fallback.mapIndexed { idx, ch ->
+            val prefix = if (idx == activeIdx) "▶ " else ""
+            "$prefix[${NativeWebVideoPlayer.formatMs(ch.startMs)}] ${ch.title}"
         }.toTypedArray()
         AlertDialog.Builder(this)
             .setTitle("📑 Главы ролика (${fallback.size})")

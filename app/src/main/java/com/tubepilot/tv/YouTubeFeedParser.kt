@@ -44,7 +44,8 @@ object YouTubeFeedParser {
 
     data class VideoChapterMarker(
         val title: String,
-        val startMs: Long
+        val startMs: Long,
+        val thumbnailUrl: String = ""
     )
 
     data class HeatmapPoint(
@@ -198,8 +199,9 @@ object YouTubeFeedParser {
                             val cr = chArr.optJSONObject(j)?.optJSONObject("chapterRenderer") ?: continue
                             val chTitle = readText(cr.optJSONObject("title")).trim()
                             val startMs = cr.optLong("timeRangeStartMillis", -1L)
+                            val chThumb = pickBestThumb(cr.optJSONObject("thumbnail")).orEmpty()
                             if (startMs >= 0L && chTitle.isNotBlank()) {
-                                parsed += VideoChapterMarker(chTitle, startMs)
+                                parsed += VideoChapterMarker(chTitle, startMs, chThumb)
                             }
                         }
                         if (parsed.isNotEmpty()) {

@@ -256,8 +256,8 @@
                     android:maxLines="1"
                     android:paddingStart="12dp"
                     android:paddingEnd="12dp"
-                    android:textColor="#FACC15"
-                    android:textSize="11.5sp"
+                    android:textColor="#F1F5F9"
+                    android:textSize="12.5sp"
                     android:textStyle="bold"
                     android:visibility="gone" />
 
@@ -817,6 +817,43 @@
                 </LinearLayout>
             </HorizontalScrollView>
 
+            <!-- Official YouTube TV Chapters Strip (shown FIRST below video actions when chapters exist) -->
+            <LinearLayout
+                android:id="@+id/tvWatchChaptersSection"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/tvWatchChaptersHeader"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Разделы"
+                    android:textColor="@color/tv_text_primary"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <HorizontalScrollView
+                    android:id="@+id/svWatchChapters"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:clipChildren="false"
+                    android:clipToPadding="false"
+                    android:scrollbars="none">
+
+                    <LinearLayout
+                        android:id="@+id/tvWatchChaptersHolder"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:clipChildren="false"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal" />
+                </HorizontalScrollView>
+            </LinearLayout>
+
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -833,43 +870,10 @@
                 android:layout_marginTop="6dp"
                 android:clipChildren="false"
                 android:clipToPadding="false"
-                android:nextFocusDown="@+id/tvWatchChaptersHolder"
+                android:nextFocusDown="@+id/btnWatchFullDesc"
                 android:nextFocusUp="@+id/btnTvLike"
                 lb:focusOutEnd="false"
                 lb:focusOutFront="true" />
-
-            <!-- Clickable Chapters Row (when video has chapters) -->
-            <LinearLayout
-                android:id="@+id/tvWatchChaptersSection"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:orientation="vertical"
-                android:visibility="gone">
-
-                <TextView
-                    android:id="@+id/tvWatchChaptersHeader"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="📑 Разделы и таймкоды видео"
-                    android:textColor="@color/tv_text_primary"
-                    android:textSize="14.5sp"
-                    android:textStyle="bold" />
-
-                <HorizontalScrollView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    android:scrollbars="none">
-
-                    <LinearLayout
-                        android:id="@+id/tvWatchChaptersHolder"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal" />
-                </HorizontalScrollView>
-            </LinearLayout>
 
             <!-- Description & Comments Section at Bottom of Feed -->
             <LinearLayout

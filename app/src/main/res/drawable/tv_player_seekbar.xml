@@ -1,12 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Track segments and chapter gaps are drawn directly by YouTubeSeekBar;
+     transparent drawables preserve AbsSeekBar thumb & progress geometry cleanly. -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item
         android:id="@android:id/background"
         android:bottom="6dp"
         android:top="6dp">
         <shape android:shape="rectangle">
-            <corners android:radius="2dp" />
-            <solid android:color="#44CBD5E1" />
+            <solid android:color="#00000000" />
         </shape>
     </item>
     <item
@@ -15,8 +16,7 @@
         android:top="6dp">
         <clip>
             <shape android:shape="rectangle">
-                <corners android:radius="2dp" />
-                <solid android:color="#99E2E8F0" />
+                <solid android:color="#00000000" />
             </shape>
         </clip>
     </item>
@@ -26,8 +26,7 @@
         android:top="6dp">
         <clip>
             <shape android:shape="rectangle">
-                <corners android:radius="2dp" />
-                <solid android:color="#EF4444" />
+                <solid android:color="#00000000" />
             </shape>
         </clip>
     </item>

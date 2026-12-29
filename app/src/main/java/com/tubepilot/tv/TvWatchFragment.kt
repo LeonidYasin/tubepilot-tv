@@ -126,6 +126,7 @@ class TvWatchFragment : Fragment() {
     private var endScreenVideosList: List<YouTubeFeedParser.NativeVideoItem> = emptyList()
     private var endScreenShownVideos: List<YouTubeFeedParser.NativeVideoItem> = emptyList()
     private var commentsContinuation: String? = null
+    private var lastHighlightedChapterIdx: Int = -1
     private var loadedComments = mutableListOf<YouTubeFeedParser.NativeCommentItem>()
     private var metaJob: Job? = null
     private var captionCueJob: Job? = null
@@ -409,6 +410,7 @@ class TvWatchFragment : Fragment() {
         tvChapterBanner.visibility = View.GONE
         chaptersSection.visibility = View.GONE
         chaptersHolder.removeAllViews()
+        updateActionRowDownTarget(hasChapters = false)
         descriptionText = "Загрузка описания..."
         tvDescPreview.text = descriptionText
         btnLike.text = "👍 Нравится"
@@ -642,15 +644,20 @@ class TvWatchFragment : Fragment() {
         val sbFocused = sbProgress.hasFocus()
         sbProgress.setTimelineData(activeChaptersList, activeHeatmapPoints, posMs, durMs, sbFocused)
         val activeCh = YouTubeFeedParser.findActiveChapter(activeChaptersList, posMs)
+        val activeIdx = activeCh?.first ?: -1
+        if (activeIdx != lastHighlightedChapterIdx) {
+            lastHighlightedChapterIdx = activeIdx
+            highlightActiveChapterCard(activeIdx)
+        }
         val heat = YouTubeFeedParser.findHeatmapIntensity(activeHeatmapPoints, posMs)
         val parts = mutableListOf<String>()
         if (activeCh != null) {
             val (idx, ch) = activeCh
-            parts += "📍 ${idx + 1}/${activeChaptersList.size}: ${ch.title}"
+            parts += "${ch.title}  ›"
+            parts += "${idx + 1} / ${activeChaptersList.size}"
         }
-        if (heat != null && (heat >= 0.68f || sbFocused)) {
-            val pct = (heat * 100f).toInt().coerceIn(0, 100)
-            parts += if (heat >= 0.72f) "🔥 Пик интереса $pct%" else "📊 Популярность: $pct%"
+        if (heat != null && sbFocused && heat >= 0.72f) {
+            parts += "Самый популярный момент"
         }
         if (parts.isEmpty()) {
             tvChapterBanner.visibility = View.GONE
@@ -889,50 +896,82 @@ class TvWatchFragment : Fragment() {
         playerBox.layoutParams = lp
     }
 
+    private fun updateActionRowDownTarget(hasChapters: Boolean) {
+        val firstChapterId = chaptersHolder.getChildAt(0)?.id ?: View.NO_ID
+        val targetId = if (hasChapters && firstChapterId != View.NO_ID) firstChapterId else R.id.tvWatchRelatedRow
+        btnLike.nextFocusDownId = targetId
+        btnSubscribe.nextFocusDownId = targetId
+        btnWatchLater.nextFocusDownId = targetId
+        btnShareQuick.nextFocusDownId = targetId
+        relatedRow.nextFocusUpId = if (hasChapters && firstChapterId != View.NO_ID) firstChapterId else R.id.btnTvLike
+    }
+
+    private fun highlightActiveChapterCard(activeIdx: Int) {
+        if (!::chaptersHolder.isInitialized) return
+        for (i in 0 until chaptersHolder.childCount) {
+            val card = chaptersHolder.getChildAt(i) ?: continue
+            val isNow = (i == activeIdx)
+            card.findViewById<View>(R.id.tvChapterNowBadge)?.visibility =
+                if (isNow) View.VISIBLE else View.GONE
+            card.findViewById<View>(R.id.vChapterActiveLine)?.visibility =
+                if (isNow) View.VISIBLE else View.GONE
+        }
+    }
+
     private fun populateChapterChips(chapters: List<YouTubeFeedParser.VideoChapterMarker>) {
         if (!::chaptersSection.isInitialized || !::chaptersHolder.isInitialized) return
         chaptersHolder.removeAllViews()
+        lastHighlightedChapterIdx = -1
         if (chapters.isEmpty()) {
             chaptersSection.visibility = View.GONE
-            relatedRow.nextFocusDownId = R.id.btnWatchFullDesc
+            updateActionRowDownTarget(hasChapters = false)
             return
         }
-        relatedRow.nextFocusDownId = View.NO_ID
         chaptersSection.visibility = View.VISIBLE
         val act = host ?: return
-        val dm = resources.displayMetrics
-        val marginPx = (6 * dm.density).toInt()
-        val padH = (12 * dm.density).toInt()
-        val hPx = (36 * dm.density).toInt()
-        chapters.take(40).forEach { ch ->
-            val btn = androidx.appcompat.widget.AppCompatButton(act).apply {
-                text = "${formatChapterTime(ch.startMs)} ${ch.title}"
-                textSize = 11.5f
-                isAllCaps = false
-                setSingleLine(true)
-                maxLines = 1
-                includeFontPadding = false
-                gravity = android.view.Gravity.CENTER
-                minHeight = hPx
-                minimumHeight = hPx
-                ellipsize = TextUtils.TruncateAt.END
-                maxWidth = (240 * dm.density).toInt()
-                setTextColor(ContextCompat.getColor(act, R.color.tv_text_primary))
-                setBackgroundResource(R.drawable.tv_button_bg)
-                setPadding(padH, 0, padH, 0)
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    hPx
-                ).apply { marginEnd = marginPx }
-                isFocusable = true
-                setOnClickListener {
-                    webPlayer?.seekToMs(ch.startMs)
-                    watchScroll.smoothScrollTo(0, 0)
-                    btnPlayPause.post { btnPlayPause.requestFocus() }
-                }
+        val fallbackThumb = activeVideo?.videoId?.takeIf { it.isNotBlank() }
+            ?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }.orEmpty()
+        val shownChapters = chapters.take(40)
+        val activeIdx = YouTubeFeedParser.findActiveChapter(
+            shownChapters,
+            webPlayer?.currentPositionMs ?: 0L
+        )?.first ?: 0
+        lastHighlightedChapterIdx = activeIdx
+
+        val inflater = LayoutInflater.from(act)
+        shownChapters.forEachIndexed { idx, ch ->
+            val card = inflater.inflate(R.layout.tv_chapter_card, chaptersHolder, false)
+            card.id = View.generateViewId()
+            val ivThumb = card.findViewById<ImageView>(R.id.ivChapterThumb)
+            val tvTime = card.findViewById<TextView>(R.id.tvChapterTimeBadge)
+            val tvTitle = card.findViewById<TextView>(R.id.tvChapterTitle)
+            val tvIndex = card.findViewById<TextView>(R.id.tvChapterIndex)
+            val nowBadge = card.findViewById<View>(R.id.tvChapterNowBadge)
+            val activeLine = card.findViewById<View>(R.id.vChapterActiveLine)
+
+            tvTime.text = formatChapterTime(ch.startMs)
+            tvTitle.text = ch.title
+            tvIndex.text = "${idx + 1} / ${shownChapters.size}"
+            nowBadge.visibility = if (idx == activeIdx) View.VISIBLE else View.GONE
+            activeLine.visibility = if (idx == activeIdx) View.VISIBLE else View.GONE
+            act.thumbLoader.load(ivThumb, ch.thumbnailUrl.ifBlank { fallbackThumb })
+
+            card.nextFocusUpId = R.id.btnTvLike
+            card.nextFocusDownId = R.id.tvWatchRelatedRow
+            if (idx == 0) card.nextFocusLeftId = card.id
+            if (idx == shownChapters.lastIndex) card.nextFocusRightId = card.id
+            card.setOnClickListener {
+                webPlayer?.seekToMs(ch.startMs)
+                watchScroll.smoothScrollTo(0, 0)
+                btnPlayPause.post { btnPlayPause.requestFocus() }
             }
-            chaptersHolder.addView(btn)
+            card.setOnFocusChangeListener { v, hasFocus ->
+                val scale = if (hasFocus) 1.02f else 1.0f
+                v.animate().scaleX(scale).scaleY(scale).setDuration(90L).start()
+            }
+            chaptersHolder.addView(card)
         }
+        updateActionRowDownTarget(hasChapters = true)
     }
 
     private fun formatChapterTime(ms: Long): String {
