@@ -272,39 +272,43 @@ class DebugTelemetryServer(
             </head>
             <body>
               <div class="card">
-                <h2>⚡ Вход и автозаполнение на ТВ</h2>
-                <p>Используйте менеджер паролей или клавиатуру телефона, чтобы подставить логин и пароль на приставку (и сохранить их в зашифрованном хранилище ТВ для будущих входов).</p>
-
-                <form id="credForm" method="post" action="javascript:void(0)" onsubmit="sendCredentials();return false;">
-                  <label for="loginTxt">Логин / Email Google:</label>
-                  <input id="loginTxt" name="username" type="email" autocomplete="username" placeholder="example@gmail.com" />
-
-                  <label for="pwdTxt">Пароль:</label>
-                  <input id="pwdTxt" name="password" type="password" autocomplete="current-password" placeholder="Пароль..." />
-
-                  <label class="check">
-                    <input id="saveVault" type="checkbox" checked />
-                    <span>Сохранить в зашифрованном автозаполнении ТВ</span>
-                  </label>
-
-                  <div class="row">
-                    <button type="button" class="sec" onclick="togglePwd()">👁 Пароль</button>
-                    <button type="submit" class="ok">⚡ Передать на ТВ и войти</button>
-                  </div>
-                </form>
-
+                <h2>🔑 Передать API-ключ или текст на ТВ</h2>
+                <p>Вставьте ключ OpenRouter / Groq / OpenAI (или любой текст) из буфера телефона — он сразу попадёт в выбранное поле на приставке.</p>
+                <input id="quickTxt" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="sk-or-v1-... / gsk_... / текст" />
                 <div class="row">
-                  <button type="button" class="sec" onclick="sendType('loginTxt', false)">Только логин</button>
-                  <button type="button" class="sec" onclick="sendType('pwdTxt', false)">Только пароль</button>
+                  <button type="button" class="ok" onclick="sendType('quickTxt', false)">🔑 Вставить ключ / текст на ТВ</button>
+                  <button type="button" class="sec" onclick="sendType('quickTxt', true)">Вставить и Далее ▶</button>
                 </div>
+                <div class="msg" id="msg"></div>
 
                 <details>
-                  <summary>Ввести произвольный текст / код 2FA / пульт</summary>
-                  <input id="freeTxt" type="text" placeholder="Код 2FA или поисковый запрос..." />
+                  <summary>⚡ Вход Google / логин и пароль с автозаполнением</summary>
+                  <p>Используйте менеджер паролей или клавиатуру телефона, чтобы подставить логин и пароль на приставку (и сохранить их в зашифрованном хранилище ТВ).</p>
+                  <form id="credForm" method="post" action="javascript:void(0)" onsubmit="sendCredentials();return false;">
+                    <label for="loginTxt">Логин / Email Google:</label>
+                    <input id="loginTxt" name="username" type="email" autocomplete="username" placeholder="example@gmail.com" />
+
+                    <label for="pwdTxt">Пароль:</label>
+                    <input id="pwdTxt" name="password" type="password" autocomplete="current-password" placeholder="Пароль..." />
+
+                    <label class="check">
+                      <input id="saveVault" type="checkbox" checked />
+                      <span>Сохранить в зашифрованном автозаполнении ТВ</span>
+                    </label>
+
+                    <div class="row">
+                      <button type="button" class="sec" onclick="togglePwd()">👁 Пароль</button>
+                      <button type="submit" class="ok">⚡ Передать на ТВ и войти</button>
+                    </div>
+                  </form>
                   <div class="row">
-                    <button type="button" class="sec" onclick="sendType('freeTxt', false)">Вставить</button>
-                    <button type="button" onclick="sendType('freeTxt', true)">Вставить и Далее ▶</button>
+                    <button type="button" class="sec" onclick="sendType('loginTxt', false)">Только логин</button>
+                    <button type="button" class="sec" onclick="sendType('pwdTxt', false)">Только пароль</button>
                   </div>
+                </details>
+
+                <details>
+                  <summary>🎮 Пульт ДУ с телефона</summary>
                   <div class="dpad">
                     <button type="button" class="sec" onclick="sendKey('BACK')">◀ Назад</button>
                     <button type="button" class="sec" onclick="sendKey('UP')">▲</button>
@@ -317,10 +321,9 @@ class DebugTelemetryServer(
                     <div></div>
                   </div>
                 </details>
-                <div class="msg" id="msg"></div>
 
                 <details>
-                  <summary>Альтернатива: вставить cookies (.youtube.com / JSON)</summary>
+                  <summary>🍪 Альтернатива: вставить cookies (.youtube.com / JSON)</summary>
                   <textarea id="ck" rows="4" placeholder="Cookie-Editor JSON, cookies.txt или SID=..."></textarea>
                   <button onclick="sendCookies()">Отправить cookies на ТВ</button>
                 </details>

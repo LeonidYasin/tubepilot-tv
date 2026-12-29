@@ -197,6 +197,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var modalFooter: LinearLayout
     private lateinit var btnCloseModal: Button
     private var modalReturnFocusView: View? = null
+    private var qrTargetCallback: ((String) -> Unit)? = null
     private var menuReturnFocusView: View? = null
     private var tabsReturnFocusView: View? = null
     private var readerReturnFocusView: View? = null
@@ -7755,6 +7756,65 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val etCustomWebUrl = labeledInput("URL для «Другой веб-чат»:", prefs.customWebAiUrl)
         val etApiBase = labeledInput("Direct API Base URL:", prefs.apiBaseUrl)
         val etApiKey = labeledInput("Direct API Key (для ПК llama.cpp можно пусто):", prefs.apiKey)
+        createModalButton("📋 Вставить API Key из буфера") {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            val raw = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString().orEmpty()
+            val parsed = AppPrefs.normalizeBearerToken(raw)
+            if (parsed.isBlank()) {
+                toast("Буфер обмена пуст — скопируйте ключ или используйте ввод по QR")
+            } else {
+                etApiKey.setText(parsed)
+                toast("✅ API Key вставлен (${parsed.take(6)}…)")
+            }
+        }.apply {
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (8 * dp).toInt() }
+        }.also {
+            bodyViews += it
+            focusables += it
+        }
+        createModalButton("📱 Ввести API Key с телефона по QR") {
+            if (!prefs.debugAllowLan) {
+                prefs.debugAllowLan = true
+                TelemetryKeepAliveService.restartServer(this, prefs)
+            }
+            val lanIp = LanDiscoveryBeacon.findPhysicalLanIps().firstOrNull() ?: "127.0.0.1"
+            val remoteUrl = QrCodeHelper.buildRemoteCompanionUrl(lanIp, prefs.debugServerPort, prefs.ensureDebugToken())
+            val bmp = QrCodeHelper.renderQrBitmap(remoteUrl, 340)
+            val iv = ImageView(this).apply {
+                setImageBitmap(bmp)
+                setPadding(24, 20, 24, 12)
+            }
+            var dlg: android.app.AlertDialog? = null
+            qrTargetCallback = { raw ->
+                val clean = AppPrefs.normalizeBearerToken(raw)
+                if (clean.isNotBlank()) {
+                    etApiKey.setText(clean)
+                    toast("✅ API Key получен с телефона (${clean.take(6)}…)")
+                    dlg?.dismiss()
+                }
+            }
+            dlg = android.app.AlertDialog.Builder(this)
+                .setTitle("📱 API Key с телефона по QR")
+                .setMessage("Отсканируйте QR телефоном, вставьте ключ и нажмите «Вставить ключ на ТВ».\n$remoteUrl")
+                .setView(iv)
+                .setPositiveButton("Закрыть", null)
+                .create()
+            dlg.setOnDismissListener { qrTargetCallback = null }
+            dlg.show()
+        }.apply {
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (10 * dp).toInt() }
+        }.also {
+            bodyViews += it
+            focusables += it
+        }
         val etApiModel = labeledInput("Direct API Model:", prefs.apiModel)
         createModalButton("🖥 Шаблон: ПК llama.cpp (192.168.0.50:8080)") {
             etApiBase.setText("http://192.168.0.50:8080/v1")
@@ -8860,6 +8920,12 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         override fun typeTextInActive(text: String, submit: Boolean): JSONObject {
             val done = CompletableDeferred<JSONObject>()
             mainHandler.post {
+                val cb = qrTargetCallback
+                if (cb != null) {
+                    cb.invoke(text)
+                    done.complete(JSONObject().put("ok", true).put("target", "qr_key_callback"))
+                    return@post
+                }
                 if (tvModalOverlay.visibility == View.VISIBLE) {
                     val focusedEt = (window?.decorView?.findFocus() as? EditText)
                         ?: (0 until modalBody.childCount).map { modalBody.getChildAt(it) }.filterIsInstance<EditText>().firstOrNull()

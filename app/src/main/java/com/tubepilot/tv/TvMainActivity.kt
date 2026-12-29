@@ -161,6 +161,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
     private val pendingTtsIds = ConcurrentHashMap.newKeySet<String>()
 
     private var activeDialogEditText: java.lang.ref.WeakReference<EditText>? = null
+    private var activeDialogTextCallback: ((String) -> Unit)? = null
     private var speechRecognizer: SpeechRecognizer? = null
     private var voiceCallback: ((String) -> Unit)? = null
     private var voicePermCallback: (() -> Unit)? = null
@@ -1675,7 +1676,13 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         btnVoiceAsk.post { btnVoiceAsk.requestFocus() }
     }
 
-    private fun showRemoteInputQrDialog() {
+    private fun showRemoteInputQrDialog(
+        targetEt: EditText? = activeDialogEditText?.get(),
+        title: String = "📱 Ввести / надиктовать с телефона",
+        message: String = "Отсканируйте QR телефоном — текст с клавиатуры, буфера обмена или микрофона смартфона сразу вставится в поле ввода.",
+        normalizeAsToken: Boolean = false,
+        onReceived: () -> Unit = {}
+    ) {
         if (!prefs.debugAllowLan) {
             prefs.debugAllowLan = true
             TelemetryKeepAliveService.restartServer(this, prefs)
@@ -1687,12 +1694,66 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             setImageBitmap(bmp)
             setPadding(24, 20, 24, 12)
         }
-        AlertDialog.Builder(this)
-            .setTitle("📱 Ввести / надиктовать с телефона")
-            .setMessage("Отсканируйте QR телефоном — текст с клавиатуры или микрофона смартфона сразу вставится в поле вопроса.\n$remoteUrl")
+        var qrDlg: AlertDialog? = null
+        activeDialogEditText = targetEt?.let { java.lang.ref.WeakReference(it) }
+        activeDialogTextCallback = { raw ->
+            val clean = if (normalizeAsToken) AppPrefs.normalizeBearerToken(raw) else raw.trim()
+            if (clean.isNotBlank()) {
+                targetEt?.setText(clean)
+                targetEt?.setSelection(clean.length)
+                onReceived()
+                toast("✅ Получено с телефона (${clean.take(6)}…)")
+                qrDlg?.dismiss()
+            }
+        }
+        qrDlg = AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMessage("$message\n$remoteUrl")
             .setView(iv)
             .setPositiveButton("Закрыть", null)
-            .show()
+            .create()
+        qrDlg.setOnDismissListener {
+            activeDialogTextCallback = null
+        }
+        qrDlg.show()
+    }
+
+    private fun buildKeyEntryButtons(
+        targetEt: EditText,
+        label: String,
+        onAfterPaste: () -> Unit = {}
+    ): List<Button> {
+        val btnPaste = Button(this).apply {
+            text = "📋 Вставить $label из буфера ТВ"
+            isFocusable = true
+            setOnClickListener {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                val raw = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString().orEmpty()
+                val parsed = AppPrefs.normalizeBearerToken(raw)
+                if (parsed.isBlank()) {
+                    toast("Буфер обмена ТВ пуст — скопируйте ключ или используйте кнопку QR ниже")
+                } else {
+                    targetEt.setText(parsed)
+                    targetEt.setSelection(parsed.length)
+                    onAfterPaste()
+                    toast("✅ $label вставлен (${parsed.take(6)}…)")
+                }
+            }
+        }
+        val btnQr = Button(this).apply {
+            text = "📱 Ввести $label с телефона по QR"
+            isFocusable = true
+            setOnClickListener {
+                showRemoteInputQrDialog(
+                    targetEt = targetEt,
+                    title = "📱 $label с телефона",
+                    message = "Отсканируйте QR телефоном, вставьте ключ из буфера смартфона и нажмите «Вставить ключ на ТВ» — окно закроется само и ключ появится в настройках.",
+                    normalizeAsToken = true,
+                    onReceived = onAfterPaste
+                )
+            }
+        }
+        return listOf(btnPaste, btnQr)
     }
 
     fun showQualityDialog(variants: List<String>, current: String, onPick: (String) -> Unit) {
@@ -2518,7 +2579,8 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                 toast("OpenRouter аудио-модель (нужен положительный баланс центы/мин)")
             }
         }
-        listOf(info, btnGroq, btnOpenAi, btnOpenRouterAudio, etUrl, etKey, etModel).forEach { box.addView(it) }
+        val sttKeyButtons = buildKeyEntryButtons(etKey, "STT Key")
+        (listOf(info, btnGroq, btnOpenAi, btnOpenRouterAudio, etUrl, etKey) + sttKeyButtons + listOf(etModel)).forEach { box.addView(it) }
         AlertDialog.Builder(this)
             .setTitle("🎙 Настройка облачного распознавания речи")
             .setView(ScrollView(this).apply { addView(box) })
@@ -2633,26 +2695,12 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             isFocusable = true
             isFocusableInTouchMode = true
         }
-        val btnPasteTunToken = android.widget.Button(this).apply {
-            text = "📋 Вставить TunXBox токен из буфера"
-            isFocusable = true
-            setOnClickListener {
-                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                val raw = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString().orEmpty()
-                val parsed = AppPrefs.normalizeBearerToken(raw)
-                if (parsed.isBlank()) {
-                    toast("Буфер обмена пуст или не содержит токен TunXBox")
-                } else {
-                    etTunToken.setText(parsed)
-                    if (etTunUrl.text.toString().isBlank()) {
-                        etTunUrl.setText("http://127.0.0.1:8766")
-                    }
-                    toast("✅ Токен TunXBox вставлен (${parsed.take(6)}…)")
-                }
-            }
+        val tunKeyButtons = buildKeyEntryButtons(etTunToken, "TunXBox токен") {
+            if (etTunUrl.text.toString().isBlank()) etTunUrl.setText("http://127.0.0.1:8766")
         }
         val etApiUrl = EditText(this).apply { hint = "API Base URL"; setText(prefs.apiBaseUrl) }
         val etApiKey = EditText(this).apply { hint = "Direct API Key (для OpenRouter / LAN)"; setText(prefs.apiKey) }
+        val apiKeyButtons = buildKeyEntryButtons(etApiKey, "API Key")
         val etApiModel = EditText(this).apply { hint = "API Model (auto:free для авто-лучшей)"; setText(prefs.apiModel) }
         val cbOpenRouterAutoFree = CheckBox(this).apply {
             text = "🏆 OpenRouter: автовыбор самой мощной :free модели (+фолбэк)"
@@ -2687,6 +2735,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         }
         val etSttUrl = EditText(this).apply { hint = "Cloud STT URL (Groq / OpenAI / OpenRouter)"; setText(prefs.sttBaseUrl) }
         val etSttKey = EditText(this).apply { hint = "Cloud STT API Key"; setText(prefs.sttApiKey) }
+        val sttKeyButtonsSettings = buildKeyEntryButtons(etSttKey, "STT Key")
         val etSttModel = EditText(this).apply { hint = "Cloud STT Model (whisper-large-v3-turbo / gemini-2.5-flash)"; setText(prefs.sttModel) }
         val btnSttGroqPreset = Button(this).apply {
             text = "🎙 Шаблон STT: Groq Whisper Free"
@@ -2745,20 +2794,22 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             }
         }
 
-        listOf(
+        (listOf(
             tvTunLabel,
             etTunUrl,
-            etTunToken,
-            btnPasteTunToken,
+            etTunToken
+        ) + tunKeyButtons + listOf(
             etApiUrl,
-            etApiKey,
+            etApiKey
+        ) + apiKeyButtons + listOf(
             etApiModel,
             btnOpenRouterPreset,
             btnOpenRouterRanking,
             cbOpenRouterAutoFree,
             btnSttGroqPreset,
             etSttUrl,
-            etSttKey,
+            etSttKey
+        ) + sttKeyButtonsSettings + listOf(
             etSttModel,
             etYtHl,
             etYtGl,
@@ -2774,7 +2825,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             cbLan,
             tvTok,
             btnExitApp
-        ).forEach { wrap.addView(it) }
+        )).forEach { wrap.addView(it) }
 
         val scroll = ScrollView(this).apply { addView(wrap) }
         settingsDlg = AlertDialog.Builder(this)
@@ -3353,6 +3404,12 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         override fun typeTextInActive(text: String, submit: Boolean): JSONObject {
             val res = CompletableDeferred<JSONObject>()
             mainHandler.post {
+                val cb = activeDialogTextCallback
+                if (cb != null) {
+                    cb.invoke(text)
+                    res.complete(JSONObject().put("ok", true))
+                    return@post
+                }
                 val et = (window?.decorView?.findFocus() as? EditText)
                     ?: activeDialogEditText?.get()?.takeIf { it.isAttachedToWindow }
                 if (et != null) {

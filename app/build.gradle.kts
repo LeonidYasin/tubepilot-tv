@@ -14,8 +14,8 @@ android {
         applicationId = "com.tubepilot.tv"
         minSdk = 21
         targetSdk = 35
-        versionCode = 147
-        versionName = "0.19.50"
+        versionCode = 148
+        versionName = "0.19.51"
     }
 
     buildTypes {
