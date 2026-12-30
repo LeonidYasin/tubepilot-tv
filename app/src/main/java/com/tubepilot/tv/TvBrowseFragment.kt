@@ -58,6 +58,8 @@ class TvBrowseFragment : BrowseSupportFragment() {
         const val ACT_INSTALL_UPDATE = 112L
         const val ACT_EXIT_APP = 113L
         const val ACT_SHOWN_LOG = 114L
+        const val ACT_TOGGLE_RAIL = 115L
+        const val ACT_PUSH_TV = 116L
     }
 
     private lateinit var rowsAdapter: ArrayObjectAdapter
@@ -84,6 +86,7 @@ class TvBrowseFragment : BrowseSupportFragment() {
     var focusedLabelText: String = ""
         private set
     private var loggedInAccount: Boolean = false
+    private var accountIdentityLabel: String = ""
 
     private data class RailSpec(
         val key: String,
@@ -95,10 +98,13 @@ class TvBrowseFragment : BrowseSupportFragment() {
 
     private lateinit var browseInnerRoot: ViewGroup
     private lateinit var leftRailPanel: LinearLayout
+    private lateinit var leftRailDivider: View
     private val railItemViews = mutableListOf<LinearLayout>()
     private val railIconViews = mutableListOf<TextView>()
     private val railLabelViews = mutableListOf<TextView>()
     private val railSpecs = listOf(
+        RailSpec("toggle_rail", "◧", "Скрыть панель", actionId = ACT_TOGGLE_RAIL),
+        RailSpec("auth", "👤", "Профиль / Вход", actionId = ACT_AUTH),
         RailSpec("search", "🔍", "Поиск", actionId = ACT_SEARCH),
         RailSpec("refresh", "🔄", "Обновить ленту", actionId = ACT_REFRESH),
         RailSpec("actions", "▶", "Быстрый доступ", rowId = ROW_ACTIONS),
@@ -229,8 +235,11 @@ class TvBrowseFragment : BrowseSupportFragment() {
                         selectRowById(ROW_HOME)
                         focusRightRowsArea(collapseRail = true)
                     }
+                    spec.actionId == ACT_TOGGLE_RAIL -> {
+                        toggleLeftRailVisibility()
+                    }
                     spec.actionId != null -> {
-                        setRailExpanded(false)
+                        focusRightRowsArea(collapseRail = true)
                         handleAction(spec.actionId)
                     }
                     spec.rowId != null -> {
@@ -254,6 +263,7 @@ class TvBrowseFragment : BrowseSupportFragment() {
             setBackgroundColor(0xFF1E293B.toInt())
             layoutParams = LinearLayout.LayoutParams((1 * dp).toInt().coerceAtLeast(1), ViewGroup.LayoutParams.MATCH_PARENT)
         }
+        leftRailDivider = divider
 
         inner.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
         shell.addView(leftRailPanel)
@@ -262,21 +272,65 @@ class TvBrowseFragment : BrowseSupportFragment() {
         return shell
     }
 
+    private fun toggleLeftRailVisibility() {
+        val act = host ?: return
+        val nextHidden = !act.prefs.tvLeftRailHidden
+        act.prefs.tvLeftRailHidden = nextHidden
+        syncLeftRailDynamicItems()
+        focusRightRowsArea(collapseRail = true)
+        refreshStaticRows()
+        act.toast(
+            if (nextHidden) "◧ Левая панель скрыта (← с 1-й карточки снова откроет её)"
+            else "📌 Левая панель закреплена"
+        )
+    }
+
+    private fun syncLeftRailDynamicItems() {
+        val hideMode = host?.prefs?.tvLeftRailHidden == true
+        val who = resolvedAccountDisplay()
+        railSpecs.forEachIndexed { idx, spec ->
+            val iconTv = railIconViews.getOrNull(idx)
+            val labelTv = railLabelViews.getOrNull(idx)
+            when (spec.actionId) {
+                ACT_TOGGLE_RAIL -> {
+                    iconTv?.text = if (hideMode) "📌" else "◧"
+                    labelTv?.text = if (hideMode) "Закрепить панель" else "Скрыть панель"
+                }
+                ACT_AUTH -> {
+                    iconTv?.text = if (loggedInAccount) "👤" else "🔑"
+                    labelTv?.text = if (loggedInAccount) who else "Войти (Гость)"
+                }
+            }
+        }
+    }
+
     private fun setRailExpanded(expanded: Boolean) {
         if (!::leftRailPanel.isInitialized) return
-        leftRailPanel.descendantFocusability = if (expanded) {
-            ViewGroup.FOCUS_AFTER_DESCENDANTS
+        val hideCompletely = host?.prefs?.tvLeftRailHidden == true
+        if (expanded) {
+            leftRailPanel.visibility = View.VISIBLE
+            if (::leftRailDivider.isInitialized) leftRailDivider.visibility = View.VISIBLE
+            leftRailPanel.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
         } else {
-            ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            leftRailPanel.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            if (hideCompletely) {
+                leftRailPanel.visibility = View.GONE
+                if (::leftRailDivider.isInitialized) leftRailDivider.visibility = View.GONE
+            } else {
+                leftRailPanel.visibility = View.VISIBLE
+                if (::leftRailDivider.isInitialized) leftRailDivider.visibility = View.VISIBLE
+            }
         }
-        if (isRailExpanded == expanded) return
         isRailExpanded = expanded
         val dp = resources.displayMetrics.density
-        val lp = leftRailPanel.layoutParams
-        lp.width = if (expanded) (224 * dp).toInt() else (60 * dp).toInt()
-        leftRailPanel.layoutParams = lp
+        if (!hideCompletely || expanded) {
+            val lp = leftRailPanel.layoutParams
+            lp.width = if (expanded) (224 * dp).toInt() else (60 * dp).toInt()
+            leftRailPanel.layoutParams = lp
+        }
         val vis = if (expanded) View.VISIBLE else View.GONE
         railLabelViews.forEach { it.visibility = vis }
+        syncLeftRailDynamicItems()
         updateRailHighlight()
     }
 
@@ -391,6 +445,28 @@ class TvBrowseFragment : BrowseSupportFragment() {
         }
     }
 
+    private fun moveRowSelection(rowGrid: HorizontalGridView, targetPos: Int, preferEssenceStrip: Boolean) {
+        val count = rowGrid.adapter?.itemCount ?: 0
+        if (targetPos !in 0 until count) return
+        rowGrid.setSelectedPositionSmooth(targetPos)
+        val applyFocus = Runnable {
+            val vh = rowGrid.findViewHolderForAdapterPosition(targetPos) ?: return@Runnable
+            val itemView = vh.itemView
+            val strip = if (preferEssenceStrip) itemView.findViewById<View>(R.id.btnTvCardEssence) else null
+            val main = itemView.findViewById<View>(R.id.tvVideoCardMain)
+            when {
+                strip != null && strip.visibility == View.VISIBLE && strip.isFocusable -> strip.requestFocus()
+                main != null && main.isFocusable -> main.requestFocus()
+                else -> itemView.requestFocus()
+            }
+        }
+        if (rowGrid.findViewHolderForAdapterPosition(targetPos) != null) {
+            applyFocus.run()
+        } else {
+            rowGrid.post(applyFocus)
+        }
+    }
+
     fun handleBrowseKey(event: KeyEvent): Boolean {
         if (event.action != KeyEvent.ACTION_DOWN) return false
         val focused = view?.findFocus()
@@ -420,7 +496,19 @@ class TvBrowseFragment : BrowseSupportFragment() {
                 expandAndFocusRail()
                 return true
             }
-            return false
+            moveRowSelection(rowGrid, colPos - 1, focused?.id == R.id.btnTvCardEssence)
+            return true
+        }
+        if (event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+            val (rowGrid, colPos) = resolveRowGridAndCol(focused)
+            val itemCount = rowGrid?.adapter?.itemCount ?: 0
+            if (rowGrid != null && itemCount > 0) {
+                if (colPos in 0 until (itemCount - 1)) {
+                    moveRowSelection(rowGrid, colPos + 1, focused?.id == R.id.btnTvCardEssence)
+                }
+                // Always consume DPAD_RIGHT inside a HorizontalGridView so focus never leaks vertically to a lower row
+                return true
+            }
         }
         return false
     }
@@ -463,7 +551,16 @@ class TvBrowseFragment : BrowseSupportFragment() {
             .addClassPresenter(YouTubeFeedParser.NativeVideoItem::class.java, videoPresenter)
             .addClassPresenter(YouTubeFeedParser.NativePlaylistItem::class.java, playlistPresenter)
 
-        val rowPresenter = ListRowPresenter(FocusHighlight.ZOOM_FACTOR_NONE).apply {
+        val rowPresenter = object : ListRowPresenter(FocusHighlight.ZOOM_FACTOR_NONE) {
+            override fun initializeRowViewHolder(holder: androidx.leanback.widget.RowPresenter.ViewHolder) {
+                super.initializeRowViewHolder(holder)
+                val vh = holder as ViewHolder
+                vh.gridView.setItemViewCacheSize(8)
+                vh.gridView.windowAlignment = androidx.leanback.widget.BaseGridView.WINDOW_ALIGN_LOW_EDGE
+                vh.gridView.windowAlignmentOffsetPercent = 0f
+                vh.gridView.itemAlignmentOffsetPercent = 0f
+            }
+        }.apply {
             shadowEnabled = false
             selectEffectEnabled = false
         }
@@ -562,10 +659,23 @@ class TvBrowseFragment : BrowseSupportFragment() {
         tv.setPadding(tv.paddingLeft, tv.paddingTop, endPad, tv.paddingBottom)
     }
 
+    private fun resolvedAccountDisplay(): String {
+        val act = host ?: return if (loggedInAccount) "Вход OK" else "Гость"
+        if (!loggedInAccount && !TvSessionTransferHelper.hasLocalYouTubeAccountCookies()) {
+            return "Гость"
+        }
+        val fromYt = accountIdentityLabel.ifBlank { act.innerTubeClient.cachedAccountLabel() }.trim()
+        if (fromYt.isNotBlank()) return fromYt
+        val masked = CredentialVault.maskEmail(act.vaultEmailOrEmpty())
+        if (masked.isNotBlank()) return masked
+        return "Вход OK"
+    }
+
     fun updateHeaderTitle() {
         val act = host ?: return
-        val auth = if (loggedInAccount) "Вход OK" else "Гость"
-        val tts = if (act.prefs.liveSubtitleTtsEnabled) " • 🗣 TTS ВКЛ" else ""
+        val isSigned = loggedInAccount || TvSessionTransferHelper.hasLocalYouTubeAccountCookies()
+        val auth = if (isSigned) "👤 ${resolvedAccountDisplay()}" else "🔒 Гость"
+        val tts = if (act.prefs.liveSubtitleTtsEnabled) " • 🗣 TTS" else ""
         title = "TubePilot TV (${BuildConfig.VERSION_NAME}) • $auth$tts"
     }
 
@@ -573,6 +683,9 @@ class TvBrowseFragment : BrowseSupportFragment() {
         val act = host ?: return
         val ttsOn = act.prefs.liveSubtitleTtsEnabled
         val pendingVer = ApkPushInstaller.getPendingVersionName(act)
+        val hasCookies = loggedInAccount || TvSessionTransferHelper.hasLocalYouTubeAccountCookies()
+        val who = resolvedAccountDisplay()
+        val railHidden = act.prefs.tvLeftRailHidden
         val quickItems = mutableListOf<Any>()
         if (pendingVer != null) {
             quickItems += TvActionCard(
@@ -589,6 +702,26 @@ class TvBrowseFragment : BrowseSupportFragment() {
                 "Перезагрузить рекомендации (автообновление: ${if (act.prefs.autoRefreshRecommendationsEnabled) "ВКЛ" else "ВЫКЛ"})",
                 highlighted = true
             ),
+            TvActionCard(
+                ACT_AUTH,
+                if (hasCookies) "👤 $who" else "👤 Войти (Гость)",
+                if (hasCookies) "Вход активен • смена аккаунта, QR или перенос"
+                else "Не выполнен • нажмите OK для входа",
+                highlighted = !hasCookies
+            ),
+            TvActionCard(
+                ACT_PUSH_TV,
+                "📲 На ТВ в 1 клик",
+                if (hasCookies) "Передать ваш вход с этого устройства на приставку без ввода пароля"
+                else "Войдите здесь на телефоне — сразу передам на приставку",
+                highlighted = hasCookies
+            ),
+            TvActionCard(
+                ACT_TOGGLE_RAIL,
+                if (railHidden) "◧ Левая панель: Скрыта" else "◧ Левая панель: Иконки",
+                if (railHidden) "Нажмите OK закрепить слева (или ← с 1-й карточки)" else "Нажмите OK чтобы скрыть полностью (0dp)",
+                highlighted = false
+            ),
             TvActionCard(ACT_SEARCH, "🔍 Поиск и Голос", "Поиск по YouTube (вкл. голосовой 🎤)"),
             TvActionCard(ACT_SHOWN_LOG, "📒 Журнал показов", "Все показанные в лентах ролики + мгновенный поиск (${act.prefs.getShownVideosCount()})"),
             TvActionCard(ACT_HISTORY, "🕒 История + поиск", "Вся история просмотра с мгновенным поиском"),
@@ -602,6 +735,7 @@ class TvBrowseFragment : BrowseSupportFragment() {
             TvActionCard(ACT_PHONE_MODE, "📱 Режим смартфона", "Полный веб-браузер (ПК/Моб/Smart TV, вкладки, Split)")
         ))
         actionsAdapter.setItems(quickItems, TvCardDiffCallback)
+        syncLeftRailDynamicItems()
 
         val sysItems = mutableListOf<Any>()
         if (pendingVer != null) {
@@ -802,6 +936,12 @@ class TvBrowseFragment : BrowseSupportFragment() {
                 if (act.prefs.idleVideoPrefetchEnabled) {
                     act.scheduleIdleVideoPrefetch(rawHomeVideos.take(4))
                 }
+                if (loggedInAccount || TvSessionTransferHelper.hasLocalYouTubeAccountCookies()) {
+                    val acct = withContext(Dispatchers.IO) { client.fetchAccountIdentity() }
+                    accountIdentityLabel = acct?.displayLabel().orEmpty()
+                } else {
+                    accountIdentityLabel = ""
+                }
                 refreshStaticRows()
                 if (userRefresh && !silent) {
                     act.toast("Лента обновлена: ${rawHomeVideos.size} видео (новых: $newCount)")
@@ -914,6 +1054,8 @@ class TvBrowseFragment : BrowseSupportFragment() {
                 SystemDocs.buildAboutText(act, act.prefs, act.webAiSummary())
             )
             ACT_EXIT_APP -> act.showExitAppDialog()
+            ACT_TOGGLE_RAIL -> toggleLeftRailVisibility()
+            ACT_PUSH_TV -> act.pushAccountToTvOneClick()
         }
     }
 }

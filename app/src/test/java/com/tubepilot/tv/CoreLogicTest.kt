@@ -283,6 +283,46 @@ class CoreLogicTest {
     }
 
     @Test
+    fun accountIdentityAndSessionTransferHelpersWorkCleanly() {
+        val sampleJson = """
+            {
+              "actions": [{
+                "openPopupAction": {
+                  "popup": {
+                    "multiPageMenuRenderer": {
+                      "header": {
+                        "activeAccountHeaderRenderer": {
+                          "accountName": { "simpleText": "Leonid Test" },
+                          "channelHandle": { "simpleText": "@leonid" },
+                          "email": { "simpleText": "leonid@example.com" }
+                        }
+                      }
+                    }
+                  }
+                }
+              }]
+            }
+        """.trimIndent()
+        val identity = YouTubeFeedParser.parseAccountIdentity(sampleJson)
+        assertTrue(identity != null)
+        assertEquals("Leonid Test (@leonid)", identity!!.displayLabel())
+
+        val tokens = TvSessionTransferHelper.buildCandidateTokens(" 77 ")
+        assertEquals(listOf("77", "2", ""), tokens)
+        val defaultTokens = TvSessionTransferHelper.buildCandidateTokens("")
+        assertEquals(listOf("2", ""), defaultTokens)
+
+        assertTrue(TvSessionTransferHelper.hasAuthCookies(listOf("SAPISID=xyz; Domain=.youtube.com")))
+        assertFalse(TvSessionTransferHelper.hasAuthCookies(listOf("PREF=f6=400; Domain=.youtube.com")))
+
+        val peers = listOf(LanDiscoveryBeacon.DiscoveredPeer("10.189.113.237", 8778, "Vontar X3", "0.19.58"))
+        val urls = TvSessionTransferHelper.buildCandidatePeerUrls("http://192.168.0.101:8778", peers)
+        assertEquals(2, urls.size)
+        assertEquals("http://10.189.113.237:8778", urls[0].first)
+        assertEquals("http://192.168.0.101:8778", urls[1].first)
+    }
+
+    @Test
     fun themeCookieHelperTogglesDarkAndLightKeepingOtherParams() {
         val updatedDark = ThemeCookieHelper.updateYouTubePrefValue("f4=4000000&tz=Europe.Moscow", dark = true)
         assertTrue(updatedDark.contains("f4=4000000"))

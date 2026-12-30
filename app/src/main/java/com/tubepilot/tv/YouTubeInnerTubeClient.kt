@@ -35,6 +35,12 @@ class YouTubeInnerTubeClient(
     @Volatile
     private var lastConfigFetchMs: Long = 0L
 
+    @Volatile
+    private var cachedAccountIdentity: YouTubeFeedParser.AccountIdentity? = null
+
+    @Volatile
+    private var cachedAccountFetchMs: Long = 0L
+
     companion object {
         const val WEB_UA =
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -182,8 +188,32 @@ class YouTubeInnerTubeClient(
 
     fun currentConfig(): SessionConfig = sessionConfig
 
+    fun cachedAccountLabel(): String = cachedAccountIdentity?.displayLabel().orEmpty()
+
     fun invalidateSession() {
         lastConfigFetchMs = 0L
+        cachedAccountIdentity = null
+        cachedAccountFetchMs = 0L
+    }
+
+    fun fetchAccountIdentity(forceRefresh: Boolean = false): YouTubeFeedParser.AccountIdentity? {
+        val cookies = cookieProvider().trim()
+        if (buildSapisidAuthHeader(cookies) == null) {
+            cachedAccountIdentity = null
+            return null
+        }
+        if (!forceRefresh && cachedAccountIdentity != null && System.currentTimeMillis() - cachedAccountFetchMs <= CONFIG_TTL_MS) {
+            return cachedAccountIdentity
+        }
+        return runCatching {
+            ensureConfigLoaded()
+            val body = JSONObject().put("context", buildWebContext())
+            val resp = postInnertube("account/account_menu", body)
+            val parsed = YouTubeFeedParser.parseAccountIdentity(resp)
+            cachedAccountIdentity = parsed
+            cachedAccountFetchMs = System.currentTimeMillis()
+            parsed
+        }.getOrNull()
     }
 
     fun fetchHomeFeed(

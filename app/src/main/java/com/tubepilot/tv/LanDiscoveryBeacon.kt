@@ -34,6 +34,13 @@ class LanDiscoveryBeacon(
     private val context: Context,
     private val boundHttpPort: Int
 ) {
+    data class DiscoveredPeer(
+        val ip: String,
+        val port: Int,
+        val device: String,
+        val version: String
+    )
+
     companion object {
         const val DISCOVERY_PORT = 8779
         const val MULTICAST_GROUP = "224.0.0.168"
@@ -101,12 +108,6 @@ class LanDiscoveryBeacon(
                 .put("healthPath", "/api/v1/health")
         }
 
-        data class DiscoveredPeer(
-            val ip: String,
-            val port: Int,
-            val device: String,
-            val version: String
-        )
 
         fun extractSubnetPrefixes(ips: List<String>): List<String> {
             val prefixes = linkedSetOf<String>()

@@ -81,6 +81,44 @@ object YouTubeFeedParser {
         val continuationToken: String? = null
     )
 
+    data class AccountIdentity(
+        val name: String = "",
+        val handle: String = "",
+        val email: String = ""
+    ) {
+        fun displayLabel(): String {
+            val n = name.trim()
+            val h = handle.trim()
+            val e = email.trim()
+            return when {
+                n.isNotBlank() && h.isNotBlank() -> "$n ($h)"
+                h.isNotBlank() -> h
+                n.isNotBlank() -> n
+                e.isNotBlank() -> e
+                else -> ""
+            }
+        }
+    }
+
+    fun parseAccountIdentity(rawJson: String): AccountIdentity? {
+        val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return null
+        var name = ""
+        var handle = ""
+        var email = ""
+        walkJson(root) { obj ->
+            val hdr = obj.optJSONObject("googleAccountHeaderRenderer")
+                ?: obj.optJSONObject("activeAccountHeaderRenderer")
+            val target = hdr ?: obj
+            if (hdr != null || obj.has("accountName") || obj.has("channelHandle")) {
+                if (name.isBlank()) name = readText(target.optJSONObject("accountName"))
+                if (handle.isBlank()) handle = readText(target.optJSONObject("channelHandle"))
+                if (email.isBlank()) email = readText(target.optJSONObject("email"))
+            }
+        }
+        val id = AccountIdentity(name = name, handle = handle, email = email)
+        return if (id.displayLabel().isNotBlank()) id else null
+    }
+
     fun filterVideosByQuery(items: List<NativeVideoItem>, rawQuery: String): List<NativeVideoItem> {
         val terms = rawQuery.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
         if (terms.isEmpty()) return items

@@ -353,6 +353,14 @@ class AppPrefs(context: Context) {
         get() = prefs.getBoolean("show_tv_clock", defaultAllowLan)
         set(value) = prefs.edit().putBoolean("show_tv_clock", value).apply()
 
+    /**
+     * When true, the Leanback left navigation rail collapses completely (`View.GONE`, 0dp)
+     * whenever focus is in the video rows, and unfolds smoothly on `DPAD_LEFT` from col 0.
+     */
+    var tvLeftRailHidden: Boolean
+        get() = prefs.getBoolean("tv_left_rail_hidden", false)
+        set(value) = prefs.edit().putBoolean("tv_left_rail_hidden", value).apply()
+
     var voiceBoostEnabled: Boolean
         get() = prefs.getBoolean("yt_voice_boost", false)
         set(value) = prefs.edit().putBoolean("yt_voice_boost", value).apply()

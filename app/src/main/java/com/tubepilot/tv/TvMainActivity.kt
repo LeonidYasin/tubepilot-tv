@@ -3257,25 +3257,98 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             .show()
     }
 
+    fun vaultEmailOrEmpty(): String = credentialVault.load()?.email.orEmpty()
+
+    fun pushAccountToTvOneClick(explicitToken: String? = null) {
+        if (!TvSessionTransferHelper.hasLocalYouTubeAccountCookies()) {
+            AlertDialog.Builder(this)
+                .setTitle("📲 Передать аккаунт на ТВ")
+                .setMessage("На этом устройстве вход в YouTube ещё не выполнен.\n\nВойти сейчас в Google на этом телефоне — после входа аккаунт автоматически отправится на приставку?")
+                .setPositiveButton("🔑 Войти и передать на ТВ") { _, _ ->
+                    openPhoneAuthFlow(openGoogleSignIn = true, autoPushTv = true)
+                }
+                .setNeutralButton("Способы входа") { _, _ -> showTvAuthDialog(false) }
+                .setNegativeButton("Отмена", null)
+                .show()
+            return
+        }
+        toast("🔎 Ищу приставку и передаю вход в 1 клик...")
+        lifecycleScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                TvSessionTransferHelper.pushSessionToTvBlocking(
+                    context = this@TvMainActivity,
+                    prefs = prefs,
+                    httpClient = streamHttpClient,
+                    explicitToken = explicitToken
+                )
+            }
+            when (res) {
+                is TvSessionTransferHelper.TransferResult.Success -> {
+                    AlertDialog.Builder(this@TvMainActivity)
+                        .setTitle("✅ Аккаунт передан на ТВ")
+                        .setMessage("Устройство: ${res.deviceName} (${res.hostUrl})\nПередано cookies: ${res.cookieCount}\n\nЛента и подписки на приставке сейчас обновятся.")
+                        .setPositiveButton("ОК", null)
+                        .show()
+                }
+                is TvSessionTransferHelper.TransferResult.AuthTokenRequired -> {
+                    val et = EditText(this@TvMainActivity).apply {
+                        hint = "OTA-токен приставки (напр. 2)"
+                        setText(prefs.lastTvPeerToken.ifBlank { "2" })
+                        setSingleLine(true)
+                        setPadding(24, 16, 24, 16)
+                    }
+                    AlertDialog.Builder(this@TvMainActivity)
+                        .setTitle("🔑 Требуется OTA-токен ТВ (${res.hostUrl})")
+                        .setMessage("Приставка ${res.deviceName} найдена, введите её OTA-токен из Настроек (запомнится автоматически):")
+                        .setView(et)
+                        .setPositiveButton("Передать") { _, _ ->
+                            pushAccountToTvOneClick(et.text.toString())
+                        }
+                        .setNegativeButton("Отмена", null)
+                        .show()
+                }
+                is TvSessionTransferHelper.TransferResult.NoTvFound -> {
+                    AlertDialog.Builder(this@TvMainActivity)
+                        .setTitle("📺 Приставка не найдена")
+                        .setMessage("${res.detail}\n\nУбедитесь, что на ТВ включён «Разрешить LAN/OTA (:8778)» и устройства в одной Wi-Fi / точке доступа.")
+                        .setPositiveButton("🔄 Повторить") { _, _ -> pushAccountToTvOneClick() }
+                        .setNegativeButton("Закрыть", null)
+                        .show()
+                }
+                is TvSessionTransferHelper.TransferResult.Error -> {
+                    toast("❌ Ошибка передачи: ${res.message}")
+                }
+                TvSessionTransferHelper.TransferResult.NotLoggedInOnPhone -> {
+                    toast("Сначала выполните вход в YouTube на телефоне")
+                }
+            }
+        }
+    }
+
     fun showTvAuthDialog(loggedIn: Boolean) {
-        val statusPrefix = if (loggedIn) "✅ Вход в YouTube выполнен" else "🔒 Гостевой режим (вход не выполнен)"
-        val vaultEmail = CredentialVault.maskEmail(credentialVault.load()?.email.orEmpty())
-        val vaultHint = if (vaultEmail.isNotBlank()) " • автозаполнение: $vaultEmail" else ""
+        val signedIn = loggedIn || TvSessionTransferHelper.hasLocalYouTubeAccountCookies()
+        val acctLabel = innerTubeClient.cachedAccountLabel()
+            .ifBlank { CredentialVault.maskEmail(credentialVault.load()?.email.orEmpty()) }
+        val statusPrefix = if (signedIn) {
+            if (acctLabel.isNotBlank()) "✅ Вход: $acctLabel" else "✅ Вход в YouTube выполнен"
+        } else {
+            "🔒 Гостевой режим (вход не выполнен)"
+        }
         val options = arrayOf(
-            "1. ⌨️ Передать логин и пароль с телефона по QR",
-            "2. 📲 Передать вход с TubePilot на телефоне (Wi-Fi)",
+            "1. 📲 Передать мой вход с телефона на приставку (в 1 клик)",
+            "2. ⌨️ Передать логин и пароль с телефона по QR",
             "3. ⚡ Ввести / изменить сохранённый логин и пароль",
             "4. 🍪 Импорт cookies по QR с телефона",
             "5. 📺 Войти по коду ТВ (youtube.com/tv → yt.be/activate)",
-            "6. 🌐 Открыть страницу входа Google на экране ТВ",
+            "6. 🌐 Открыть страницу входа Google здесь",
             "7. 📱 Переключиться в Режим смартфона (полный браузер)"
         )
         AlertDialog.Builder(this)
-            .setTitle("$statusPrefix$vaultHint")
+            .setTitle(statusPrefix)
             .setItems(options) { _, idx ->
                 when (idx) {
-                    0 -> showTvRemoteCredentialsQrDialog()
-                    1 -> showTvReceivePhoneSessionDialog()
+                    0 -> pushAccountToTvOneClick()
+                    1 -> showTvRemoteCredentialsQrDialog()
                     2 -> showTvVaultCredentialsDialog()
                     3 -> showTvQrCookiesDialog()
                     4 -> openPhoneAuthFlow(openTvCode = true)
@@ -3446,7 +3519,8 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
     fun openPhoneAuthFlow(
         openGoogleSignIn: Boolean = false,
         openTvCode: Boolean = false,
-        autoSubmit: Boolean = false
+        autoSubmit: Boolean = false,
+        autoPushTv: Boolean = false
     ) {
         switchingMode = true
         startActivity(Intent(this, MainActivity::class.java).apply {
@@ -3455,6 +3529,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             putExtra("open_google_signin", openGoogleSignIn)
             putExtra("open_tv_mode_login", openTvCode)
             putExtra("auto_submit_signin", autoSubmit)
+            putExtra("auto_push_tv_after_login", autoPushTv)
         })
         finish()
     }

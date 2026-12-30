@@ -210,6 +210,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private var pendingRemoteAutoSubmitUntilMs: Long = 0L
     private var autoFillWatchToken: Long = 0L
     private var returnToTvOnAuthComplete: Boolean = false
+    private var autoPushTvAfterAuth: Boolean = false
     private var sawGoogleAuthPageInTempFlow: Boolean = false
     private var tempGoogleAuthUaApplied: Boolean = false
     private var lastDpHintUrl: String = ""
@@ -409,6 +410,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             prefs.phoneMode = true
         }
         returnToTvOnAuthComplete = temporaryAuthFlow
+        autoPushTvAfterAuth = intent.getBooleanExtra("auto_push_tv_after_login", false)
         sawGoogleAuthPageInTempFlow = false
         jsOverrides = JsOverrideManager(filesDir) { loadAsset(it) }
         jsOverrides.ensureForBuild(BuildConfig.VERSION_CODE)
@@ -3693,8 +3695,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 "2. ⌨️ Передать логин и пароль с телефона по QR" to {
                     showRemotePhoneInputModal()
                 },
-                "3. 📲 Передать вход с телефона (если уже вошли в TubePilot на телефоне)" to {
-                    showSendSessionToTvDialog()
+                "3. 📲 Передать вход на приставку в 1 клик" to {
+                    pushAccountToTvOneClickFromPhone()
                 },
                 "4. 📺 Войти в ТВ-режим по QR (youtube.com/tv → yt.be/activate)" to {
                     closeTvModal()
@@ -3884,16 +3886,45 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             !HistoryBackResolver.isTransientAuthUrl(current) &&
             hasLocalYouTubeAccountCookies()
         ) {
+            val shouldPushTv = autoPushTvAfterAuth
             returnToTvOnAuthComplete = false
+            autoPushTvAfterAuth = false
             sawGoogleAuthPageInTempFlow = false
             PendingAuthTransfer.clear()
             runCatching { CookieManager.getInstance().flush() }
-            toast("✅ Вход в YouTube выполнен! Возвращаюсь в ТВ-режим...")
-            mainHandler.postDelayed({
-                if (!isFinishing && !isDestroyed && !switchingMode) {
-                    switchToTvLeanbackActivity()
+            if (shouldPushTv) {
+                toast("✅ Вход выполнен! Отправляю сессию на приставку...")
+                lifecycleScope.launch {
+                    val res = withContext(Dispatchers.IO) {
+                        TvSessionTransferHelper.pushSessionToTvBlocking(
+                            context = this@MainActivity,
+                            prefs = prefs,
+                            httpClient = streamHttpClient
+                        )
+                    }
+                    when (res) {
+                        is TvSessionTransferHelper.TransferResult.Success ->
+                            toast("✅ Вход выполнен и передан на ТВ (${res.hostUrl})!")
+                        is TvSessionTransferHelper.TransferResult.AuthTokenRequired ->
+                            toast("✅ Вход выполнен! Нажмите «На ТВ в 1 клик», чтобы ввести OTA-токен (${res.hostUrl}).")
+                        is TvSessionTransferHelper.TransferResult.NoTvFound ->
+                            toast("✅ Вход на телефоне выполнен, но приставка в сети не найдена.")
+                        is TvSessionTransferHelper.TransferResult.Error ->
+                            toast("✅ Вход на телефоне выполнен (ошибка передачи на ТВ: ${res.message}).")
+                        TvSessionTransferHelper.TransferResult.NotLoggedInOnPhone -> Unit
+                    }
+                    if (!isFinishing && !isDestroyed && !switchingMode) {
+                        switchToTvLeanbackActivity()
+                    }
                 }
-            }, 900L)
+            } else {
+                toast("✅ Вход в YouTube выполнен! Возвращаюсь в ТВ-режим...")
+                mainHandler.postDelayed({
+                    if (!isFinishing && !isDestroyed && !switchingMode) {
+                        switchToTvLeanbackActivity()
+                    }
+                }, 900L)
+            }
         }
     }
 
@@ -4115,37 +4146,38 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun hasLocalYouTubeAccountCookies(): Boolean =
-        collectLocalYouTubeAuthCookies().any {
-            it.startsWith("SID=") || it.startsWith("SAPISID=") ||
-                it.startsWith("__Secure-1PAPISID=") || it.startsWith("__Secure-3PAPISID=") ||
-                it.startsWith("LOGIN_INFO=")
-        }
+        TvSessionTransferHelper.hasLocalYouTubeAccountCookies()
 
-    private fun collectLocalYouTubeAuthCookies(): List<String> {
-        val cm = CookieManager.getInstance()
-        val collected = linkedMapOf<String, String>()
-        listOf(
-            "https://www.youtube.com" to ".youtube.com",
-            "https://m.youtube.com" to ".youtube.com",
-            "https://accounts.google.com" to ".google.com"
-        ).forEach { (url, domain) ->
-            val raw = cm.getCookie(url).orEmpty()
-            raw.split(";").map { it.trim() }.forEach { pair ->
-                val eq = pair.indexOf('=')
-                if (eq > 0) {
-                    val name = pair.substring(0, eq).trim()
-                    if (name.isNotEmpty()) {
-                        val header = if (name.startsWith("__Host-")) {
-                            "$pair; Path=/; Secure"
-                        } else {
-                            "$pair; Domain=$domain; Path=/; Secure"
-                        }
-                        collected["$domain|$name"] = header
+    private fun collectLocalYouTubeAuthCookies(): List<String> =
+        TvSessionTransferHelper.collectLocalYouTubeAuthCookies()
+
+    private fun pushAccountToTvOneClickFromPhone() {
+        if (!hasLocalYouTubeAccountCookies()) {
+            showSendSessionToTvDialog()
+            return
+        }
+        closeTvModal()
+        toast("🔎 Ищу приставку и передаю вход в 1 клик...")
+        lifecycleScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                TvSessionTransferHelper.pushSessionToTvBlocking(
+                    context = this@MainActivity,
+                    prefs = prefs,
+                    httpClient = streamHttpClient
+                )
+            }
+            when (res) {
+                is TvSessionTransferHelper.TransferResult.Success -> {
+                    toast("✅ Аккаунт передан на ТВ (${res.deviceName} • ${res.cookieCount} cookies)!")
+                }
+                else -> {
+                    showSendSessionToTvDialog()
+                    if (res is TvSessionTransferHelper.TransferResult.AuthTokenRequired) {
+                        toast("Найдено ТВ ${res.hostUrl} — введите OTA-токен один раз")
                     }
                 }
             }
         }
-        return collected.values.toList()
     }
 
     private fun runPeerDiscoveryIntoUi(
