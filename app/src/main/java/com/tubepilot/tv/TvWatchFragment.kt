@@ -247,7 +247,7 @@ class TvWatchFragment : Fragment() {
         btnErrSignIn = view.findViewById(R.id.btnWatchErrSignIn)
         btnErrRetry = view.findViewById(R.id.btnWatchErrRetry)
         btnErrDismiss = view.findViewById(R.id.btnWatchErrDismiss)
-        btnErrSignIn.setOnClickListener { act.switchToPhoneMode() }
+        btnErrSignIn.setOnClickListener { act.showTvAuthDialog(false) }
         btnErrRetry.setOnClickListener { activeVideo?.let { openVideo(it, (webPlayer?.currentPositionMs ?: 0L) / 1000L) } }
         btnErrDismiss.setOnClickListener { errorBanner.visibility = View.GONE }
         bufferPill = view.findViewById(R.id.tvWatchBufferPill)

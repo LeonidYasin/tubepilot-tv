@@ -616,7 +616,12 @@ class TvBrowseFragment : BrowseSupportFragment() {
             TvActionCard(ACT_PHONE_MODE, "📱 Режим смартфона", "Переключить на веб-браузер с вкладками, Split и Avito/Google", highlighted = true),
             TvActionCard(ACT_SETTINGS, "⚙ Настройки ИИ и OTA", "DeepSeek/API, TunXBox (:8766), токен Wi-Fi OTA (:8778)"),
             TvActionCard(ACT_TTS_VOICES, "🗣 Голос и озвучка", "Выбор муж./жен. голоса, тембра и громкости оригинала"),
-            TvActionCard(ACT_AUTH, "🔑 Вход в YouTube", "Статус аккаунта, QR-вход cookies или ТВ-код"),
+            TvActionCard(
+                ACT_AUTH,
+                if (loggedInAccount) "✅ Аккаунт YouTube" else "🔑 Вход в YouTube",
+                if (loggedInAccount) "Вход выполнен • сменить аккаунт, QR с телефона или cookies"
+                else "Логин/пароль по QR с телефона, перенос с TubePilot или cookies"
+            ),
             TvActionCard(ACT_HELP, "❓ Справка по пульту", "Управление D-Pad, таймкоды и горячие клавиши"),
             TvActionCard(ACT_ABOUT, "ℹ О программе", "Версия v${BuildConfig.VERSION_NAME}, диагностика ОЗУ и логи"),
             TvActionCard(ACT_EXIT_APP, "⏻ Закрыть / Перезапустить", "Полностью закрыть приложение или перезагрузить заново")

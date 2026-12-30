@@ -159,3 +159,29 @@ class CredentialVault(context: Context) {
         return gen.generateKey()
     }
 }
+
+/**
+ * In-memory handoff for ephemeral credentials received over LAN while switching from Leanback
+ * into the temporary WebView Google Sign-In flow (never written to Intent extras or logs).
+ */
+object PendingAuthTransfer {
+    @Volatile
+    var credentials: CredentialVault.SavedCredentials? = null
+        private set
+
+    @Volatile
+    var autoSubmitUntilMs: Long = 0L
+        private set
+
+    fun stage(email: String, password: String, autoSubmit: Boolean, ttlMs: Long = 120_000L) {
+        credentials = CredentialVault.SavedCredentials(email.trim(), password)
+        autoSubmitUntilMs = if (autoSubmit) System.currentTimeMillis() + ttlMs else 0L
+    }
+
+    fun consumeShouldAutoSubmit(): Boolean = System.currentTimeMillis() < autoSubmitUntilMs
+
+    fun clear() {
+        credentials = null
+        autoSubmitUntilMs = 0L
+    }
+}

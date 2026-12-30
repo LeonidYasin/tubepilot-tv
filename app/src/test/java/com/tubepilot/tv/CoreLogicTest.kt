@@ -188,6 +188,10 @@ class CoreLogicTest {
         assertEquals("http://192.168.0.100:8778/cookies?token=tv+pass", url)
         val remoteUrl = QrCodeHelper.buildRemoteCompanionUrl("192.168.0.101", 8778, "2")
         assertEquals("http://192.168.0.101:8778/remote?token=2", remoteUrl)
+        val remoteLoginUrl = QrCodeHelper.buildRemoteLoginUrl("192.168.0.101", 8778, "2")
+        assertEquals("http://192.168.0.101:8778/remote?token=2&focus=login", remoteLoginUrl)
+        val remoteLoginNoTok = QrCodeHelper.buildRemoteLoginUrl("192.168.0.101", 8778, "")
+        assertEquals("http://192.168.0.101:8778/remote?focus=login", remoteLoginNoTok)
         val matrix = QrCodeHelper.encodeBinaryMatrix(url, 64)
         assertEquals(64 * 64, matrix.size)
         assertTrue(matrix.any { it })
@@ -253,6 +257,13 @@ class CoreLogicTest {
         assertEquals("us***@example.com", CredentialVault.maskEmail("user.demo@example.com"))
         assertTrue(CredentialVault.decodeRecord("") == null)
         assertTrue(CredentialVault.decodeRecord("corrupt-payload") == null)
+
+        PendingAuthTransfer.stage("demo@gmail.com", "secret!", autoSubmit = true, ttlMs = 10_000L)
+        assertEquals("demo@gmail.com", PendingAuthTransfer.credentials?.email)
+        assertEquals("secret!", PendingAuthTransfer.credentials?.password)
+        assertTrue(PendingAuthTransfer.consumeShouldAutoSubmit())
+        PendingAuthTransfer.clear()
+        assertTrue(PendingAuthTransfer.credentials == null)
     }
 
     @Test

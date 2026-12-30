@@ -21,7 +21,9 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
+import android.text.InputType
 import android.text.method.LinkMovementMethod
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.PixelCopy
 import android.view.View
@@ -30,6 +32,7 @@ import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -98,6 +101,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
     }
     private val directApiClient = DirectApiClient()
     private val tunXboxClient = TunXboxClient()
+    private val credentialVault by lazy { CredentialVault(this) }
     private val mainHandler = Handler(Looper.getMainLooper())
     private val seq = AtomicLong(1L)
 
@@ -3254,17 +3258,205 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
     }
 
     fun showTvAuthDialog(loggedIn: Boolean) {
-        val msg = if (loggedIn) {
-            "Аккаунт YouTube активен (cookies сохранены).\n\nЕсли хотите обновить или переключить аккаунт Google/YouTube или войти в DeepSeek/Claude, нажмите «📱 Режим смартфона» или отправьте cookies по Wi-Fi."
-        } else {
-            "Вход в YouTube ещё не выполнен.\n\nЧтобы войти через браузер Google на приставке или смартфоне, переключитесь на «📱 Режим смартфона» -> ☰ -> «Войти в YouTube» (или импортируйте cookies через OTA/QR)."
-        }
+        val statusPrefix = if (loggedIn) "✅ Вход в YouTube выполнен" else "🔒 Гостевой режим (вход не выполнен)"
+        val vaultEmail = CredentialVault.maskEmail(credentialVault.load()?.email.orEmpty())
+        val vaultHint = if (vaultEmail.isNotBlank()) " • автозаполнение: $vaultEmail" else ""
+        val options = arrayOf(
+            "1. ⌨️ Передать логин и пароль с телефона по QR",
+            "2. 📲 Передать вход с TubePilot на телефоне (Wi-Fi)",
+            "3. ⚡ Ввести / изменить сохранённый логин и пароль",
+            "4. 🍪 Импорт cookies по QR с телефона",
+            "5. 📺 Войти по коду ТВ (youtube.com/tv → yt.be/activate)",
+            "6. 🌐 Открыть страницу входа Google на экране ТВ",
+            "7. 📱 Переключиться в Режим смартфона (полный браузер)"
+        )
         AlertDialog.Builder(this)
-            .setTitle("Аккаунт YouTube")
-            .setMessage(msg)
-            .setPositiveButton("📱 Режим смартфона") { _, _ -> switchToPhoneMode() }
+            .setTitle("$statusPrefix$vaultHint")
+            .setItems(options) { _, idx ->
+                when (idx) {
+                    0 -> showTvRemoteCredentialsQrDialog()
+                    1 -> showTvReceivePhoneSessionDialog()
+                    2 -> showTvVaultCredentialsDialog()
+                    3 -> showTvQrCookiesDialog()
+                    4 -> openPhoneAuthFlow(openTvCode = true)
+                    5 -> openPhoneAuthFlow(openGoogleSignIn = true)
+                    else -> switchToPhoneMode()
+                }
+            }
             .setNegativeButton("Закрыть", null)
             .show()
+    }
+
+    private fun ensureLanServerForAuth(): Triple<String, Int, String> {
+        if (!prefs.debugAllowLan) {
+            prefs.debugAllowLan = true
+            TelemetryKeepAliveService.restartServer(this, prefs)
+        }
+        val lanIp = LanDiscoveryBeacon.findPhysicalLanIps().firstOrNull() ?: "127.0.0.1"
+        val tok = prefs.ensureDebugToken()
+        return Triple(lanIp, prefs.debugServerPort, tok)
+    }
+
+    private fun showTvQrCompanionModal(
+        title: String,
+        description: String,
+        url: String,
+        positiveLabel: String,
+        onPositive: () -> Unit
+    ) {
+        val dm = resources.displayMetrics
+        val pad = (18 * dm.density).toInt()
+        val qrSize = (230 * dm.density).toInt().coerceIn(220, 400)
+        val qrBmp = runCatching { QrCodeHelper.renderQrBitmap(url, qrSize) }.getOrNull()
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, pad / 2)
+        }
+        root.addView(TextView(this).apply {
+            text = description
+            textSize = 13.5f
+            setTextColor(ContextCompat.getColor(this@TvMainActivity, R.color.tv_text_secondary))
+            setPadding(0, 0, 0, (12 * dm.density).toInt())
+        })
+        if (qrBmp != null) {
+            root.addView(ImageView(this).apply {
+                setImageBitmap(qrBmp)
+                adjustViewBounds = true
+                setPadding(10, 10, 10, 10)
+                setBackgroundColor(0xFFFFFFFF.toInt())
+                layoutParams = LinearLayout.LayoutParams(qrSize, qrSize).apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    bottomMargin = (10 * dm.density).toInt()
+                }
+            })
+        }
+        root.addView(TextView(this).apply {
+            text = "Адрес: $url\nOTA-токен: ${prefs.ensureDebugToken()}"
+            textSize = 12.5f
+            gravity = Gravity.CENTER_HORIZONTAL
+            setTextColor(ContextCompat.getColor(this@TvMainActivity, R.color.tv_focus))
+        })
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setView(root)
+            .setPositiveButton(positiveLabel) { _, _ -> onPositive() }
+            .setNeutralButton("← Способы входа") { _, _ -> showTvAuthDialog(false) }
+            .setNegativeButton("Закрыть", null)
+            .show()
+    }
+
+    private fun showTvRemoteCredentialsQrDialog() {
+        val (lanIp, port, tok) = ensureLanServerForAuth()
+        val remoteUrl = QrCodeHelper.buildRemoteLoginUrl(lanIp, port, tok)
+        showTvQrCompanionModal(
+            title = "⌨️ Логин и пароль с телефона по QR",
+            description = "1. Отсканируйте QR-код камерой смартфона (в той же Wi-Fi сети).\n2. На телефоне сразу откроется форма «Вход Google / логин и пароль» — можно выбрать данные из менеджера паролей.\n3. Нажмите «⚡ Передать на ТВ и войти»: приставка сама откроет вход Google, подставит данные и вернётся в ТВ-режим.",
+            url = remoteUrl,
+            positiveLabel = "🌐 Открыть вход Google сейчас",
+            onPositive = { openPhoneAuthFlow(openGoogleSignIn = true, autoSubmit = true) }
+        )
+    }
+
+    private fun showTvQrCookiesDialog() {
+        val (lanIp, port, tok) = ensureLanServerForAuth()
+        val cookiesUrl = QrCodeHelper.buildCookiesCompanionUrl(lanIp, port, tok)
+        showTvQrCompanionModal(
+            title = "🍪 Импорт cookies по QR",
+            description = "Отсканируйте QR-код смартфоном (в той же Wi-Fi сети), вставьте cookies .youtube.com (строку или Cookie-Editor JSON) и нажмите «Отправить на ТВ и войти» — ТВ-лента обновится сразу без выхода из Leanback.",
+            url = cookiesUrl,
+            positiveLabel = "🔄 Обновить ленту сейчас",
+            onPositive = { browseFragment()?.loadAllFeeds() }
+        )
+    }
+
+    private fun showTvReceivePhoneSessionDialog() {
+        val (lanIp, port, tok) = ensureLanServerForAuth()
+        AlertDialog.Builder(this)
+            .setTitle("📲 Передать вход с TubePilot на телефоне")
+            .setMessage(
+                "Если вы уже вошли в YouTube в TubePilot на смартфоне:\n\n" +
+                    "1. На телефоне откройте ☰ Меню → «Войти в YouTube» → «3. 📲 Передать вход с телефона».\n" +
+                    "2. Укажите адрес приставки: http://$lanIp:$port\n" +
+                    "3. Введите OTA-токен: $tok\n" +
+                    "4. Нажмите «🚀 Передать аккаунт на ТВ» — приставка примет вход и обновит ваши подписки и рекомендации."
+            )
+            .setPositiveButton("🔑 Сменить OTA-токен") { _, _ -> showTvSettingsDialog() }
+            .setNeutralButton("← Способы входа") { _, _ -> showTvAuthDialog(false) }
+            .setNegativeButton("Закрыть", null)
+            .show()
+    }
+
+    private fun showTvVaultCredentialsDialog() {
+        val existing = credentialVault.load()
+        val dm = resources.displayMetrics
+        val pad = (18 * dm.density).toInt()
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, pad / 2)
+        }
+        root.addView(TextView(this).apply {
+            text = if (existing != null) {
+                "Активен зашифрованный вход для ${CredentialVault.maskEmail(existing.email)} (Android Keystore).\nУдобнее передать длинный пароль через QR с телефона."
+            } else {
+                "Данные шифруются в Android Keystore (AES-256-GCM) на этом устройстве и подставляются в форму входа Google."
+            }
+            textSize = 13f
+            setTextColor(ContextCompat.getColor(this@TvMainActivity, R.color.tv_text_secondary))
+            setPadding(0, 0, 0, (10 * dm.density).toInt())
+        })
+        val etEmail = EditText(this).apply {
+            setText(existing?.email.orEmpty())
+            hint = "Email или телефон Google"
+            setSingleLine(true)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+            setPadding(20, 14, 20, 14)
+        }
+        val etPass = EditText(this).apply {
+            setText(existing?.password.orEmpty())
+            hint = if (existing?.password?.isNotEmpty() == true) "Пароль сохранён (можно заменить)" else "Пароль Google"
+            setSingleLine(true)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setPadding(20, 14, 20, 14)
+        }
+        root.addView(etEmail)
+        root.addView(etPass)
+        AlertDialog.Builder(this)
+            .setTitle("⚡ Автозаполнение Google")
+            .setView(root)
+            .setPositiveButton("🚀 Сохранить и войти") { _, _ ->
+                val em = etEmail.text.toString().trim()
+                val pw = etPass.text.toString()
+                if (credentialVault.save(em, pw)) {
+                    TelemetryLogBuffer.record("AUTH", "Vault saved from Leanback dialog")
+                    openPhoneAuthFlow(openGoogleSignIn = true, autoSubmit = true)
+                } else {
+                    toast("Введите email и пароль")
+                }
+            }
+            .setNeutralButton("⌨️ С телефона по QR") { _, _ -> showTvRemoteCredentialsQrDialog() }
+            .setNegativeButton(if (existing != null) "🗑 Удалить" else "Отмена") { _, _ ->
+                if (existing != null) {
+                    credentialVault.clear()
+                    toast("Сохранённый вход удалён")
+                }
+            }
+            .show()
+    }
+
+    fun openPhoneAuthFlow(
+        openGoogleSignIn: Boolean = false,
+        openTvCode: Boolean = false,
+        autoSubmit: Boolean = false
+    ) {
+        switchingMode = true
+        startActivity(Intent(this, MainActivity::class.java).apply {
+            putExtra("force_phone_mode", true)
+            putExtra("temporary_auth_flow", true)
+            putExtra("open_google_signin", openGoogleSignIn)
+            putExtra("open_tv_mode_login", openTvCode)
+            putExtra("auto_submit_signin", autoSubmit)
+        })
+        finish()
     }
 
     fun switchToPhoneMode(openAiProviderId: String? = null, enableMouseMode: Boolean = false) {
@@ -3597,6 +3789,9 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
                 put("rightDockOpen", rightDockOverlay.visibility == View.VISIBLE)
                 put("liveSubtitleTts", prefs.liveSubtitleTtsEnabled)
                 put("adBlockedCount", AdTrackBlocker.blockedCount)
+                val (hasVaultEmail, hasVaultPassword) = credentialVault.statusFlags()
+                put("hasVaultEmail", hasVaultEmail)
+                put("hasVaultPassword", hasVaultPassword)
                 put("lastError", TelemetryLogBuffer.lastError)
                 put("lastUpdate", ApkPushInstaller.getStatusJson(this@TvMainActivity))
             }
@@ -3659,8 +3854,38 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             return runBlocking { withTimeoutOrNull(3_000L) { res.await() } ?: JSONObject().put("ok", false) }
         }
 
-        override fun applyRemoteCredentials(email: String, password: String, saveToVault: Boolean, submit: Boolean): JSONObject =
-            JSONObject().put("ok", false).put("error", "Switch to Phone Mode for Web login")
+        override fun applyRemoteCredentials(email: String, password: String, saveToVault: Boolean, submit: Boolean): JSONObject {
+            val cleanEmail = email.trim()
+            if (cleanEmail.isBlank() && password.isBlank()) {
+                return JSONObject().put("ok", false).put("error", "Empty credentials")
+            }
+            if (saveToVault) {
+                credentialVault.save(cleanEmail, password)
+            }
+            val existing = credentialVault.load()
+            val finalEmail = cleanEmail.ifBlank { existing?.email.orEmpty() }
+            val finalPass = password.ifEmpty { existing?.password.orEmpty() }
+            PendingAuthTransfer.stage(finalEmail, finalPass, autoSubmit = submit)
+            TelemetryLogBuffer.record(
+                "AUTH",
+                "Credentials received in Leanback via /remote (saveToVault=$saveToVault, email=${finalEmail.isNotBlank()}, pass=${finalPass.isNotEmpty()})"
+            )
+            val msg = when {
+                finalPass.isEmpty() -> "Получено только имя/email (пароль пуст!). Открываю вход Google."
+                saveToVault -> "Данные сохранены! Открываю вход Google на ТВ — логин и пароль подставятся автоматически."
+                else -> "Данные получены! Открываю вход Google на ТВ — подстановка начнётся автоматически."
+            }
+            mainHandler.post {
+                toast(msg)
+                openPhoneAuthFlow(openGoogleSignIn = true, autoSubmit = submit)
+            }
+            return JSONObject()
+                .put("ok", true)
+                .put("filled", false)
+                .put("saved", saveToVault)
+                .put("navigating", true)
+                .put("message", msg)
+        }
 
         override fun performAction(req: JSONObject): JSONObject {
             val action = req.optString("action", "")

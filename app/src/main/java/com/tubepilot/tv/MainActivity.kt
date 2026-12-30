@@ -209,6 +209,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private var lastAutoFilledLoginStage: String = ""
     private var pendingRemoteAutoSubmitUntilMs: Long = 0L
     private var autoFillWatchToken: Long = 0L
+    private var returnToTvOnAuthComplete: Boolean = false
+    private var sawGoogleAuthPageInTempFlow: Boolean = false
 
     private val directApiClient = DirectApiClient()
     private val tunXboxClient = TunXboxClient()
@@ -395,9 +397,12 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             finish()
             return
         }
-        if (intent.getBooleanExtra("force_phone_mode", false)) {
+        val temporaryAuthFlow = intent.getBooleanExtra("temporary_auth_flow", false)
+        if (intent.getBooleanExtra("force_phone_mode", false) && !temporaryAuthFlow) {
             prefs.phoneMode = true
         }
+        returnToTvOnAuthComplete = temporaryAuthFlow
+        sawGoogleAuthPageInTempFlow = false
         jsOverrides = JsOverrideManager(filesDir) { loadAsset(it) }
         jsOverrides.ensureForBuild(BuildConfig.VERSION_CODE)
         applyNightModeOnly()
@@ -517,9 +522,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         syncAllWebViewsNetworkState()
         val fromTvSwitch = intent.getBooleanExtra("force_phone_mode", false)
         val openProviderId = intent.getStringExtra("open_ai_provider").orEmpty().trim()
+        val openGoogleSignIn = intent.getBooleanExtra("open_google_signin", false)
+        val openTvModeLogin = intent.getBooleanExtra("open_tv_mode_login", false)
+        val autoSubmitSignIn = intent.getBooleanExtra("auto_submit_signin", false)
         startTelemetryServer()
         when {
             openProviderId.isNotBlank() -> handleShortcutIntentExtras(intent)
+            openGoogleSignIn -> launchGoogleSignInFlow(autoSubmitSignIn)
+            openTvModeLogin -> openTvMode()
             !fromTvSwitch && prefs.startInNativeYouTube -> {
                 activePaneId = "native_yt"
                 splitPaneOrder.clear()
@@ -3039,20 +3049,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 schedulePrefetchIfVideo(current)
                 maybeAutoLaunchNativePlayer(current)
                 syncLiveSubtitleTtsState()
-                if (current.contains("accounts.google.com") || current.contains("/signin")) {
-                    checkGoogleLoginBlock(view, current)
-                    if (current.contains("/signin/rejected")) {
-                        pendingRemoteAutoSubmitUntilMs = 0L
-                        autoFillWatchToken++
-                    } else if (credentialVault.hasCredentials()) {
-                        scheduleGoogleAutofillWatch(current)
-                    }
-                } else {
-                    googleBlockDialogShownForUrl = ""
-                    lastAutoFilledLoginStage = ""
-                    pendingRemoteAutoSubmitUntilMs = 0L
-                    autoFillWatchToken++
-                }
+                syncGoogleAuthPageState(current)
             }
 
             override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
@@ -3063,20 +3060,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 schedulePrefetchIfVideo(current)
                 maybeAutoLaunchNativePlayer(current)
                 syncLiveSubtitleTtsState()
-                if (current.contains("accounts.google.com") || current.contains("/signin")) {
-                    checkGoogleLoginBlock(view, current)
-                    if (current.contains("/signin/rejected")) {
-                        pendingRemoteAutoSubmitUntilMs = 0L
-                        autoFillWatchToken++
-                    } else if (credentialVault.hasCredentials()) {
-                        scheduleGoogleAutofillWatch(current)
-                    }
-                } else {
-                    googleBlockDialogShownForUrl = ""
-                    lastAutoFilledLoginStage = ""
-                    pendingRemoteAutoSubmitUntilMs = 0L
-                    autoFillWatchToken++
-                }
+                syncGoogleAuthPageState(current)
             }
 
             override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
@@ -3818,7 +3802,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 val liveUrl = youtubeWebView.url.orEmpty()
                 if (!liveUrl.contains("accounts.google.com") && !liveUrl.contains("/signin")) return@postDelayed
                 if (liveUrl.contains("/signin/rejected")) return@postDelayed
-                if (!credentialVault.hasCredentials()) return@postDelayed
+                if (!credentialVault.hasCredentials() && PendingAuthTransfer.credentials == null) return@postDelayed
                 val isPwdChallenge = liveUrl.contains("/challenge/pwd")
                 if (isPwdChallenge && lastAutoFilledLoginStage.startsWith("pwd:")) {
                     autoFillWatchToken++
@@ -3835,13 +3819,72 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun syncGoogleAuthPageState(current: String) {
+        if (current.contains("accounts.google.com") || current.contains("/signin")) {
+            if (returnToTvOnAuthComplete) sawGoogleAuthPageInTempFlow = true
+            checkGoogleLoginBlock(youtubeWebView, current)
+            if (current.contains("/signin/rejected")) {
+                pendingRemoteAutoSubmitUntilMs = 0L
+                autoFillWatchToken++
+            } else if (credentialVault.hasCredentials() || PendingAuthTransfer.credentials != null) {
+                scheduleGoogleAutofillWatch(current)
+            }
+            return
+        }
+        googleBlockDialogShownForUrl = ""
+        lastAutoFilledLoginStage = ""
+        pendingRemoteAutoSubmitUntilMs = 0L
+        autoFillWatchToken++
+        if (
+            returnToTvOnAuthComplete &&
+            sawGoogleAuthPageInTempFlow &&
+            current.contains("youtube.com") &&
+            !HistoryBackResolver.isTransientAuthUrl(current) &&
+            hasLocalYouTubeAccountCookies()
+        ) {
+            returnToTvOnAuthComplete = false
+            sawGoogleAuthPageInTempFlow = false
+            PendingAuthTransfer.clear()
+            runCatching { CookieManager.getInstance().flush() }
+            toast("✅ Вход в YouTube выполнен! Возвращаюсь в ТВ-режим...")
+            mainHandler.postDelayed({
+                if (!isFinishing && !isDestroyed && !switchingMode) {
+                    switchToTvLeanbackActivity()
+                }
+            }, 900L)
+        }
+    }
+
+    private fun launchGoogleSignInFlow(autoSubmit: Boolean) {
+        activePaneId = "youtube"
+        splitPaneOrder.clear()
+        splitPaneOrder.add("youtube")
+        applyWorkspaceLayout()
+        if (prefs.uaProfile == UaProfile.SMART_TV) {
+            prefs.uaProfile = UaProfile.AUTO
+            applyYouTubeWebSettingsUa()
+        }
+        lastAutoFilledLoginStage = ""
+        if (autoSubmit || PendingAuthTransfer.consumeShouldAutoSubmit()) {
+            pendingRemoteAutoSubmitUntilMs = System.currentTimeMillis() + 90_000L
+        }
+        updateTvModeBarForUrl("https://accounts.google.com/ServiceLogin")
+        youtubeWebView.loadUrl("https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F")
+        mainHandler.post { youtubeWebView.requestFocus() }
+        val hasCreds = credentialVault.hasCredentials() || PendingAuthTransfer.credentials != null
+        toast(
+            if (hasCreds) "⚡ Открываю вход Google — логин и пароль подставятся автоматически"
+            else "🔑 Открыт вход Google — при необходимости нажмите «⌨️ С телефона» вверху"
+        )
+    }
+
     private fun tryAutoFillGoogleSignIn(
         currentUrl: String,
         forceSubmit: Boolean,
         overrideCreds: CredentialVault.SavedCredentials? = null,
         onDone: ((Boolean, String) -> Unit)? = null
     ) {
-        val creds = overrideCreds ?: credentialVault.load()
+        val creds = overrideCreds ?: PendingAuthTransfer.credentials ?: credentialVault.load()
         if (creds == null) {
             onDone?.invoke(false, "Нет сохранённого логина и пароля")
             return
@@ -3979,7 +4022,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
         val dp = resources.displayMetrics.density
         val lanIp = LanDiscoveryBeacon.findPhysicalLanIps().firstOrNull() ?: "127.0.0.1"
-        val remoteUrl = QrCodeHelper.buildRemoteCompanionUrl(lanIp, prefs.debugServerPort, prefs.ensureDebugToken())
+        val remoteUrl = QrCodeHelper.buildRemoteLoginUrl(lanIp, prefs.debugServerPort, prefs.ensureDebugToken())
         val qrBitmap = runCatching { QrCodeHelper.renderQrBitmap(remoteUrl, (240 * dp).toInt().coerceIn(240, 420)) }.getOrNull()
 
         val bodyViews = mutableListOf<View>()
@@ -4026,6 +4069,12 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         )
     }
 
+    private fun hasLocalYouTubeAccountCookies(): Boolean =
+        collectLocalYouTubeAuthCookies().any {
+            it.startsWith("SID=") || it.startsWith("SAPISID=") ||
+                it.startsWith("__Secure-3PAPISID=") || it.startsWith("LOGIN_INFO=")
+        }
+
     private fun collectLocalYouTubeAuthCookies(): List<String> {
         val cm = CookieManager.getInstance()
         val collected = linkedMapOf<String, String>()
@@ -4049,10 +4098,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun showSendSessionToTvDialog() {
         val cookies = collectLocalYouTubeAuthCookies()
-        val hasAccount = cookies.any {
-            it.startsWith("SID=") || it.startsWith("SAPISID=") || it.startsWith("LOGIN_INFO=")
-        }
-        if (!hasAccount) {
+        if (!hasLocalYouTubeAccountCookies()) {
             toast("На этом устройстве пока нет входа в YouTube. Войдите здесь в аккаунт или используйте «⌨️ С телефона по QR» на ТВ.")
             return
         }
@@ -8437,6 +8483,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         lastBackPressMs = 0L
         return if (steps < 0) {
             wv.goBackOrForward(steps)
+            true
+        } else if (returnToTvOnAuthComplete) {
+            PendingAuthTransfer.clear()
+            switchToTvLeanbackActivity()
             true
         } else if (wv === youtubeWebView) {
             returnToYouTubeHome()

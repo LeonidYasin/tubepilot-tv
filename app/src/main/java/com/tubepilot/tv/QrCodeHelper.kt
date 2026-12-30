@@ -17,6 +17,11 @@ object QrCodeHelper {
     fun buildRemoteCompanionUrl(hostIp: String, port: Int, token: String): String =
         buildCompanionUrl(hostIp, port, "/remote", token)
 
+    fun buildRemoteLoginUrl(hostIp: String, port: Int, token: String): String {
+        val base = buildCompanionUrl(hostIp, port, "/remote", token)
+        return if (base.contains("?")) "$base&focus=login" else "$base?focus=login"
+    }
+
     private fun buildCompanionUrl(hostIp: String, port: Int, path: String, token: String): String {
         val cleanIp = hostIp.trim().ifBlank { "127.0.0.1" }
         val cleanTok = token.trim()

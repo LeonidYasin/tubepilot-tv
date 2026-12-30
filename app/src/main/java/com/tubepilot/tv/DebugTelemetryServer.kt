@@ -281,7 +281,7 @@ class DebugTelemetryServer(
                 </div>
                 <div class="msg" id="msg"></div>
 
-                <details>
+                <details id="credDetails">
                   <summary>⚡ Вход Google / логин и пароль с автозаполнением</summary>
                   <p>Используйте менеджер паролей или клавиатуру телефона, чтобы подставить логин и пароль на приставку (и сохранить их в зашифрованном хранилище ТВ).</p>
                   <form id="credForm" method="post" action="javascript:void(0)" onsubmit="sendCredentials();return false;">
@@ -384,6 +384,15 @@ class DebugTelemetryServer(
                     msg.textContent = d.ok ? ('Cookies приняты: ' + d.count) : ('Ошибка: ' + (d.error || r.status));
                   } catch (e) { msg.style.color = '#ef4444'; msg.textContent = 'Ошибка сети: ' + e; }
                 }
+                (function() {
+                  const p = new URLSearchParams(window.location.search);
+                  if (p.get('focus') === 'login') {
+                    const det = document.getElementById('credDetails');
+                    if (det) det.open = true;
+                    const li = document.getElementById('loginTxt');
+                    if (li) setTimeout(() => li.focus(), 120);
+                  }
+                })();
               </script>
             </body>
             </html>
