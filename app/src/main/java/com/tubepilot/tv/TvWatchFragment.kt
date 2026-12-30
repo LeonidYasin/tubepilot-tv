@@ -118,6 +118,7 @@ class TvWatchFragment : Fragment() {
     private lateinit var tvTitle: TextView
     private lateinit var tvMeta: TextView
     private lateinit var btnLike: Button
+    private lateinit var btnDislike: Button
     private lateinit var btnSubscribe: Button
     private lateinit var btnWatchLater: Button
     private lateinit var btnShareQuick: Button
@@ -129,6 +130,7 @@ class TvWatchFragment : Fragment() {
     private lateinit var btnAllComments: Button
     private var focusScrollListener: ViewTreeObserver.OnGlobalFocusChangeListener? = null
     private var isChannelSubscribed = false
+    private var currentVideoRating = YouTubeInnerTubeClient.VideoRating.REMOVE
 
     var webPlayer: NativeWebVideoPlayer? = null
         private set
@@ -257,6 +259,7 @@ class TvWatchFragment : Fragment() {
         tvTitle = view.findViewById(R.id.tvWatchTitle)
         tvMeta = view.findViewById(R.id.tvWatchMeta)
         btnLike = view.findViewById(R.id.btnTvLike)
+        btnDislike = view.findViewById(R.id.btnTvDislike)
         btnSubscribe = view.findViewById(R.id.btnTvSubscribe)
         btnWatchLater = view.findViewById(R.id.btnTvWatchLater)
         btnShareQuick = view.findViewById(R.id.btnTvShareQuick)
@@ -401,14 +404,39 @@ class TvWatchFragment : Fragment() {
         btnAllComments.setOnClickListener { showCommentsDialog() }
         btnLike.setOnClickListener {
             val vid = activeVideo?.videoId ?: return@setOnClickListener
-            act.toast("Отправляю лайк...")
+            val target = if (currentVideoRating == YouTubeInnerTubeClient.VideoRating.LIKE) {
+                YouTubeInnerTubeClient.VideoRating.REMOVE
+            } else {
+                YouTubeInnerTubeClient.VideoRating.LIKE
+            }
             viewLifecycleOwner.lifecycleScope.launch {
-                val res = withContext(Dispatchers.IO) { act.innerTubeClient.addVideoToPlaylist("LL", vid) }
+                val res = withContext(Dispatchers.IO) { act.innerTubeClient.rateVideo(vid, target) }
                 res.onSuccess {
-                    btnLike.text = "👍 Нравится ✓"
-                    act.toast("👍 Добавлено в Понравившиеся")
+                    currentVideoRating = target
+                    btnLike.text = if (target == YouTubeInnerTubeClient.VideoRating.LIKE) "👍 Нравится ✓" else "👍 Нравится"
+                    btnDislike.text = "👎 Не нравится"
+                    act.toast(if (target == YouTubeInnerTubeClient.VideoRating.LIKE) "👍 Добавлено в Понравившиеся" else "Оценка снята")
                 }.onFailure { err ->
-                    act.toast("Не удалось поставить лайк: ${err.message}")
+                    act.toast("Не удалось оценить: ${err.message}")
+                }
+            }
+        }
+        btnDislike.setOnClickListener {
+            val vid = activeVideo?.videoId ?: return@setOnClickListener
+            val target = if (currentVideoRating == YouTubeInnerTubeClient.VideoRating.DISLIKE) {
+                YouTubeInnerTubeClient.VideoRating.REMOVE
+            } else {
+                YouTubeInnerTubeClient.VideoRating.DISLIKE
+            }
+            viewLifecycleOwner.lifecycleScope.launch {
+                val res = withContext(Dispatchers.IO) { act.innerTubeClient.rateVideo(vid, target) }
+                res.onSuccess {
+                    currentVideoRating = target
+                    btnDislike.text = if (target == YouTubeInnerTubeClient.VideoRating.DISLIKE) "👎 Не нравится ✓" else "👎 Не нравится"
+                    btnLike.text = "👍 Нравится"
+                    act.toast(if (target == YouTubeInnerTubeClient.VideoRating.DISLIKE) "👎 Отправлено в YouTube: Не нравится" else "Оценка снята")
+                }.onFailure { err ->
+                    act.toast("Не удалось поставить дизлайк: ${err.message}")
                 }
             }
         }
@@ -505,7 +533,9 @@ class TvWatchFragment : Fragment() {
         updateActionRowDownTarget(hasChapters = false)
         descriptionText = "Загрузка описания..."
         tvDescPreview.text = descriptionText
+        currentVideoRating = YouTubeInnerTubeClient.VideoRating.REMOVE
         btnLike.text = "👍 Нравится"
+        btnDislike.text = "👎 Не нравится"
         btnSubscribe.text = "🔔 Подписаться"
         btnWatchLater.text = "🕒 Посмотреть позже"
         tvTitle.text = item.title
@@ -1424,6 +1454,7 @@ class TvWatchFragment : Fragment() {
         val firstChapterId = chaptersHolder.getChildAt(0)?.id ?: View.NO_ID
         val targetId = if (hasChapters && firstChapterId != View.NO_ID) firstChapterId else R.id.tvWatchRelatedRow
         btnLike.nextFocusDownId = targetId
+        btnDislike.nextFocusDownId = targetId
         btnSubscribe.nextFocusDownId = targetId
         btnWatchLater.nextFocusDownId = targetId
         btnShareQuick.nextFocusDownId = targetId

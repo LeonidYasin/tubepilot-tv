@@ -640,10 +640,21 @@ class TvBrowseFragment : BrowseSupportFragment() {
         updateHeaderTitle()
     }
 
-    fun applyHiddenFilters() {
-        val act = host ?: return
-        homeAdapter.setItems(rawHomeVideos.filterNot { act.prefs.isVideoHidden(it) }, TvCardDiffCallback)
-        subsAdapter.setItems(rawSubsVideos.filterNot { act.prefs.isVideoHidden(it) }, TvCardDiffCallback)
+    fun removeDismissedVideo(videoId: String) {
+        if (videoId.isBlank()) return
+        rawHomeVideos = rawHomeVideos.filterNot { it.videoId == videoId }
+        rawSubsVideos = rawSubsVideos.filterNot { it.videoId == videoId }
+        homeAdapter.setItems(rawHomeVideos, TvCardDiffCallback)
+        subsAdapter.setItems(rawSubsVideos, TvCardDiffCallback)
+    }
+
+    fun removeDismissedChannel(channelName: String) {
+        val clean = channelName.trim()
+        if (clean.isBlank()) return
+        rawHomeVideos = rawHomeVideos.filterNot { it.channelName.equals(clean, ignoreCase = true) }
+        rawSubsVideos = rawSubsVideos.filterNot { it.channelName.equals(clean, ignoreCase = true) }
+        homeAdapter.setItems(rawHomeVideos, TvCardDiffCallback)
+        subsAdapter.setItems(rawSubsVideos, TvCardDiffCallback)
     }
 
     fun markHomeRefreshPending() {
@@ -690,7 +701,7 @@ class TvBrowseFragment : BrowseSupportFragment() {
                         if (page.videos.isNotEmpty()) {
                             act.prefs.recordShownVideos(page.videos, "Главная")
                             rawHomeVideos = page.videos
-                            homeAdapter.setItems(rawHomeVideos.filterNot { act.prefs.isVideoHidden(it) }, TvCardDiffCallback)
+                            homeAdapter.setItems(rawHomeVideos, TvCardDiffCallback)
                             updateHeaderTitle()
                         } else if (prevIds.isEmpty()) {
                             homeAdapter.setItems(emptyList<Any>(), TvCardDiffCallback)
@@ -702,7 +713,7 @@ class TvBrowseFragment : BrowseSupportFragment() {
                     res.onSuccess { page ->
                         act.prefs.recordShownVideos(page.videos, "Подписки")
                         rawSubsVideos = page.videos
-                        subsAdapter.setItems(rawSubsVideos.filterNot { act.prefs.isVideoHidden(it) }, TvCardDiffCallback)
+                        subsAdapter.setItems(rawSubsVideos, TvCardDiffCallback)
                     }
                 }
                 ROW_HISTORY -> {
@@ -762,19 +773,18 @@ class TvBrowseFragment : BrowseSupportFragment() {
                 homeContinuationToken = page.continuationToken
                 act.prefs.recordShownVideos(page.videos, "Главная")
                 rawHomeVideos = page.videos
-                val visible = rawHomeVideos.filterNot { act.prefs.isVideoHidden(it) }
-                homeAdapter.setItems(visible, TvCardDiffCallback)
-                val newCount = visible.count { it.videoId !in prevIds }
+                homeAdapter.setItems(rawHomeVideos, TvCardDiffCallback)
+                val newCount = rawHomeVideos.count { it.videoId !in prevIds }
                 TelemetryLogBuffer.record("TV_LB", "Loaded HOME count=${page.videos.size} new=$newCount loggedIn=${page.loggedIn}")
                 if (act.prefs.autoPrefetchTranscript) {
-                    act.scheduleRecommendationsTranscriptPrefetch(visible.take(6))
+                    act.scheduleRecommendationsTranscriptPrefetch(rawHomeVideos.take(6))
                 }
                 if (act.prefs.idleVideoPrefetchEnabled) {
-                    act.scheduleIdleVideoPrefetch(visible.take(4))
+                    act.scheduleIdleVideoPrefetch(rawHomeVideos.take(4))
                 }
                 refreshStaticRows()
                 if (userRefresh && !silent) {
-                    act.toast("Лента обновлена: ${visible.size} видео (новых: $newCount)")
+                    act.toast("Лента обновлена: ${rawHomeVideos.size} видео (новых: $newCount)")
                 }
             }.onFailure { err ->
                 TelemetryLogBuffer.record("TV_LB", "HOME error: ${err.message}", isError = true)
@@ -793,7 +803,7 @@ class TvBrowseFragment : BrowseSupportFragment() {
             subsRes.onSuccess { page ->
                 act.prefs.recordShownVideos(page.videos, "Подписки")
                 rawSubsVideos = page.videos
-                subsAdapter.setItems(rawSubsVideos.filterNot { act.prefs.isVideoHidden(it) }, TvCardDiffCallback)
+                subsAdapter.setItems(rawSubsVideos, TvCardDiffCallback)
             }
 
             val histRes = withContext(Dispatchers.IO) { client.fetchHistoryFeed() }

@@ -455,36 +455,6 @@ class AppPrefs(context: Context) {
         writeStringSet("recent_watched_video_ids", next, limit = 16)
     }
 
-    fun getHiddenVideoIds(): Set<String> = readStringSet("hidden_video_ids")
-
-    fun hideVideo(videoId: String) {
-        val clean = videoId.trim()
-        if (clean.isBlank()) return
-        val next = LinkedHashSet(readStringSet("hidden_video_ids"))
-        next.add(clean)
-        writeStringSet("hidden_video_ids", next, limit = 300)
-    }
-
-    fun getHiddenChannels(): Set<String> = readStringSet("hidden_channels")
-
-    fun hideChannel(channelName: String) {
-        val clean = channelName.trim().lowercase()
-        if (clean.isBlank()) return
-        val next = LinkedHashSet(readStringSet("hidden_channels"))
-        next.add(clean)
-        writeStringSet("hidden_channels", next, limit = 200)
-    }
-
-    fun clearHiddenFilters() {
-        prefs.edit().remove("hidden_video_ids").remove("hidden_channels").apply()
-    }
-
-    fun isVideoHidden(item: YouTubeFeedParser.NativeVideoItem): Boolean {
-        if (item.videoId in getHiddenVideoIds()) return true
-        val ch = item.channelName.trim().lowercase()
-        return ch.isNotBlank() && ch in getHiddenChannels()
-    }
-
     private fun readStringSet(key: String): Set<String> {
         val raw = prefs.getString(key, "").orEmpty()
         if (raw.isBlank()) return emptySet()

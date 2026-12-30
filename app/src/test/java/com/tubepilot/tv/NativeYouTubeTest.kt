@@ -982,4 +982,104 @@ class NativeYouTubeTest {
             AdTrackBlocker.enabled = prev
         }
     }
+
+    @Test
+    fun feedParserExtractsRealYouTubeFeedbackTokensFromCards() {
+        val browseJson = """
+            {
+              "contents": {
+                "twoColumnBrowseResultsRenderer": {
+                  "tabs": [{
+                    "tabRenderer": {
+                      "content": {
+                        "richGridRenderer": {
+                          "contents": [
+                            {
+                              "richItemRenderer": {
+                                "content": {
+                                  "lockupViewModel": {
+                                    "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+                                    "contentId": "abc123def45",
+                                    "metadata": {
+                                      "lockupMetadataViewModel": {
+                                        "title": {"content": "Test Video"},
+                                        "metadata": {"contentMetadataViewModel": {"metadataRows": [{"metadataParts": [{"text": {"content": "Test Channel"}}]}]}},
+                                        "menuButton": {
+                                          "buttonViewModel": {
+                                            "onTap": {
+                                              "innertubeCommand": {
+                                                "showSheetCommand": {
+                                                  "panelLoadingStrategy": {
+                                                    "inlineContent": {
+                                                      "sheetViewModel": {
+                                                        "content": {
+                                                          "listViewModel": {
+                                                            "listItems": [
+                                                              {
+                                                                "listItemViewModel": {
+                                                                  "title": {"content": "Не интересует"},
+                                                                  "leadingImage": {"sources": [{"clientResource": {"imageName": "NOT_INTERESTED"}}]},
+                                                                  "rendererContext": {"commandContext": {"onTap": {"innertubeCommand": {"feedbackEndpoint": {"feedbackToken": "tok_not_int_1"}}}}}
+                                                                }
+                                                              },
+                                                              {
+                                                                "listItemViewModel": {
+                                                                  "title": {"content": "Не рекомендовать видео с этого канала"},
+                                                                  "leadingImage": {"sources": [{"clientResource": {"imageName": "DO_NOT_RECOMMEND_CHANNEL"}}]},
+                                                                  "rendererContext": {"commandContext": {"onTap": {"innertubeCommand": {"feedbackEndpoint": {"feedbackToken": "tok_dont_rec_1"}}}}}
+                                                                }
+                                                              }
+                                                            ]
+                                                          }
+                                                        }
+                                                      }
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            },
+                            {
+                              "videoRenderer": {
+                                "videoId": "xyz987uvw65",
+                                "title": {"simpleText": "Legacy Video"},
+                                "ownerText": {"simpleText": "Legacy Channel"},
+                                "menu": {
+                                  "menuRenderer": {
+                                    "items": [
+                                      {
+                                        "menuServiceItemRenderer": {
+                                          "text": {"runs": [{"text": "Not interested"}]},
+                                          "icon": {"iconType": "NOT_INTERESTED"},
+                                          "serviceEndpoint": {"feedbackEndpoint": {"feedbackToken": "tok_not_int_2"}}
+                                        }
+                                      }
+                                    ]
+                                  }
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }]
+                }
+              }
+            }
+        """.trimIndent()
+        val page = YouTubeFeedParser.parseFeedResponse(browseJson)
+        assertEquals(2, page.videos.size)
+        assertEquals("tok_not_int_1", page.videos[0].notInterestedToken)
+        assertEquals("tok_dont_rec_1", page.videos[0].dontRecommendChannelToken)
+        assertEquals("tok_not_int_2", page.videos[1].notInterestedToken)
+        assertEquals("", page.videos[1].dontRecommendChannelToken)
+    }
 }

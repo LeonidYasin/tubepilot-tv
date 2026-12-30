@@ -799,6 +799,29 @@
                         android:textSize="12sp" />
 
                     <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/btnTvDislike"
+                        android:layout_width="wrap_content"
+                        android:layout_height="36dp"
+                        android:layout_marginEnd="8dp"
+                        android:background="@drawable/tv_button_bg"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:includeFontPadding="false"
+                        android:minWidth="104dp"
+                        android:minHeight="36dp"
+                        android:nextFocusDown="@+id/tvWatchRelatedRow"
+                        android:nextFocusUp="@+id/btnTvPlayPause"
+                        android:paddingStart="12dp"
+                        android:paddingTop="0dp"
+                        android:paddingEnd="12dp"
+                        android:paddingBottom="0dp"
+                        android:singleLine="true"
+                        android:text="👎 Не нравится"
+                        android:textAllCaps="false"
+                        android:textColor="@color/tv_text_primary"
+                        android:textSize="12sp" />
+
+                    <androidx.appcompat.widget.AppCompatButton
                         android:id="@+id/btnTvSubscribe"
                         android:layout_width="wrap_content"
                         android:layout_height="36dp"

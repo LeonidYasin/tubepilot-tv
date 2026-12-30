@@ -21,7 +21,7 @@
 
 ## Key Capabilities
 
-| Area | What TubePilot TV Provides (`v0.19.54`) |
+| Area | What TubePilot TV Provides (`v0.19.55`) |
 |---|---|
 | **📺 Two Dedicated Modes (`TvMainActivity` Leanback + `MainActivity` Phone/Browser)** | TunXBox-style dual UI: **Pure Android TV Leanback (`TvMainActivity` / `BrowseSupportFragment`)** by default on TV boxes (clean header without redundant yellow Search Orb, collapsible Left Sidebar Rail with `🔍 Поиск и Голос` and `📒 Журнал показов`, optional top-right **24h TV Clock**, unclipped cards with **active-row `✨ Суть` strip** and red YouTube watch-progress bars, **right-side `370dp` action & D-Pad-scrollable AI Summary dock** with **step-by-step live timer, off-main-thread Markdown formatting & SSE streaming**, **zero-truncation full-transcript delivery** with automatic multi-part / Map-Reduce fallback and **strict non-buffered sequential D-Pad key gate** for lag-free navigation, built-in **D-Pad Russian `ЙЦУКЕН` / English `QWERTY` virtual keyboard + `SpeechRecognizer` (`ru-RU`) + Phone QR remote input**, toggleable **Auto-Refresh Recommendations**, playback-aware **gentle background subtitle prefetching (`LruCache(24)`)**, **full 19-track + 150+ YouTube server auto-translation language picker**, **`CloudSttClient` (WebView MSE `SourceBuffer` live audio capture — bypassing `403` on late timestamps — plus `MediaExtractor` + Groq/OpenAI Whisper or OpenRouter Audio) to transcribe uncaptioned speech gaps directly into subtitles and AI summaries**, optional **Media3 `1080p` `SurfaceView` toggle with `200 MiB SimpleCache`, 2–3 concurrent Range threads (`YouTubeParallelDataSource`), idle feed video-start prefetcher, and automatic WebView fallback**, individual background-task switches and cache clearer in **TV Settings**, searchable **Shown Videos Journal (`📒 Журнал показов`)**, deep **Watch History** & **Playlists**, single unified `YouTubeSeekBar`, whole-sentence 2-line balanced Subtitles, **official PC YouTube settings**, **End Screen** recommendations, and **OpenRouter Auto-Best `:free` model ranking & failover**), plus one-click switch to **📱 Smartphone / Full Browser Mode (`MainActivity`)**. |
 | **Universal D-Pad Navigation & Grab-and-Drag Mouse (`tv_nav.js v49`, `CursorOverlayView`)** | Crisp spatial highlight ring across **Desktop**, **Mobile (`m.youtube.com`)**, and **Smart TV (`youtube.com/tv`)** YouTube (with unified `#__tp_active_essence_strip` above active video rows, reliable `DPAD_UP` escape from YouTube masthead to toolbar), plus a virtual mouse cursor (`🖱`) with **Grab & Drag (`🖐`)** mode, direct `±10s` Player mode, and `BACK`/top-edge cursor D-Pad escape. |
@@ -57,7 +57,7 @@ python3 scripts/push_to_tv.py --discover
 python3 scripts/push_to_tv.py --host 192.168.0.100 --token <TOKEN> --status
 
 # Push signed APK and trigger OTA notification/installer:
-python3 scripts/push_to_tv.py --apk app/build/outputs/apk/debug/tubepilot-tv-v0.19.54-debug.apk --token <TOKEN>
+python3 scripts/push_to_tv.py --apk app/build/outputs/apk/debug/tubepilot-tv-v0.19.55-debug.apk --token <TOKEN>
 ```
 
 ## Build (ARM64 Android & Desktop)
@@ -77,7 +77,7 @@ bash gradlew --no-daemon testDebugUnitTest assembleDebug \
   -Pandroid.aapt2FromMavenOverride="$PREFIX/bin/aapt2"
 ```
 
-The built APK is written to `app/build/outputs/apk/debug/tubepilot-tv-v0.19.54-debug.apk`.
+The built APK is written to `app/build/outputs/apk/debug/tubepilot-tv-v0.19.55-debug.apk`.
 
 ## License & Contact
 

@@ -385,24 +385,62 @@ class YouTubeInnerTubeClient(
             YouTubeFeedParser.parseComments(json)
         }
 
+    enum class VideoRating { LIKE, DISLIKE, REMOVE }
+
+    fun rateVideo(videoId: String, rating: VideoRating): Result<Unit> =
+        runCatching {
+            val cleanVid = videoId.trim()
+            require(cleanVid.isNotBlank()) { "videoId обязателен" }
+            ensureConfigLoaded()
+            val endpoint = when (rating) {
+                VideoRating.LIKE -> "like/like"
+                VideoRating.DISLIKE -> "like/dislike"
+                VideoRating.REMOVE -> "like/removelike"
+            }
+            val body = JSONObject().apply {
+                put("context", buildWebContext())
+                put("target", JSONObject().put("videoId", cleanVid))
+            }
+            val resp = postInnertube(endpoint, body)
+            val obj = runCatching { JSONObject(resp) }.getOrNull()
+            if (obj?.has("error") == true) {
+                val msg = obj.optJSONObject("error")?.optString("message").orEmpty()
+                error(msg.ifBlank { "YouTube отклонил оценку ($endpoint) — проверьте вход в аккаунт" })
+            }
+        }
+
+    fun sendFeedback(feedbackToken: String): Result<Unit> =
+        runCatching {
+            val cleanTok = feedbackToken.trim()
+            require(cleanTok.isNotBlank()) { "Токен обратной связи YouTube недоступен" }
+            ensureConfigLoaded()
+            val body = JSONObject().apply {
+                put("context", buildWebContext())
+                put("feedbackTokens", JSONArray().put(cleanTok))
+                put("isFeedbackTokenUnencrypted", false)
+            }
+            val resp = postInnertube("feedback", body)
+            val obj = runCatching { JSONObject(resp) }.getOrNull()
+            if (obj?.has("error") == true) {
+                val msg = obj.optJSONObject("error")?.optString("message").orEmpty()
+                error(msg.ifBlank { "Ошибка /youtubei/v1/feedback" })
+            }
+            val responses = obj?.optJSONArray("feedbackResponses")
+            val processed = responses?.optJSONObject(0)?.optBoolean("isProcessed", false) ?: false
+            if (!processed) {
+                error("YouTube не подтвердил действие (войдите в аккаунт или обновите ленту)")
+            }
+        }
+
     fun addVideoToPlaylist(playlistId: String, videoId: String): Result<Unit> =
         runCatching {
             val cleanPl = playlistId.trim().removePrefix("VL")
             val cleanVid = videoId.trim()
             require(cleanPl.isNotBlank() && cleanVid.isNotBlank()) { "playlistId и videoId обязательны" }
-            ensureConfigLoaded()
             if (cleanPl.equals("LL", ignoreCase = true)) {
-                val body = JSONObject().apply {
-                    put("context", buildWebContext())
-                    put("target", JSONObject().put("videoId", cleanVid))
-                }
-                val resp = postInnertube("like/like", body)
-                val obj = runCatching { JSONObject(resp) }.getOrNull()
-                if (obj?.has("error") == true) {
-                    error(obj.optJSONObject("error")?.optString("message").orEmpty().ifBlank { "Ошибка добавления в Понравившиеся" })
-                }
-                return@runCatching
+                return rateVideo(cleanVid, VideoRating.LIKE)
             }
+            ensureConfigLoaded()
             val body = JSONObject().apply {
                 put("context", buildWebContext())
                 put("playlistId", cleanPl)

@@ -117,6 +117,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
     private lateinit var btnDockTranscript: Button
     private lateinit var btnDockPlaylist: Button
     private lateinit var btnDockFavorite: Button
+    private lateinit var btnDockDislike: Button
     private lateinit var btnDockNotInterested: Button
     private lateinit var btnDockHideChannel: Button
     private lateinit var btnDockCloseMenu: Button
@@ -754,6 +755,8 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             .ifBlank { "Выберите действие (картинка остаётся слева)" }
         dockActionsPane.visibility = View.VISIBLE
         dockReaderPane.visibility = View.GONE
+        btnDockNotInterested.visibility = if (item.notInterestedToken.isNotBlank()) View.VISIBLE else View.GONE
+        btnDockHideChannel.visibility = if (item.dontRecommendChannelToken.isNotBlank()) View.VISIBLE else View.GONE
         rightDockOverlay.visibility = View.VISIBLE
         applyRightDockSize()
         btnDockWatch.post { btnDockWatch.requestFocus() }
@@ -774,6 +777,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         btnDockTranscript = findViewById(R.id.btnDockTranscript)
         btnDockPlaylist = findViewById(R.id.btnDockPlaylist)
         btnDockFavorite = findViewById(R.id.btnDockFavorite)
+        btnDockDislike = findViewById(R.id.btnDockDislike)
         btnDockNotInterested = findViewById(R.id.btnDockNotInterested)
         btnDockHideChannel = findViewById(R.id.btnDockHideChannel)
         btnDockCloseMenu = findViewById(R.id.btnDockCloseMenu)
@@ -817,28 +821,53 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             }
             closeRightDock()
         }
-        btnDockNotInterested.setOnClickListener {
-            summaryVideo?.let {
-                prefs.hideVideo(it.videoId)
-                browseFragment()?.applyHiddenFilters()
-                toast("🚫 Скрыто из ленты")
-            }
+        btnDockDislike.setOnClickListener {
+            val item = summaryVideo ?: return@setOnClickListener
             closeRightDock()
+            lifecycleScope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    innerTubeClient.rateVideo(item.videoId, YouTubeInnerTubeClient.VideoRating.DISLIKE)
+                }
+                res.onSuccess { toast("👎 Отправлено в YouTube: Не нравится") }
+                    .onFailure { err -> toast("Ошибка оценки YouTube: ${err.message}") }
+            }
         }
-        btnDockHideChannel.setOnClickListener {
-            summaryVideo?.let {
-                val ch = it.channelName.trim()
-                if (ch.isNotBlank()) {
-                    prefs.hideChannel(ch)
-                    browseFragment()?.applyHiddenFilters()
-                    toast("🔇 Канал скрыт: $ch")
-                } else {
-                    prefs.hideVideo(it.videoId)
-                    browseFragment()?.applyHiddenFilters()
-                    toast("🚫 Видео скрыто из ленты")
+        btnDockNotInterested.setOnClickListener {
+            val item = summaryVideo ?: return@setOnClickListener
+            val tok = item.notInterestedToken
+            closeRightDock()
+            if (tok.isBlank()) {
+                toast("Токен «Не интересует» доступен только для рекомендаций главной ленты")
+                return@setOnClickListener
+            }
+            lifecycleScope.launch {
+                val res = withContext(Dispatchers.IO) { innerTubeClient.sendFeedback(tok) }
+                res.onSuccess {
+                    browseFragment()?.removeDismissedVideo(item.videoId)
+                    toast("🚫 Отправлено в YouTube: Не интересует")
+                }.onFailure { err ->
+                    toast("Ошибка YouTube feedback: ${err.message}")
                 }
             }
+        }
+        btnDockHideChannel.setOnClickListener {
+            val item = summaryVideo ?: return@setOnClickListener
+            val tok = item.dontRecommendChannelToken
             closeRightDock()
+            if (tok.isBlank()) {
+                toast("Токен «Не рекомендовать канал» недоступен для этой карточки")
+                return@setOnClickListener
+            }
+            lifecycleScope.launch {
+                val res = withContext(Dispatchers.IO) { innerTubeClient.sendFeedback(tok) }
+                res.onSuccess {
+                    browseFragment()?.removeDismissedChannel(item.channelName)
+                    val ch = item.channelName.trim()
+                    toast(if (ch.isNotBlank()) "🔇 YouTube: не рекомендовать $ch" else "🔇 Отправлено в YouTube: не рекомендовать канал")
+                }.onFailure { err ->
+                    toast("Ошибка YouTube feedback: ${err.message}")
+                }
+            }
         }
         btnDockCloseMenu.setOnClickListener { closeRightDock() }
 
@@ -2324,6 +2353,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         val cid = wf.activeChannelId
         val items = mutableListOf(
             "👍 Нравится (добавить в «Понравившиеся»)",
+            "👎 Не нравится (Dislike на YouTube)",
             "📂 Сохранить в плейлист YouTube...",
             "⭐ Сохранить в локальное Избранное"
         )
@@ -2336,22 +2366,31 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             .setItems(items.toTypedArray()) { _, idx ->
                 when (idx) {
                     0 -> lifecycleScope.launch {
-                        val r = withContext(Dispatchers.IO) { innerTubeClient.addVideoToPlaylist("LL", vid.videoId) }
-                        r.onSuccess { toast("👍 Добавлено в Понравившиеся") }
+                        val r = withContext(Dispatchers.IO) {
+                            innerTubeClient.rateVideo(vid.videoId, YouTubeInnerTubeClient.VideoRating.LIKE)
+                        }
+                        r.onSuccess { toast("👍 Отправлено в YouTube: Нравится") }
                             .onFailure { toast("Ошибка: ${it.message}") }
                     }
-                    1 -> showAddToPlaylistDialog(vid)
-                    2 -> {
+                    1 -> lifecycleScope.launch {
+                        val r = withContext(Dispatchers.IO) {
+                            innerTubeClient.rateVideo(vid.videoId, YouTubeInnerTubeClient.VideoRating.DISLIKE)
+                        }
+                        r.onSuccess { toast("👎 Отправлено в YouTube: Не нравится") }
+                            .onFailure { toast("Ошибка: ${it.message}") }
+                    }
+                    2 -> showAddToPlaylistDialog(vid)
+                    3 -> {
                         prefs.addBookmark(vid.title, vid.watchUrl)
                         browseFragment()?.refreshStaticRows()
                         toast("⭐ Сохранено в Избранное")
                     }
-                    3 -> if (cid.isNotBlank()) lifecycleScope.launch {
+                    4 -> if (cid.isNotBlank()) lifecycleScope.launch {
                         val r = withContext(Dispatchers.IO) { innerTubeClient.subscribeChannel(cid, true) }
                         r.onSuccess { toast("🔔 Подписка оформлена") }
                             .onFailure { toast("Ошибка подписки: ${it.message}") }
                     }
-                    4 -> if (cid.isNotBlank()) lifecycleScope.launch {
+                    5 -> if (cid.isNotBlank()) lifecycleScope.launch {
                         val r = withContext(Dispatchers.IO) { innerTubeClient.subscribeChannel(cid, false) }
                         r.onSuccess { toast("🔕 Вы отписались") }
                             .onFailure { toast("Ошибка: ${it.message}") }

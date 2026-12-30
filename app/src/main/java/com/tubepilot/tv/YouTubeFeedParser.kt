@@ -17,7 +17,9 @@ object YouTubeFeedParser {
         val durationText: String,
         val thumbnailUrl: String,
         val isLive: Boolean = false,
-        val watchProgressPercent: Int = 0
+        val watchProgressPercent: Int = 0,
+        val notInterestedToken: String = "",
+        val dontRecommendChannelToken: String = ""
     ) {
         val watchUrl: String
             get() = "https://www.youtube.com/watch?v=$videoId"
@@ -414,6 +416,7 @@ object YouTubeFeedParser {
 
         val (duration, isLive, progressPct) = extractLegacyOverlays(v.optJSONArray("thumbnailOverlays"))
         val thumb = pickBestThumb(v.optJSONObject("thumbnail")) ?: "https://i.ytimg.com/vi/$vid/hqdefault.jpg"
+        val (notIntTok, dontRecTok) = extractCardFeedbackTokens(v)
         return NativeVideoItem(
             videoId = vid,
             title = title,
@@ -422,7 +425,9 @@ object YouTubeFeedParser {
             durationText = duration,
             thumbnailUrl = thumb,
             isLive = isLive,
-            watchProgressPercent = progressPct
+            watchProgressPercent = progressPct,
+            notInterestedToken = notIntTok,
+            dontRecommendChannelToken = dontRecTok
         )
     }
 
@@ -455,6 +460,7 @@ object YouTubeFeedParser {
         val hdr = tile.optJSONObject("header")?.optJSONObject("tileHeaderRenderer")
         val (duration, isLive, progressPct) = extractLegacyOverlays(hdr?.optJSONArray("thumbnailOverlays"))
         val thumb = pickBestThumb(hdr?.optJSONObject("thumbnail")) ?: "https://i.ytimg.com/vi/$vid/hqdefault.jpg"
+        val (notIntTok, dontRecTok) = extractCardFeedbackTokens(tile)
         return NativeVideoItem(
             videoId = vid,
             title = title,
@@ -463,7 +469,9 @@ object YouTubeFeedParser {
             durationText = duration,
             thumbnailUrl = thumb,
             isLive = isLive,
-            watchProgressPercent = progressPct
+            watchProgressPercent = progressPct,
+            notInterestedToken = notIntTok,
+            dontRecommendChannelToken = dontRecTok
         )
     }
 
@@ -557,6 +565,7 @@ object YouTubeFeedParser {
             }
         }
         val thumb = pickBestThumb(thumbVm?.optJSONObject("image")) ?: "https://i.ytimg.com/vi/$vid/hqdefault.jpg"
+        val (notIntTok, dontRecTok) = extractCardFeedbackTokens(vm)
         return NativeVideoItem(
             videoId = vid,
             title = title,
@@ -565,7 +574,9 @@ object YouTubeFeedParser {
             durationText = duration,
             thumbnailUrl = thumb,
             isLive = isLive,
-            watchProgressPercent = progressPct
+            watchProgressPercent = progressPct,
+            notInterestedToken = notIntTok,
+            dontRecommendChannelToken = dontRecTok
         )
     }
 
@@ -675,6 +686,63 @@ object YouTubeFeedParser {
             }
         }
         return false
+    }
+
+    fun extractCardFeedbackTokens(cardObj: JSONObject): Pair<String, String> {
+        var notInterested = ""
+        var dontRecommend = ""
+
+        fun findFeedbackToken(node: Any?): String {
+            var found = ""
+            walkJson(node) { obj ->
+                if (found.isNotEmpty()) return@walkJson
+                val direct = obj.optJSONObject("feedbackEndpoint")?.optString("feedbackToken")?.trim().orEmpty()
+                if (direct.isNotBlank()) found = direct
+            }
+            return found
+        }
+
+        fun classify(iconName: String, labelText: String, token: String) {
+            if (token.isBlank()) return
+            val iconUp = iconName.uppercase()
+            val lblLow = labelText.lowercase()
+            val isDontRec = iconUp.contains("DO_NOT_RECOMMEND") ||
+                iconUp.contains("DONT_RECOMMEND") ||
+                iconUp.contains("PERSON_MINUS") ||
+                iconUp.contains("HIDE_CHANNEL") ||
+                lblLow.contains("не рекоменд") ||
+                lblLow.contains("скрыть канал") ||
+                lblLow.contains("don't recommend") ||
+                lblLow.contains("do not recommend") ||
+                lblLow.contains("dont recommend")
+            val isNotInt = iconUp.contains("NOT_INTERESTED") ||
+                iconUp.contains("EYES_CROSSED") ||
+                iconUp.contains("VISIBILITY_OFF") ||
+                lblLow.contains("не интерес") ||
+                lblLow.contains("not interested")
+            when {
+                isDontRec && dontRecommend.isBlank() -> dontRecommend = token
+                isNotInt && notInterested.isBlank() -> notInterested = token
+            }
+        }
+
+        walkJson(cardObj) { obj ->
+            obj.optJSONObject("listItemViewModel")?.let { li ->
+                val lbl = li.optJSONObject("title")?.optString("content").orEmpty()
+                val icon = li.optJSONObject("leadingImage")
+                    ?.optJSONArray("sources")?.optJSONObject(0)
+                    ?.optJSONObject("clientResource")?.optString("imageName").orEmpty()
+                val tok = findFeedbackToken(li.optJSONObject("rendererContext"))
+                classify(icon, lbl, tok)
+            }
+            obj.optJSONObject("menuServiceItemRenderer")?.let { ms ->
+                val lbl = readText(ms.optJSONObject("text"))
+                val icon = ms.optJSONObject("icon")?.optString("iconType").orEmpty()
+                val tok = findFeedbackToken(ms.optJSONObject("serviceEndpoint"))
+                classify(icon, lbl, tok)
+            }
+        }
+        return notInterested to dontRecommend
     }
 
     private fun pickBestThumb(thumbObj: JSONObject?): String? {
