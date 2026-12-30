@@ -185,13 +185,13 @@ class TvBrowseFragment : BrowseSupportFragment() {
             }
             val tvIcon = TextView(ctx).apply {
                 text = spec.icon
-                textSize = 18f
+                textSize = 20f
                 gravity = Gravity.CENTER
-                layoutParams = LinearLayout.LayoutParams((40 * dp).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+                layoutParams = LinearLayout.LayoutParams((42 * dp).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
             }
             val tvLabel = TextView(ctx).apply {
                 text = spec.label
-                textSize = 13.5f
+                textSize = 15f
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(0xFFF8FAFC.toInt())
                 maxLines = 1
@@ -773,7 +773,22 @@ class TvBrowseFragment : BrowseSupportFragment() {
                 homeContinuationToken = page.continuationToken
                 act.prefs.recordShownVideos(page.videos, "Главная")
                 rawHomeVideos = page.videos
-                homeAdapter.setItems(rawHomeVideos, TvCardDiffCallback)
+                if (rawHomeVideos.isEmpty()) {
+                    homeAdapter.setItems(
+                        listOf(
+                            TvActionCard(
+                                ACT_AUTH,
+                                "⚠ YouTube вернул пустую ленту",
+                                if (!page.loggedIn) "Гостевой режим может блокироваться YouTube/VPN • Войдите или обновите"
+                                else "Попробуйте нажать для входа/обновления ленты",
+                                highlighted = true
+                            )
+                        ),
+                        TvCardDiffCallback
+                    )
+                } else {
+                    homeAdapter.setItems(rawHomeVideos, TvCardDiffCallback)
+                }
                 val newCount = rawHomeVideos.count { it.videoId !in prevIds }
                 TelemetryLogBuffer.record("TV_LB", "Loaded HOME count=${page.videos.size} new=$newCount loggedIn=${page.loggedIn}")
                 if (act.prefs.autoPrefetchTranscript) {
@@ -788,6 +803,19 @@ class TvBrowseFragment : BrowseSupportFragment() {
                 }
             }.onFailure { err ->
                 TelemetryLogBuffer.record("TV_LB", "HOME error: ${err.message}", isError = true)
+                if (rawHomeVideos.isEmpty()) {
+                    homeAdapter.setItems(
+                        listOf(
+                            TvActionCard(
+                                ACT_REFRESH,
+                                "⚠ Ошибка загрузки YouTube",
+                                "${err.message ?: "Сетевая ошибка"} • Проверьте интернет / TunXBox VPN",
+                                highlighted = true
+                            )
+                        ),
+                        TvCardDiffCallback
+                    )
+                }
                 if (userRefresh && !silent) {
                     act.toast("Не удалось обновить ленту: ${err.message}")
                 }
@@ -803,7 +831,35 @@ class TvBrowseFragment : BrowseSupportFragment() {
             subsRes.onSuccess { page ->
                 act.prefs.recordShownVideos(page.videos, "Подписки")
                 rawSubsVideos = page.videos
-                subsAdapter.setItems(rawSubsVideos, TvCardDiffCallback)
+                if (rawSubsVideos.isEmpty() && !loggedInAccount) {
+                    subsAdapter.setItems(
+                        listOf(
+                            TvActionCard(
+                                ACT_AUTH,
+                                "🔑 Подписки недоступны в режиме гостя",
+                                "Войдите в аккаунт YouTube, чтобы видеть подписки",
+                                highlighted = false
+                            )
+                        ),
+                        TvCardDiffCallback
+                    )
+                } else {
+                    subsAdapter.setItems(rawSubsVideos, TvCardDiffCallback)
+                }
+            }.onFailure { err ->
+                if (rawSubsVideos.isEmpty()) {
+                    subsAdapter.setItems(
+                        listOf(
+                            TvActionCard(
+                                ACT_AUTH,
+                                "⚠ Ошибка подписок",
+                                err.message ?: "Не удалось загрузить подписки",
+                                highlighted = false
+                            )
+                        ),
+                        TvCardDiffCallback
+                    )
+                }
             }
 
             val histRes = withContext(Dispatchers.IO) { client.fetchHistoryFeed() }

@@ -2946,8 +2946,76 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         val cbAutoNext = CheckBox(this).apply { text = "⏭ Автопереход к следующему видео"; isChecked = prefs.watchAutoplayNext }
         val cbLan = CheckBox(this).apply { text = "Разрешить LAN/OTA (:8778)"; isChecked = prefs.debugAllowLan }
         val tok = prefs.ensureDebugToken()
-        val tvTok = TextView(this).apply { text = "OTA токен (:8778): ${tok.take(12)}..."; textSize = 12f }
+        val etOtaToken = EditText(this).apply {
+            hint = "OTA токен (:8778)"
+            setText(tok)
+            isFocusable = true
+            isFocusableInTouchMode = true
+        }
+        val btnShortOtaTok = Button(this).apply {
+            text = "🔑 Задать короткий OTA-токен: 2"
+            setOnClickListener {
+                etOtaToken.setText("2")
+                prefs.debugToken = "2"
+                toast("OTA-токен установлен: 2")
+            }
+        }
+        cbLan.setOnCheckedChangeListener { _, isChecked ->
+            if (prefs.debugAllowLan != isChecked) {
+                prefs.debugAllowLan = isChecked
+                TelemetryKeepAliveService.restartServer(this@TvMainActivity, prefs)
+                toast(if (isChecked) "📡 LAN/OTA :8778 включён" else "📡 Только localhost :8778")
+            }
+        }
         var settingsDlg: AlertDialog? = null
+        fun applyDialogSettings(): Boolean {
+            prefs.tunXboxBaseUrl = etTunUrl.text.toString().ifBlank { "http://127.0.0.1:8766" }
+            prefs.tunXboxToken = etTunToken.text.toString()
+            prefs.apiBaseUrl = etApiUrl.text.toString()
+            prefs.apiKey = etApiKey.text.toString()
+            prefs.apiModel = etApiModel.text.toString()
+            prefs.openRouterAutoBestFree = cbOpenRouterAutoFree.isChecked
+            prefs.sttBaseUrl = etSttUrl.text.toString()
+            prefs.sttApiKey = etSttKey.text.toString()
+            prefs.sttModel = etSttModel.text.toString()
+            val oldHl = prefs.youtubeHl
+            val oldGl = prefs.youtubeGl
+            val oldOnDeviceRecs = prefs.onDeviceRecommendationsEnabled
+            prefs.youtubeHl = etYtHl.text.toString()
+            prefs.youtubeGl = etYtGl.text.toString()
+            prefs.onDeviceRecommendationsEnabled = cbOnDeviceRecs.isChecked
+            prefs.autoRefreshRecommendationsEnabled = cbAutoRefreshRecs.isChecked
+            prefs.autoPrefetchTranscript = cbAutoPrefetchSubs.isChecked
+            prefs.nativePlayerEnabled = cbNativePlayer.isChecked
+            prefs.multiThreadVideoEnabled = cbMultiThreadVideo.isChecked
+            prefs.idleVideoPrefetchEnabled = cbIdleVideoPrefetch.isChecked
+            prefs.adBlockerEnabled = cbAdBlocker.isChecked
+            if (!prefs.autoPrefetchTranscript) {
+                bgWatchPrefetchJob?.cancel()
+                bgRecsPrefetchJob?.cancel()
+            }
+            if (!prefs.idleVideoPrefetchEnabled) {
+                bgVideoPrefetchJob?.cancel()
+            }
+            if (!prefs.onDeviceRecommendationsEnabled) {
+                prefs.deviceVisitorData = ""
+            }
+            val feedConfigChanged = (oldHl != prefs.youtubeHl || oldGl != prefs.youtubeGl || oldOnDeviceRecs != prefs.onDeviceRecommendationsEnabled)
+            browseFragment()?.refreshStaticRows()
+            prefs.autoReadTts = cbAutoTts.isChecked
+            prefs.liveTtsOrigVolumePercent = if (cbDuck.isChecked) 10 else 100
+            prefs.showTvClock = cbClock.isChecked
+            prefs.watchAutoplayNext = cbAutoNext.isChecked
+            syncClockVisibility()
+            val otaInput = etOtaToken.text.toString().trim()
+            if (otaInput.isNotBlank()) {
+                prefs.debugToken = otaInput
+            }
+            val lanChanged = prefs.debugAllowLan != cbLan.isChecked
+            prefs.debugAllowLan = cbLan.isChecked
+            if (lanChanged) TelemetryKeepAliveService.restartServer(this, prefs)
+            return feedConfigChanged
+        }
         val btnPreload = Button(this).apply {
             text = "⏳ Предзагрузка буфера видео: ${NativeWebVideoPlayer.formatPreloadLabel(prefs.bufferPreloadSeconds)}"
             setOnClickListener {
@@ -2974,6 +3042,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
         val btnExitApp = Button(this).apply {
             text = "⏻ Закрыть / Перезапустить приложение"
             setOnClickListener {
+                applyDialogSettings()
                 settingsDlg?.dismiss()
                 showExitAppDialog()
             }
@@ -3015,7 +3084,8 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             cbClock,
             cbAutoNext,
             cbLan,
-            tvTok,
+            etOtaToken,
+            btnShortOtaTok,
             btnExitApp
         )).forEach { wrap.addView(it) }
 
@@ -3024,47 +3094,7 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             .setTitle("Настройки TubePilot TV")
             .setView(scroll)
             .setPositiveButton("Сохранить") { _, _ ->
-                prefs.tunXboxBaseUrl = etTunUrl.text.toString().ifBlank { "http://127.0.0.1:8766" }
-                prefs.tunXboxToken = etTunToken.text.toString()
-                prefs.apiBaseUrl = etApiUrl.text.toString()
-                prefs.apiKey = etApiKey.text.toString()
-                prefs.apiModel = etApiModel.text.toString()
-                prefs.openRouterAutoBestFree = cbOpenRouterAutoFree.isChecked
-                prefs.sttBaseUrl = etSttUrl.text.toString()
-                prefs.sttApiKey = etSttKey.text.toString()
-                prefs.sttModel = etSttModel.text.toString()
-                val oldHl = prefs.youtubeHl
-                val oldGl = prefs.youtubeGl
-                val oldOnDeviceRecs = prefs.onDeviceRecommendationsEnabled
-                prefs.youtubeHl = etYtHl.text.toString()
-                prefs.youtubeGl = etYtGl.text.toString()
-                prefs.onDeviceRecommendationsEnabled = cbOnDeviceRecs.isChecked
-                prefs.autoRefreshRecommendationsEnabled = cbAutoRefreshRecs.isChecked
-                prefs.autoPrefetchTranscript = cbAutoPrefetchSubs.isChecked
-                prefs.nativePlayerEnabled = cbNativePlayer.isChecked
-                prefs.multiThreadVideoEnabled = cbMultiThreadVideo.isChecked
-                prefs.idleVideoPrefetchEnabled = cbIdleVideoPrefetch.isChecked
-                prefs.adBlockerEnabled = cbAdBlocker.isChecked
-                if (!prefs.autoPrefetchTranscript) {
-                    bgWatchPrefetchJob?.cancel()
-                    bgRecsPrefetchJob?.cancel()
-                }
-                if (!prefs.idleVideoPrefetchEnabled) {
-                    bgVideoPrefetchJob?.cancel()
-                }
-                if (!prefs.onDeviceRecommendationsEnabled) {
-                    prefs.deviceVisitorData = ""
-                }
-                val feedConfigChanged = (oldHl != prefs.youtubeHl || oldGl != prefs.youtubeGl || oldOnDeviceRecs != prefs.onDeviceRecommendationsEnabled)
-                browseFragment()?.refreshStaticRows()
-                prefs.autoReadTts = cbAutoTts.isChecked
-                prefs.liveTtsOrigVolumePercent = if (cbDuck.isChecked) 10 else 100
-                prefs.showTvClock = cbClock.isChecked
-                prefs.watchAutoplayNext = cbAutoNext.isChecked
-                syncClockVisibility()
-                val lanChanged = prefs.debugAllowLan != cbLan.isChecked
-                prefs.debugAllowLan = cbLan.isChecked
-                if (lanChanged) TelemetryKeepAliveService.restartServer(this, prefs)
+                val feedConfigChanged = applyDialogSettings()
                 if (feedConfigChanged) {
                     innerTubeClient.invalidateSession()
                     browseFragment()?.loadAllFeeds()

@@ -1082,4 +1082,53 @@ class NativeYouTubeTest {
         assertEquals("tok_not_int_2", page.videos[1].notInterestedToken)
         assertEquals("", page.videos[1].dontRecommendChannelToken)
     }
+
+    @Test
+    fun feedParserPrefersHd720ThumbnailsOverLowResThumbnails() {
+        val browseJson = """
+            {
+              "contents": {
+                "twoColumnBrowseResultsRenderer": {
+                  "tabs": [{
+                    "tabRenderer": {
+                      "content": {
+                        "richGridRenderer": {
+                          "contents": [{
+                            "richItemRenderer": {
+                              "content": {
+                                "lockupViewModel": {
+                                  "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+                                  "contentId": "hdThumb12345",
+                                  "contentImage": {
+                                    "thumbnailViewModel": {
+                                      "image": {
+                                        "sources": [
+                                          {"url": "https://i.ytimg.com/vi/hdThumb12345/mqdefault.jpg", "width": 320, "height": 180},
+                                          {"url": "https://i.ytimg.com/vi/hdThumb12345/hq720.jpg", "width": 720, "height": 404},
+                                          {"url": "https://i.ytimg.com/vi/hdThumb12345/maxresdefault.jpg", "width": 1280, "height": 720}
+                                        ]
+                                      }
+                                    }
+                                  },
+                                  "metadata": {
+                                    "lockupMetadataViewModel": {
+                                      "title": {"content": "HD Thumbnail Video"}
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }]
+                        }
+                      }
+                    }
+                  }]
+                }
+              }
+            }
+        """.trimIndent()
+        val page = YouTubeFeedParser.parseFeedResponse(browseJson)
+        assertEquals(1, page.videos.size)
+        assertEquals("https://i.ytimg.com/vi/hdThumb12345/hq720.jpg", page.videos[0].thumbnailUrl)
+    }
 }

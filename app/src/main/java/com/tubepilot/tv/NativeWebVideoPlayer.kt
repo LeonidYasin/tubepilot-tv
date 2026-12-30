@@ -12,6 +12,7 @@ import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -68,7 +69,8 @@ class NativeWebVideoPlayer(
     private val preloadSecondsProvider: () -> Int = { 0 },
     private val tvBufferSideInfo: TextView? = null,
     private val bufferInfoModeProvider: () -> String = { "bar" },
-    private val onScrubPosition: (posMs: Long, durMs: Long) -> Unit = { _, _ -> }
+    private val onScrubPosition: (posMs: Long, durMs: Long) -> Unit = { _, _ -> },
+    private val onPlayerErrorDetected: (status: String, reason: String, isLoginBotCheck: Boolean) -> Unit = { _, _, _ -> }
 ) {
     interface ExternalPlaybackBackend {
         fun togglePlayPause()
@@ -194,6 +196,7 @@ class NativeWebVideoPlayer(
     private var scrubStreakCount: Int = 0
     private var lastScrubKeyTimeMs: Long = 0L
     private var pendingScrubTargetMs: Long = -1L
+    private var lastReportedErrorSig: String = ""
     private val audioCaptureSeq = AtomicInteger(0)
 
     private class PendingAudioCapture(
@@ -319,6 +322,44 @@ class NativeWebVideoPlayer(
                 super.doUpdateVisitedHistory(view, url, isReload)
                 injectVideoOnlyIsolationJs()
             }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?
+            ) {
+                if (request?.isForMainFrame == true && activeVideoId.isNotBlank()) {
+                    val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) error?.errorCode ?: -1 else -1
+                    val desc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) error?.description?.toString().orEmpty() else ""
+                    reportWebError("NET_$code", desc.ifBlank { "Ошибка сети при загрузке видео ($code)" }, false)
+                }
+            }
+
+            override fun onReceivedHttpError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                errorResponse: WebResourceResponse?
+            ) {
+                if (request?.isForMainFrame == true && activeVideoId.isNotBlank()) {
+                    val st = errorResponse?.statusCode ?: 0
+                    if (st >= 400) {
+                        reportWebError("HTTP_$st", "YouTube вернул HTTP $st (${errorResponse?.reasonPhrase.orEmpty()})", st == 429 || st == 403)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun reportWebError(status: String, reason: String, isLoginBotCheck: Boolean) {
+        val sig = "$activeVideoId|$status|$reason"
+        val cleanReason = reason.trim().ifBlank { status }
+        tvBufferInfo?.text = "⚠ Ошибка YouTube ($status): $cleanReason"
+        tvBufferSideInfo?.text = "⚠ $status"
+        refreshBufferInfoDisplay()
+        if (lastReportedErrorSig != sig) {
+            lastReportedErrorSig = sig
+            TelemetryLogBuffer.record("PLAYER_ERR", "vid=$activeVideoId status=$status reason=$cleanReason", isError = true)
+            onPlayerErrorDetected(status, cleanReason, isLoginBotCheck)
         }
     }
 
@@ -420,6 +461,7 @@ class NativeWebVideoPlayer(
         audioDspActive = false
         pendingScrubTargetMs = -1L
         scrubStreakCount = 0
+        lastReportedErrorSig = ""
         userScrubbing = false
         mainHandler.removeCallbacks(commitScrubRunnable)
         btnQuality.text = "📺 1080p*"
@@ -532,6 +574,7 @@ class NativeWebVideoPlayer(
         audioDspActive = false
         pendingScrubTargetMs = -1L
         scrubStreakCount = 0
+        lastReportedErrorSig = ""
         userScrubbing = false
         mainHandler.removeCallbacks(commitScrubRunnable)
         btnQuality.text = "📺 Авто"
@@ -581,6 +624,7 @@ class NativeWebVideoPlayer(
         mainHandler.removeCallbacks(commitScrubRunnable)
         pendingScrubTargetMs = -1L
         scrubStreakCount = 0
+        lastReportedErrorSig = ""
         userScrubbing = false
         activeVideoId = ""
         isPlaying = false
@@ -1341,7 +1385,28 @@ class NativeWebVideoPlayer(
             (function(){
               var v = document.querySelector('video');
               var p = document.getElementById('movie_player');
-              if (!v) return '';
+              var pr = (p && p.getPlayerResponse) ? p.getPlayerResponse() : window.ytInitialPlayerResponse;
+              var ps = (pr && pr.playabilityStatus) ? pr.playabilityStatus : null;
+              var ytErrSt = (ps && ps.status && ps.status !== 'OK' && ps.status !== 'LIVE_STREAM_OFFLINE') ? String(ps.status) : '';
+              var ytErrRsn = (ps && (ps.reason || (ps.errorScreen && ps.errorScreen.playerInterstitialRenderer && ps.errorScreen.playerInterstitialRenderer.content && ps.errorScreen.playerInterstitialRenderer.content.interstitialViewModel && ps.errorScreen.playerInterstitialRenderer.content.interstitialViewModel.title && ps.errorScreen.playerInterstitialRenderer.content.interstitialViewModel.title.content))) || '';
+              if (!ytErrRsn) {
+                var domErr = document.querySelector('.ytp-error-content-wrap-reason, ytm-player-error-message-renderer, .player-error-message-renderer');
+                if (domErr && domErr.textContent) ytErrRsn = domErr.textContent.trim();
+              }
+              if (!ytErrSt && (location.hostname || '').indexOf('consent.') >= 0) {
+                ytErrSt = 'CONSENT_REQUIRED';
+                ytErrRsn = 'YouTube требует подтверждение cookie (consent.youtube.com)';
+              }
+              if (!ytErrSt && (location.hostname || '').indexOf('accounts.google') >= 0) {
+                ytErrSt = 'LOGIN_REQUIRED';
+                ytErrRsn = 'YouTube перенаправил на вход в аккаунт Google';
+              }
+              if (!v) {
+                if (ytErrSt || ytErrRsn) {
+                  return JSON.stringify({ noVideo: true, ytErrSt: ytErrSt || 'ERROR', ytErrRsn: ytErrRsn || ytErrSt });
+                }
+                return '';
+              }
               if ($checkGuard || (p && p.getVisibilityState && p.getVisibilityState() === 7)) {
                 $OUTER_VIEWPORT_GUARD_JS
                 if (p && p.getVisibilityState && p.getVisibilityState() === 7) {
@@ -1536,7 +1601,9 @@ class NativeWebVideoPlayer(
                 hasDrc: hasDrc,
                 dspOn: !!dspInfo.dspOn,
                 dspGainDb: dspInfo.dspGainDb || 0,
-                relLoudDb: dspInfo.relLoudDb || 0
+                relLoudDb: dspInfo.relLoudDb || 0,
+                ytErrSt: (v.readyState === 0 && ytErrSt) ? ytErrSt : '',
+                ytErrRsn: (v.readyState === 0 && ytErrRsn) ? ytErrRsn : ''
               });
             })()
             """.trimIndent()
@@ -1546,6 +1613,16 @@ class NativeWebVideoPlayer(
                 val unwrapped = org.json.JSONTokener(raw ?: "\"\"").nextValue()?.toString().orEmpty()
                 if (unwrapped.startsWith("{")) JSONObject(unwrapped) else null
             }.getOrNull() ?: return@evaluateJavascript
+
+            val ytErrSt = json.optString("ytErrSt", "").trim()
+            val ytErrRsn = json.optString("ytErrRsn", "").trim()
+            if (ytErrSt.isNotBlank() || ytErrRsn.isNotBlank()) {
+                val low = "$ytErrSt $ytErrRsn".lowercase()
+                val isLoginBot = ytErrSt == "LOGIN_REQUIRED" || low.contains("не бот") || low.contains("not a bot") || low.contains("sign in") || low.contains("войдите")
+                reportWebError(ytErrSt.ifBlank { "YOUTUBE_ERROR" }, ytErrRsn.ifBlank { ytErrSt }, isLoginBot)
+                if (json.optBoolean("noVideo", false)) return@evaluateJavascript
+            }
+            if (json.optBoolean("noVideo", false)) return@evaluateJavascript
 
             val domVid = json.optString("domVid", "").trim()
             if (domVid.isNotBlank() && domVid != activeVideoId) return@evaluateJavascript

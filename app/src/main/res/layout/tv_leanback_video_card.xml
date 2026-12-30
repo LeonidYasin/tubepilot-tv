@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/tvVideoCardContainer"
-    android:layout_width="288dp"
+    android:layout_width="316dp"
     android:layout_height="wrap_content"
     android:clipChildren="false"
     android:clipToPadding="false"
@@ -18,11 +18,11 @@
         android:clickable="true"
         android:focusable="true"
         android:orientation="vertical"
-        android:padding="6dp">
+        android:padding="7dp">
 
         <FrameLayout
             android:layout_width="match_parent"
-            android:layout_height="152dp"
+            android:layout_height="168dp"
             android:background="#090D16">
 
             <ImageView
@@ -37,16 +37,16 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_gravity="bottom|end"
-                android:layout_marginEnd="5dp"
-                android:layout_marginBottom="7dp"
+                android:layout_marginEnd="6dp"
+                android:layout_marginBottom="8dp"
                 android:background="#D9090D16"
-                android:paddingStart="6dp"
+                android:paddingStart="7dp"
                 android:paddingTop="2dp"
-                android:paddingEnd="6dp"
+                android:paddingEnd="7dp"
                 android:paddingBottom="2dp"
                 android:text="12:34"
                 android:textColor="@color/tv_text_primary"
-                android:textSize="11sp"
+                android:textSize="12sp"
                 android:textStyle="bold" />
 
             <LinearLayout
@@ -72,25 +72,25 @@
             android:id="@+id/tvTvTitle"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="5dp"
+            android:layout_marginTop="6dp"
             android:ellipsize="end"
             android:maxLines="2"
             android:minLines="2"
             android:text="Видео YouTube"
             android:textColor="@color/tv_text_primary"
-            android:textSize="13sp"
+            android:textSize="15.5sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/tvTvChannel"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
+            android:layout_marginTop="3dp"
             android:ellipsize="end"
             android:maxLines="1"
             android:text="Канал"
             android:textColor="@color/tv_text_secondary"
-            android:textSize="11sp" />
+            android:textSize="13sp" />
 
         <TextView
             android:id="@+id/tvTvMeta"
@@ -101,14 +101,14 @@
             android:maxLines="1"
             android:text="Просмотры • Дата"
             android:textColor="@color/tv_text_secondary"
-            android:textSize="10.5sp" />
+            android:textSize="12.5sp" />
     </LinearLayout>
 
     <!-- Non-overlapping top strip: active & focusable ONLY on the active row -->
     <androidx.appcompat.widget.AppCompatButton
         android:id="@+id/btnTvCardEssence"
         android:layout_width="match_parent"
-        android:layout_height="26dp"
+        android:layout_height="28dp"
         android:layout_alignParentTop="true"
         android:layout_marginBottom="4dp"
         android:alpha="0.0"
@@ -123,6 +123,6 @@
         android:text="✨ Суть"
         android:textAllCaps="false"
         android:textColor="#FACC15"
-        android:textSize="11.5sp"
+        android:textSize="13sp"
         android:textStyle="bold" />
 </RelativeLayout>

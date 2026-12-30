@@ -748,22 +748,27 @@ object YouTubeFeedParser {
     private fun pickBestThumb(thumbObj: JSONObject?): String? {
         if (thumbObj == null) return null
         val arr = thumbObj.optJSONArray("thumbnails") ?: thumbObj.optJSONArray("sources") ?: return null
-        var best: String? = null
-        var bestW = -1
+        var bestHd: String? = null
+        var bestHdW = -1
+        var bestFallback: String? = null
+        var bestFallbackW = -1
         for (i in 0 until arr.length()) {
             val t = arr.optJSONObject(i) ?: continue
             val u = t.optString("url").trim()
             if (u.isBlank()) continue
             val abs = if (u.startsWith("//")) "https:$u" else u
             val w = t.optInt("width", 0)
-            // Prefer crisp ~320-480px thumbnails for low-RAM TV grids instead of giant 1280px images
-            if (w in 280..540) return abs
-            if (w > bestW || best == null) {
-                bestW = w
-                best = abs
+            // Prefer crisp 16:9 HD thumbnails (~540..960px, e.g. hq720) for TV grids instead of blurry 320px/360px thumbs
+            if (w in 540..960 && w > bestHdW) {
+                bestHdW = w
+                bestHd = abs
+            }
+            if (w > bestFallbackW || bestFallback == null) {
+                bestFallbackW = w
+                bestFallback = abs
             }
         }
-        return best
+        return bestHd ?: bestFallback
     }
 
     fun readText(obj: JSONObject?): String {

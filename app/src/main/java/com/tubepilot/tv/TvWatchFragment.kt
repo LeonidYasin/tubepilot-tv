@@ -96,6 +96,11 @@ class TvWatchFragment : Fragment() {
     private lateinit var tvTime: TextView
     private lateinit var tvBufferInfo: TextView
     private lateinit var tvBufferSideInfo: TextView
+    private lateinit var errorBanner: View
+    private lateinit var tvErrorText: TextView
+    private lateinit var btnErrSignIn: Button
+    private lateinit var btnErrRetry: Button
+    private lateinit var btnErrDismiss: Button
     private lateinit var bufferPill: View
     private lateinit var tvBufferPillText: TextView
     private lateinit var btnRewind: Button
@@ -237,6 +242,14 @@ class TvWatchFragment : Fragment() {
         tvTime = view.findViewById(R.id.tvTvTime)
         tvBufferInfo = view.findViewById(R.id.tvTvBufferInfo)
         tvBufferSideInfo = view.findViewById(R.id.tvWatchBufferSideInfo)
+        errorBanner = view.findViewById(R.id.tvWatchErrorBanner)
+        tvErrorText = view.findViewById(R.id.tvWatchErrorText)
+        btnErrSignIn = view.findViewById(R.id.btnWatchErrSignIn)
+        btnErrRetry = view.findViewById(R.id.btnWatchErrRetry)
+        btnErrDismiss = view.findViewById(R.id.btnWatchErrDismiss)
+        btnErrSignIn.setOnClickListener { act.switchToPhoneMode() }
+        btnErrRetry.setOnClickListener { activeVideo?.let { openVideo(it, (webPlayer?.currentPositionMs ?: 0L) / 1000L) } }
+        btnErrDismiss.setOnClickListener { errorBanner.visibility = View.GONE }
         bufferPill = view.findViewById(R.id.tvWatchBufferPill)
         tvBufferPillText = view.findViewById(R.id.tvWatchBufferText)
         btnRewind = view.findViewById(R.id.btnTvRewind)
@@ -319,6 +332,9 @@ class TvWatchFragment : Fragment() {
             onPlaybackActive = { vid ->
                 act.prefs.recordWatchedVideo(vid)
                 act.markBrowseHomeStale()
+                if (::errorBanner.isInitialized && errorBanner.visibility == View.VISIBLE) {
+                    errorBanner.visibility = View.GONE
+                }
                 if (activeVideo?.videoId == vid && ::endScreenBox.isInitialized && endScreenBox.visibility == View.VISIBLE) {
                     hideEndScreen(focusPlayPause = false)
                 }
@@ -329,7 +345,18 @@ class TvWatchFragment : Fragment() {
             preloadSecondsProvider = { act.prefs.bufferPreloadSeconds },
             tvBufferSideInfo = tvBufferSideInfo,
             bufferInfoModeProvider = { act.prefs.bufferInfoPosition },
-            onScrubPosition = { posMs, durMs -> updateTimelineMarkersUi(posMs, durMs) }
+            onScrubPosition = { posMs, durMs -> updateTimelineMarkersUi(posMs, durMs) },
+            onPlayerErrorDetected = { status, reason, isLoginBotCheck ->
+                if (isAdded && ::errorBanner.isInitialized) {
+                    val hint = if (isLoginBotCheck) {
+                        "\n\nВ гостевом режиме (или через этот VPN-IP) YouTube требует вход в аккаунт или смену IP в TunXBox."
+                    } else ""
+                    tvErrorText.text = "⚠ YouTube ($status): $reason$hint"
+                    btnErrSignIn.visibility = if (isLoginBotCheck) View.VISIBLE else View.GONE
+                    errorBanner.visibility = View.VISIBLE
+                    if (isLoginBotCheck) btnErrSignIn.post { btnErrSignIn.requestFocus() }
+                }
+            }
         )
         btnCaptions.setOnLongClickListener {
             val wp = webPlayer ?: return@setOnLongClickListener false
@@ -509,6 +536,7 @@ class TvWatchFragment : Fragment() {
     fun openVideo(item: YouTubeFeedParser.NativeVideoItem, startSec: Long = 0L) {
         val act = host ?: return
         hideEndScreen()
+        if (::errorBanner.isInitialized) errorBanner.visibility = View.GONE
         activeVideo = item
         activeCues = emptyList()
         captionOverlayCues = emptyList()

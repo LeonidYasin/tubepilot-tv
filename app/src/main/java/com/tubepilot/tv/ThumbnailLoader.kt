@@ -19,7 +19,7 @@ class ThumbnailLoader(private val httpClient: OkHttpClient) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val pool = Executors.newFixedThreadPool(3)
 
-    private val cache: LruCache<String, Bitmap> = object : LruCache<String, Bitmap>(20 * 1024 * 1024) {
+    private val cache: LruCache<String, Bitmap> = object : LruCache<String, Bitmap>(32 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
     }
 
@@ -59,15 +59,15 @@ class ThumbnailLoader(private val httpClient: OkHttpClient) {
                 val bytes = resp.body?.bytes() ?: return@use null
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                val reqW = 360
-                val reqH = 202
+                val reqW = 720
+                val reqH = 405
                 var sample = 1
                 while (bounds.outWidth / sample > reqW * 2 && bounds.outHeight / sample > reqH * 2) {
                     sample *= 2
                 }
                 val opts = BitmapFactory.Options().apply {
                     inSampleSize = sample
-                    inPreferredConfig = Bitmap.Config.RGB_565
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
                 }
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
             }
