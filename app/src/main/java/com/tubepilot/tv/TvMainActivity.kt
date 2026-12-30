@@ -3946,10 +3946,12 @@ class TvMainActivity : FragmentActivity(), TextToSpeech.OnInitListener {
             val entries = cookies.flatMap { CookieImportParser.parseToEntries(it, url) }
             entries.forEach { cm.setCookie(it.url, it.header) }
             cm.flush()
+            innerTubeClient.invalidateSession()
+            TelemetryLogBuffer.record("AUTH", "Leanback imported ${entries.size} cookies via LAN API")
             if (entries.isNotEmpty()) {
                 mainHandler.post {
                     browseFragment()?.loadAllFeeds()
-                    toast("Cookies (${entries.size}) приняты!")
+                    toast("✅ Вход принят (${entries.size} cookies)! Обновляю ленту...")
                 }
             }
             return JSONObject().put("ok", true).put("count", entries.size)

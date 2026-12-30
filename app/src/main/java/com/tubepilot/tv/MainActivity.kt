@@ -211,6 +211,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private var autoFillWatchToken: Long = 0L
     private var returnToTvOnAuthComplete: Boolean = false
     private var sawGoogleAuthPageInTempFlow: Boolean = false
+    private var tempGoogleAuthUaApplied: Boolean = false
+    private var lastDpHintUrl: String = ""
+    private val googleAuthUserAgent: String by lazy {
+        GoogleAuthUaHelper.sanitizeWebViewUserAgent(
+            runCatching { WebSettings.getDefaultUserAgent(this) }.getOrDefault(MOBILE_ANDROID_UA)
+        )
+    }
 
     private val directApiClient = DirectApiClient()
     private val tunXboxClient = TunXboxClient()
@@ -612,6 +619,22 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         youtubeWebView.settings.loadWithOverviewMode = !isMobile
         youtubeWebView.settings.useWideViewPort = !isMobile
         youtubeWebView.settings.textZoom = 100
+        tempGoogleAuthUaApplied = false
+    }
+
+    private fun syncUserAgentForUrl(url: String) {
+        if (!::youtubeWebView.isInitialized) return
+        if (GoogleAuthUaHelper.isGoogleAuthUrl(url)) {
+            if (!tempGoogleAuthUaApplied || youtubeWebView.settings.userAgentString != googleAuthUserAgent) {
+                youtubeWebView.settings.userAgentString = googleAuthUserAgent
+                youtubeWebView.settings.loadWithOverviewMode = false
+                youtubeWebView.settings.useWideViewPort = false
+                tempGoogleAuthUaApplied = true
+                TelemetryLogBuffer.record("AUTH", "Applied clean Android Chrome UA for Google Sign-In")
+            }
+        } else if (tempGoogleAuthUaApplied && !HistoryBackResolver.isTransientAuthUrl(url) && !url.contains("youtube.com/tv")) {
+            applyYouTubeWebSettingsUa()
+        }
     }
 
     private fun showSoftKeyboardFor(target: View) {
@@ -2997,6 +3020,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         youtubeWebView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val url = request?.url?.toString() ?: return false
+                if (request.isForMainFrame) {
+                    syncUserAgentForUrl(url)
+                }
                 return !(url.startsWith("http://") || url.startsWith("https://"))
             }
 
@@ -3032,6 +3058,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 val u = url.orEmpty()
+                syncUserAgentForUrl(u)
                 WebViewNetworkHelper.syncWebViewNetwork(view)
                 TelemetryLogBuffer.record("WEB", "Start: $u")
                 updateTvModeBarForUrl(u)
@@ -3290,17 +3317,19 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 googleBlockDialogShownForUrl = currentUrl
                 TelemetryLogBuffer.record("AUTH", "Google blocked WebView OAuth ($currentUrl)", isError = true)
                 showTvChoiceModal(
-                    title = "Google заблокировал WebView-вход",
-                    subtitle = "Google запрещает ввод пароля внутри любого Android WebView. В ТВ-режиме (📺 ТВ) вход работает по ТВ-коду yt.be/activate.",
+                    title = "Google отклонил WebView-вход (/signin/rejected)",
+                    subtitle = "Google ограничил прямой ввод пароля в WebView (часто при смене UA или VPN). Надёжнее всего передать вход с TubePilot на телефоне или по QR cookies:",
                     options = listOf(
-                        "1. 📺 Перейти в ТВ-режим (вход по yt.be/activate)" to {
-                            closeTvModal()
-                            openTvMode()
-                        },
-                        "2. 📱 Войти в обычный YouTube по QR (cookies)" to {
+                        "1. 🍪 Передать cookies с телефона / ПК по QR (надёжнее всего)" to {
                             showQrCookieLoginModal()
                         },
-                        "3. ◀ Вернуться на обычный YouTube" to {
+                        "2. 🔄 Повторить с чистым Android-профилем WebView" to {
+                            closeTvModal()
+                            googleBlockDialogShownForUrl = ""
+                            lastDpHintUrl = ""
+                            launchGoogleSignInFlow(autoSubmit = credentialVault.hasCredentials())
+                        },
+                        "3. ◀ Вернуться на YouTube" to {
                             closeTvModal()
                             returnToYouTubeHome()
                         }
@@ -3687,7 +3716,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         prefs.uaProfile = UaProfile.AUTO
                         applyYouTubeWebSettingsUa()
                     }
-                    youtubeWebView.loadUrl("https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F")
+                    val signInUrl = "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F"
+                    syncUserAgentForUrl(signInUrl)
+                    youtubeWebView.loadUrl(signInUrl)
                 }
             )
         )
@@ -3822,19 +3853,30 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private fun syncGoogleAuthPageState(current: String) {
         if (current.contains("accounts.google.com") || current.contains("/signin")) {
             if (returnToTvOnAuthComplete) sawGoogleAuthPageInTempFlow = true
+            syncUserAgentForUrl(current)
             checkGoogleLoginBlock(youtubeWebView, current)
             if (current.contains("/signin/rejected")) {
                 pendingRemoteAutoSubmitUntilMs = 0L
                 autoFillWatchToken++
-            } else if (credentialVault.hasCredentials() || PendingAuthTransfer.credentials != null) {
-                scheduleGoogleAutofillWatch(current)
+            } else {
+                if (current.contains("/challenge/dp") && lastDpHintUrl != current) {
+                    lastDpHintUrl = current
+                    toast("📱 Подтвердите вход в уведомлении Google на телефоне (не нажимайте Назад на приставке)")
+                }
+                if (credentialVault.hasCredentials() || PendingAuthTransfer.credentials != null) {
+                    scheduleGoogleAutofillWatch(current)
+                }
             }
             return
         }
+        lastDpHintUrl = ""
         googleBlockDialogShownForUrl = ""
         lastAutoFilledLoginStage = ""
         pendingRemoteAutoSubmitUntilMs = 0L
         autoFillWatchToken++
+        if (tempGoogleAuthUaApplied && !HistoryBackResolver.isTransientAuthUrl(current) && !current.contains("youtube.com/tv")) {
+            applyYouTubeWebSettingsUa()
+        }
         if (
             returnToTvOnAuthComplete &&
             sawGoogleAuthPageInTempFlow &&
@@ -3865,11 +3907,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             applyYouTubeWebSettingsUa()
         }
         lastAutoFilledLoginStage = ""
+        lastDpHintUrl = ""
         if (autoSubmit || PendingAuthTransfer.consumeShouldAutoSubmit()) {
             pendingRemoteAutoSubmitUntilMs = System.currentTimeMillis() + 90_000L
         }
-        updateTvModeBarForUrl("https://accounts.google.com/ServiceLogin")
-        youtubeWebView.loadUrl("https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F")
+        val signInUrl = "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F"
+        syncUserAgentForUrl(signInUrl)
+        updateTvModeBarForUrl(signInUrl)
+        youtubeWebView.loadUrl(signInUrl)
         mainHandler.post { youtubeWebView.requestFocus() }
         val hasCreds = credentialVault.hasCredentials() || PendingAuthTransfer.credentials != null
         toast(
@@ -4072,7 +4117,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private fun hasLocalYouTubeAccountCookies(): Boolean =
         collectLocalYouTubeAuthCookies().any {
             it.startsWith("SID=") || it.startsWith("SAPISID=") ||
-                it.startsWith("__Secure-3PAPISID=") || it.startsWith("LOGIN_INFO=")
+                it.startsWith("__Secure-1PAPISID=") || it.startsWith("__Secure-3PAPISID=") ||
+                it.startsWith("LOGIN_INFO=")
         }
 
     private fun collectLocalYouTubeAuthCookies(): List<String> {
@@ -4080,6 +4126,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val collected = linkedMapOf<String, String>()
         listOf(
             "https://www.youtube.com" to ".youtube.com",
+            "https://m.youtube.com" to ".youtube.com",
             "https://accounts.google.com" to ".google.com"
         ).forEach { (url, domain) ->
             val raw = cm.getCookie(url).orEmpty()
@@ -4088,7 +4135,12 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 if (eq > 0) {
                     val name = pair.substring(0, eq).trim()
                     if (name.isNotEmpty()) {
-                        collected["$domain|$name"] = "$pair; Domain=$domain; Path=/; Secure"
+                        val header = if (name.startsWith("__Host-")) {
+                            "$pair; Path=/; Secure"
+                        } else {
+                            "$pair; Domain=$domain; Path=/; Secure"
+                        }
+                        collected["$domain|$name"] = header
                     }
                 }
             }
@@ -4096,24 +4148,88 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         return collected.values.toList()
     }
 
+    private fun runPeerDiscoveryIntoUi(
+        statusTxt: TextView,
+        peersRow: LinearLayout,
+        etHost: EditText,
+        dp: Float
+    ) {
+        statusTxt.text = "Ищу приставку TubePilot TV в сети (UDP :${LanDiscoveryBeacon.DISCOVERY_PORT} + сканирование /24 :8778)..."
+        peersRow.removeAllViews()
+        lifecycleScope.launch(Dispatchers.IO) {
+            val peers = LanDiscoveryBeacon.discoverLanPeers(this@MainActivity, 1_100, prefs.debugServerPort)
+            withContext(Dispatchers.Main) {
+                if (tvModalOverlay.visibility != View.VISIBLE) return@withContext
+                peersRow.removeAllViews()
+                if (peers.isNotEmpty()) {
+                    val first = peers.first()
+                    if (etHost.text.isNullOrBlank() || etHost.text.toString().contains("192.168.0.101")) {
+                        etHost.setText("http://${first.ip}:${first.port}")
+                    }
+                    peers.take(4).forEach { peer ->
+                        val ver = if (peer.version.isNotBlank()) " v${peer.version}" else ""
+                        peersRow.addView(Button(this@MainActivity).apply {
+                            text = "📺 ${peer.ip}:${peer.port}$ver"
+                            textSize = 12f
+                            isAllCaps = false
+                            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tv_text_primary))
+                            setBackgroundResource(R.drawable.tv_button_bg)
+                            setPadding((10 * dp).toInt(), (6 * dp).toInt(), (10 * dp).toInt(), (6 * dp).toInt())
+                            layoutParams = LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams.WRAP_CONTENT,
+                                ViewGroup.LayoutParams.WRAP_CONTENT
+                            ).apply { rightMargin = (8 * dp).toInt() }
+                            setOnClickListener {
+                                etHost.setText("http://${peer.ip}:${peer.port}")
+                                statusTxt.text = "Выбрана приставка: ${peer.device}$ver (${peer.ip}:${peer.port}). Введите OTA-токен и отправьте."
+                            }
+                        })
+                    }
+                    statusTxt.text = "Найдено ТВ-устройств: ${peers.size}. Нажмите на нужную приставку или введите OTA-токен (напр. 2)."
+                } else {
+                    statusTxt.text = "Приставка не ответила автоматически — проверьте, что на ТВ включён «Разрешить LAN/OTA (:8778)», или введите IP вручную."
+                }
+            }
+        }
+    }
+
     private fun showSendSessionToTvDialog() {
         val cookies = collectLocalYouTubeAuthCookies()
         if (!hasLocalYouTubeAccountCookies()) {
-            toast("На этом устройстве пока нет входа в YouTube. Войдите здесь в аккаунт или используйте «⌨️ С телефона по QR» на ТВ.")
+            showTvChoiceModal(
+                title = "📲 Передача входа с телефона на ТВ",
+                subtitle = "На этом телефоне в TubePilot пока нет активного входа в YouTube (${cookies.size} служебных cookies).",
+                options = listOf(
+                    "🔑 Войти в YouTube на этом телефоне (а затем передать на ТВ)" to {
+                        closeTvModal()
+                        launchGoogleSignInFlow(autoSubmit = false)
+                    },
+                    "⌨️ Отправить логин и пароль с этого телефона на ТВ (без cookies)" to {
+                        showDirectPushCredentialsToTvDialog()
+                    },
+                    "Закрыть" to { closeTvModal() }
+                )
+            )
             return
         }
         val dp = resources.displayMetrics.density
         val statusTxt = TextView(this).apply {
-            text = "Ищу приставку TubePilot TV в локальной сети (UDP :${LanDiscoveryBeacon.DISCOVERY_PORT})..."
             textSize = 13f
             setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tv_focus))
-            setPadding(0, 0, 0, (8 * dp).toInt())
+            setPadding(0, 0, 0, (6 * dp).toInt())
+        }
+        val peersRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (8 * dp).toInt() }
         }
         val etHost = EditText(this).apply {
             id = View.generateViewId()
             val saved = prefs.lastTvPeerUrl
-            setText(saved.ifBlank { "http://192.168.0.101:8778" })
-            hint = "http://192.168.0.101:8778"
+            setText(saved.ifBlank { "http://10.189.113.237:8778" })
+            hint = "http://10.189.113.237:8778"
             setSingleLine(true)
             textSize = 14f
             setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tv_text_primary))
@@ -4128,7 +4244,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val etTok = EditText(this).apply {
             id = View.generateViewId()
             setText(prefs.lastTvPeerToken)
-            hint = "OTA-токен приставки (из Меню → Настройки на ТВ)"
+            hint = "OTA-токен приставки (из Настроек на ТВ, напр. 2)"
             setSingleLine(true)
             textSize = 14f
             setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tv_text_primary))
@@ -4140,19 +4256,20 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = (8 * dp).toInt() }
         }
-        val btnSend = createModalButton("🚀 Передать аккаунт на ТВ") {
+        val btnSend = createModalButton("🚀 Передать аккаунт (${cookies.size})") {
+            val freshCookies = collectLocalYouTubeAuthCookies()
             val base = etHost.text.toString().trim().trimEnd('/').let {
                 if (it.startsWith("http://") || it.startsWith("https://")) it else "http://$it"
             }
             val tok = AppPrefs.normalizeBearerToken(etTok.text.toString())
             prefs.lastTvPeerUrl = base
             prefs.lastTvPeerToken = tok
-            statusTxt.text = "Отправляю сессию (${cookies.size} cookies) на $base..."
+            statusTxt.text = "Отправляю сессию (${freshCookies.size} cookies) на $base..."
             lifecycleScope.launch(Dispatchers.IO) {
-                val client = OkHttpClient.Builder().connectTimeout(6, TimeUnit.SECONDS).build()
+                val client = OkHttpClient.Builder().connectTimeout(6, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS).build()
                 val payload = JSONObject()
                     .put("url", YOUTUBE_HOME)
-                    .put("cookies", org.json.JSONArray(cookies))
+                    .put("cookies", org.json.JSONArray(freshCookies))
                     .toString()
                 val reqBuilder = Request.Builder()
                     .url("$base/api/v1/cookies")
@@ -4163,18 +4280,149 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 val result = runCatching {
                     client.newCall(reqBuilder.build()).execute().use { resp ->
                         val body = resp.body?.string().orEmpty()
-                        resp.isSuccessful to body
+                        Triple(resp.code, resp.isSuccessful, body)
                     }
                 }
                 withContext(Dispatchers.Main) {
                     result.fold(
-                        onSuccess = { (ok, body) ->
+                        onSuccess = { (code, ok, body) ->
                             if (ok) {
-                                TelemetryLogBuffer.record("AUTH", "Transferred ${cookies.size} cookies to TV peer")
+                                val accepted = runCatching { JSONObject(body).optInt("count", freshCookies.size) }.getOrDefault(freshCookies.size)
+                                TelemetryLogBuffer.record("AUTH", "Transferred $accepted cookies to TV peer ($base)")
                                 closeTvModal()
-                                toast("Вход успешно передан на ТВ!")
+                                toast("✅ Аккаунт передан на ТВ ($accepted cookies)!")
+                            } else if (code == 401) {
+                                statusTxt.text = "❌ Неверный OTA-токен (HTTP 401). Проверьте токен в Настройках на приставке."
                             } else {
-                                statusTxt.text = "Ошибка ТВ: $body"
+                                statusTxt.text = "Ошибка ТВ ($code): $body"
+                            }
+                        },
+                        onFailure = { err ->
+                            statusTxt.text = "Нет связи с ТВ ($base): ${err.message}"
+                        }
+                    )
+                }
+            }
+        }
+        val btnRescan = createModalButton("🔎 Найти ТВ") { runPeerDiscoveryIntoUi(statusTxt, peersRow, etHost, dp) }
+        val btnCancel = createModalButton("Отмена") { closeTvModal() }
+        openTvModal(
+            title = "📲 Передача входа YouTube на ТВ",
+            bodyViews = listOf(statusTxt, peersRow, etHost, etTok),
+            focusChain = listOf(etHost, etTok),
+            footerButtons = listOf(btnSend, btnRescan, btnCancel),
+            initialFocus = btnSend
+        )
+        runPeerDiscoveryIntoUi(statusTxt, peersRow, etHost, dp)
+    }
+
+    private fun showDirectPushCredentialsToTvDialog() {
+        val existing = credentialVault.load()
+        val dp = resources.displayMetrics.density
+        val statusTxt = TextView(this).apply {
+            textSize = 13f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tv_focus))
+            setPadding(0, 0, 0, (6 * dp).toInt())
+        }
+        val peersRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (8 * dp).toInt() }
+        }
+        val etHost = EditText(this).apply {
+            id = View.generateViewId()
+            setText(prefs.lastTvPeerUrl.ifBlank { "http://10.189.113.237:8778" })
+            hint = "http://10.189.113.237:8778"
+            setSingleLine(true)
+            textSize = 14f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tv_text_primary))
+            setHintTextColor(0xFF64748B.toInt())
+            setBackgroundResource(R.drawable.tv_input_bg)
+            setPadding((14 * dp).toInt(), (10 * dp).toInt(), (14 * dp).toInt(), (10 * dp).toInt())
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = (6 * dp).toInt() }
+        }
+        val etTok = EditText(this).apply {
+            id = View.generateViewId()
+            setText(prefs.lastTvPeerToken)
+            hint = "OTA-токен приставки (напр. 2)"
+            setSingleLine(true)
+            textSize = 14f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tv_text_primary))
+            setHintTextColor(0xFF64748B.toInt())
+            setBackgroundResource(R.drawable.tv_input_bg)
+            setPadding((14 * dp).toInt(), (10 * dp).toInt(), (14 * dp).toInt(), (10 * dp).toInt())
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = (6 * dp).toInt() }
+        }
+        val etEmail = EditText(this).apply {
+            id = View.generateViewId()
+            setText(existing?.email.orEmpty())
+            hint = "Email Google"
+            setSingleLine(true)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+            textSize = 14f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tv_text_primary))
+            setHintTextColor(0xFF64748B.toInt())
+            setBackgroundResource(R.drawable.tv_input_bg)
+            setPadding((14 * dp).toInt(), (10 * dp).toInt(), (14 * dp).toInt(), (10 * dp).toInt())
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = (6 * dp).toInt() }
+        }
+        val etPass = EditText(this).apply {
+            id = View.generateViewId()
+            setText(existing?.password.orEmpty())
+            hint = "Пароль Google"
+            setSingleLine(true)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            textSize = 14f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.tv_text_primary))
+            setHintTextColor(0xFF64748B.toInt())
+            setBackgroundResource(R.drawable.tv_input_bg)
+            setPadding((14 * dp).toInt(), (10 * dp).toInt(), (14 * dp).toInt(), (10 * dp).toInt())
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = (8 * dp).toInt() }
+        }
+        val btnSend = createModalButton("⚡ Отправить на ТВ") {
+            val base = etHost.text.toString().trim().trimEnd('/').let {
+                if (it.startsWith("http://") || it.startsWith("https://")) it else "http://$it"
+            }
+            val tok = AppPrefs.normalizeBearerToken(etTok.text.toString())
+            val email = etEmail.text.toString().trim()
+            val pass = etPass.text.toString()
+            if (email.isBlank() && pass.isBlank()) {
+                statusTxt.text = "Введите email или пароль"
+                return@createModalButton
+            }
+            prefs.lastTvPeerUrl = base
+            prefs.lastTvPeerToken = tok
+            statusTxt.text = "Отправляю логин и пароль на $base..."
+            lifecycleScope.launch(Dispatchers.IO) {
+                val client = OkHttpClient.Builder().connectTimeout(6, TimeUnit.SECONDS).build()
+                val payload = JSONObject()
+                    .put("email", email)
+                    .put("password", pass)
+                    .put("saveToVault", true)
+                    .put("submit", true)
+                    .toString()
+                val req = Request.Builder()
+                    .url("$base/api/v1/credentials")
+                    .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .apply { if (tok.isNotEmpty()) header("Authorization", "Bearer $tok") }
+                    .build()
+                val result = runCatching {
+                    client.newCall(req).execute().use { resp ->
+                        Triple(resp.code, resp.isSuccessful, resp.body?.string().orEmpty())
+                    }
+                }
+                withContext(Dispatchers.Main) {
+                    result.fold(
+                        onSuccess = { (code, ok, body) ->
+                            if (ok) {
+                                closeTvModal()
+                                toast("⚡ Данные переданы на ТВ — подтвердите вход на экране приставки!")
+                            } else if (code == 401) {
+                                statusTxt.text = "❌ Неверный OTA-токен (HTTP 401)."
+                            } else {
+                                statusTxt.text = "Ошибка ТВ ($code): $body"
                             }
                         },
                         onFailure = { err ->
@@ -4186,25 +4434,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
         val btnCancel = createModalButton("Отмена") { closeTvModal() }
         openTvModal(
-            title = "📲 Передача входа YouTube на ТВ",
-            bodyViews = listOf(statusTxt, etHost, etTok),
-            focusChain = listOf(etHost, etTok),
+            title = "⌨️ Отправить логин/пароль на ТВ",
+            bodyViews = listOf(statusTxt, peersRow, etHost, etTok, etEmail, etPass),
+            focusChain = listOf(etHost, etTok, etEmail, etPass),
             footerButtons = listOf(btnSend, btnCancel),
-            initialFocus = btnSend
+            initialFocus = etEmail
         )
-        lifecycleScope.launch(Dispatchers.IO) {
-            val peers = LanDiscoveryBeacon.discoverLanPeers(this@MainActivity, 1_300)
-            withContext(Dispatchers.Main) {
-                if (tvModalOverlay.visibility != View.VISIBLE) return@withContext
-                val first = peers.firstOrNull()
-                if (first != null) {
-                    etHost.setText("http://${first.ip}:${first.port}")
-                    statusTxt.text = "Найдена приставка: ${first.device} (${first.ip}:${first.port}). Введите её OTA-токен и нажмите «Передать»."
-                } else {
-                    statusTxt.text = "Автопоиск UDP не ответил — проверьте IP приставки (или включите LAN в Настройках на ТВ)."
-                }
-            }
-        }
+        runPeerDiscoveryIntoUi(statusTxt, peersRow, etHost, dp)
     }
 
     private fun showQrCookieLoginModal() {

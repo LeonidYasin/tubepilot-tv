@@ -14,7 +14,12 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.MulticastSocket
 import java.net.NetworkInterface
+import java.net.URL
+import java.net.HttpURLConnection
 import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -103,7 +108,18 @@ class LanDiscoveryBeacon(
             val version: String
         )
 
-        fun discoverLanPeers(context: Context, timeoutMs: Int = 1_300): List<DiscoveredPeer> {
+        fun extractSubnetPrefixes(ips: List<String>): List<String> {
+            val prefixes = linkedSetOf<String>()
+            ips.forEach { raw ->
+                val parts = raw.trim().split('.')
+                if (parts.size == 4 && parts.all { p -> p.toIntOrNull() in 0..255 }) {
+                    prefixes += "${parts[0]}.${parts[1]}.${parts[2]}"
+                }
+            }
+            return prefixes.toList()
+        }
+
+        fun discoverLanPeers(context: Context, timeoutMs: Int = 1_300, httpPort: Int = 8778): List<DiscoveredPeer> {
             val ownIps = findPhysicalLanIps().toSet()
             val results = linkedMapOf<String, DiscoveredPeer>()
             val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
@@ -119,7 +135,7 @@ class LanDiscoveryBeacon(
             runCatching {
                 DatagramSocket().use { sock ->
                     sock.broadcast = true
-                    sock.soTimeout = 350
+                    sock.soTimeout = 300
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1 && physNet != null) {
                         runCatching { physNet.bindSocket(sock) }
                     }
@@ -130,7 +146,7 @@ class LanDiscoveryBeacon(
                             sock.send(DatagramPacket(probe, probe.size, addr, DISCOVERY_PORT))
                         }
                     }
-                    val deadline = System.currentTimeMillis() + timeoutMs.coerceIn(400, 3_000)
+                    val deadline = System.currentTimeMillis() + timeoutMs.coerceIn(400, 2_000)
                     val buf = ByteArray(2048)
                     while (System.currentTimeMillis() < deadline) {
                         val pkt = DatagramPacket(buf, buf.size)
@@ -145,7 +161,7 @@ class LanDiscoveryBeacon(
                             .firstOrNull { it !in ownIps }
                             ?: senderIp
                         if (peerIp.isBlank() || peerIp in ownIps) continue
-                        val peerPort = json.optInt("port", 8778)
+                        val peerPort = json.optInt("port", httpPort)
                         results[peerIp] = DiscoveredPeer(
                             ip = peerIp,
                             port = peerPort,
@@ -155,7 +171,59 @@ class LanDiscoveryBeacon(
                     }
                 }
             }
+            if (results.isEmpty()) {
+                discoverHttpSubnetPeers(ownIps, httpPort).forEach { peer ->
+                    results.putIfAbsent(peer.ip, peer)
+                }
+            }
             return results.values.toList()
+        }
+
+        private fun discoverHttpSubnetPeers(ownIps: Set<String>, httpPort: Int): List<DiscoveredPeer> {
+            val prefixes = extractSubnetPrefixes(ownIps.toList())
+            if (prefixes.isEmpty()) return emptyList()
+            val found = ConcurrentHashMap<String, DiscoveredPeer>()
+            val pool = Executors.newFixedThreadPool(32)
+            try {
+                for (prefix in prefixes.take(3)) {
+                    for (host in 1..254) {
+                        val ip = "$prefix.$host"
+                        if (ip in ownIps) continue
+                        pool.submit {
+                            runCatching {
+                                val conn = (URL("http://$ip:$httpPort/api/v1/health").openConnection() as HttpURLConnection).apply {
+                                    connectTimeout = 260
+                                    readTimeout = 450
+                                    requestMethod = "GET"
+                                }
+                                try {
+                                    if (conn.responseCode in 200..299) {
+                                        val body = conn.inputStream.bufferedReader().use { it.readText() }
+                                        val json = JSONObject(body)
+                                        val appName = json.optString("app", "")
+                                        if (appName.contains("TubePilot", ignoreCase = true)) {
+                                            found[ip] = DiscoveredPeer(
+                                                ip = ip,
+                                                port = json.optInt("port", httpPort),
+                                                device = appName,
+                                                version = json.optString("version", "")
+                                            )
+                                        }
+                                    }
+                                } finally {
+                                    conn.disconnect()
+                                }
+                            }
+                        }
+                    }
+                }
+                pool.shutdown()
+                pool.awaitTermination(3_200L, TimeUnit.MILLISECONDS)
+            } catch (_: Throwable) {
+            } finally {
+                runCatching { pool.shutdownNow() }
+            }
+            return found.values.sortedBy { it.ip }
         }
     }
 

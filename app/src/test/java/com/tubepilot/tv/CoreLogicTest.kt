@@ -267,6 +267,22 @@ class CoreLogicTest {
     }
 
     @Test
+    fun googleAuthUaSanitizerAndSubnetPrefixExtractionWorkCleanly() {
+        val rawWv = "Mozilla/5.0 (Linux; Android 13; VONTAR X3 Build/TP1A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/138.0.7204.179 Safari/537.36"
+        val sanitized = GoogleAuthUaHelper.sanitizeWebViewUserAgent(rawWv)
+        assertFalse(sanitized.contains("; wv"))
+        assertFalse(sanitized.contains("Version/4.0"))
+        assertTrue(sanitized.contains("Chrome/138.0.7204.179"))
+
+        assertTrue(GoogleAuthUaHelper.isGoogleAuthUrl("https://accounts.google.com/v3/signin/identifier"))
+        assertTrue(GoogleAuthUaHelper.isGoogleAuthUrl("https://accounts.google.com/ServiceLogin?service=youtube"))
+        assertFalse(GoogleAuthUaHelper.isGoogleAuthUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ"))
+
+        val subnets = LanDiscoveryBeacon.extractSubnetPrefixes(listOf("10.189.113.89", "192.168.0.105", "bad-ip"))
+        assertEquals(listOf("10.189.113", "192.168.0"), subnets)
+    }
+
+    @Test
     fun themeCookieHelperTogglesDarkAndLightKeepingOtherParams() {
         val updatedDark = ThemeCookieHelper.updateYouTubePrefValue("f4=4000000&tz=Europe.Moscow", dark = true)
         assertTrue(updatedDark.contains("f4=4000000"))

@@ -42,10 +42,10 @@ object CookieImportParser {
                 eqIdx > 0 && !line.substring(0, eqIdx).contains(' ')
             }
             .map { rawPair ->
-                val header = if (rawPair.contains("Domain=", ignoreCase = true)) {
-                    rawPair
-                } else {
-                    "$rawPair; Domain=.youtube.com; Path=/; Secure"
+                val header = when {
+                    rawPair.contains("Domain=", ignoreCase = true) -> rawPair
+                    rawPair.startsWith("__Host-") -> "$rawPair; Path=/; Secure"
+                    else -> "$rawPair; Domain=.youtube.com; Path=/; Secure"
                 }
                 CookieEntry(url = targetUrlForHeader(header, fallbackUrl), header = header)
             }

@@ -77,6 +77,37 @@ object ThemeCookieHelper {
     }
 }
 
+object GoogleAuthUaHelper {
+    private const val FALLBACK_ANDROID_CHROME_UA =
+        "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
+    fun isGoogleAuthUrl(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        val lower = url.lowercase()
+        return lower.contains("://accounts.google.") ||
+            lower.contains("://myaccount.google.") ||
+            lower.contains("/v3/signin") ||
+            lower.contains("/servicelogin")
+    }
+
+    /**
+     * Converts Android WebView's default User-Agent into a clean Android Chrome User-Agent matching
+     * the engine's actual Chromium major version and Sec-CH-UA client hints (stripping `; wv` and
+     * `Version/4.0` markers that trigger `accounts.google.com/v3/signin/rejected`).
+     */
+    fun sanitizeWebViewUserAgent(defaultUa: String?): String {
+        val raw = defaultUa?.trim().orEmpty()
+        if (raw.isEmpty()) return FALLBACK_ANDROID_CHROME_UA
+        var clean = raw
+            .replace(Regex(""";\s*wv\b""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\(\s*wv\s*;?\s*""", RegexOption.IGNORE_CASE), "(")
+            .replace(Regex("""\bVersion/\d+(?:\.\d+)*\s*""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\s{2,}"""), " ")
+            .trim()
+        return clean.ifBlank { FALLBACK_ANDROID_CHROME_UA }
+    }
+}
+
 /**
  * Persistent preferences for TubePilot TV remote navigation, WebAI pool, bookmarks, and TunXBox.
  */
